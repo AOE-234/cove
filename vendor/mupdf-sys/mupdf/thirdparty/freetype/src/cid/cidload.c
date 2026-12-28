@@ -519,6 +519,9 @@
     FT_ULong*      offsets = NULL;
     PSAux_Service  psaux = (PSAux_Service)face->psaux;
 
+    /* Cove: dictionaries may share data, but their copies have one limit */
+    FT_ULong  room = stream->size + 0x1000000UL;
+
 
     if ( FT_NEW_ARRAY( face->subrs, cid->num_dicts ) )
       goto Exit;
@@ -535,6 +538,13 @@
 
       if ( !num_subrs )
         continue;
+
+      if ( num_subrs >= room / sizeof ( FT_Byte* ) )
+      {
+        error = FT_THROW( Invalid_File_Format );
+        goto Fail;
+      }
+      room -= ( num_subrs + 1 ) * sizeof ( FT_Byte* );
 
       /* reallocate offsets array if needed */
       if ( num_subrs + 1 > max_offsets )
@@ -584,6 +594,13 @@
       /* now, compute the size of subrs charstrings, */
       /* allocate, and read them                     */
       data_len = offsets[num_subrs] - offsets[0];
+
+      if ( data_len > room )
+      {
+        error = FT_THROW( Invalid_File_Format );
+        goto Fail;
+      }
+      room -= data_len;
 
       if ( FT_QNEW_ARRAY( subr->code, num_subrs + 1 ) ||
            FT_QALLOC( subr->code[0], data_len )       )

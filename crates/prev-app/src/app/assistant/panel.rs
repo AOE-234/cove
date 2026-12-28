@@ -93,6 +93,9 @@ pub struct Panel {
     unsent_images: Vec<std::sync::Arc<[u8]>>,
     pub chat: Option<Chat>,
     model: Option<String>,
+    /// The model chosen for this chat while its key is being read. Until
+    /// then the chat, its name and its questions stay with `model`.
+    switching: Option<String>,
     chat_number: u64,
     turn: u64,
     pending_stops: usize,
@@ -102,6 +105,7 @@ pub struct Panel {
     results: Vec<ToolResult>,
     pub running: bool,
     width: Width,
+    typing: std::cell::Cell<bool>,
 }
 
 impl prev::memory_budget::Cache for Panel {
@@ -167,6 +171,7 @@ impl Panel {
             unsent_images: Vec::new(),
             chat: None,
             model,
+            switching: None,
             chat_number: 0,
             turn: 0,
             pending_stops: 0,
@@ -176,7 +181,12 @@ impl Panel {
             results: Vec::new(),
             running: false,
             width: WIDTH,
+            typing: Default::default(),
         }
+    }
+
+    pub fn typing(&self) -> bool {
+        self.open && self.typing.get()
     }
 
     fn send_to(&mut self, chat: &Chat, said: String) {
@@ -197,6 +207,8 @@ impl Panel {
 }
 
 mod conversation;
+#[cfg(test)]
+mod tests;
 mod view;
 
 pub fn host_of(address: &str) -> &str {

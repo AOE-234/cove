@@ -437,7 +437,7 @@ pub(super) fn capsule<'a>(
     if has_popover {
         super::marking_row::attached_tool(
             face,
-            open.then(|| options::popover(window, menu, &viewer.edit)),
+            open.then(|| super::marking_row::option_card(window, viewer, menu, main)),
             overflow,
         )
     } else {

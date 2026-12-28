@@ -33,7 +33,7 @@ mod preference_tests {
     fn changing_the_preference_only_remembers_the_application() {
         let scratch = crate::app::test_folder();
         let prefs = scratch.path().join("prefs.toml");
-        let mut app = Prev::with_settings(Settings::default(), Some(prefs.clone()), None);
+        let mut app = Prev::with_settings(prev_test_kit::settings(), Some(prefs.clone()), None);
         let id = window::Id::unique();
         let tab = app.new_tab(Content::Start(Default::default()));
         let doc = tab.id;

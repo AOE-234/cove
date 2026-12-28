@@ -263,7 +263,6 @@ pages-insert-file = ファイルから挿入…
 pages-copy = ページをコピー
 # $count is the number of pages copied earlier.
 pages-paste = { $count }ページを貼り付け
-pages-crop = 選択範囲で切り取る
 pages-select-all = すべてのページを選択
 pages-delete = ページを削除
 pages-apply-redactions = 墨消しを適用…
@@ -280,7 +279,7 @@ pages-no-redactions = 適用する墨消しはありませんでした。
 pages-redactions-applied = { $count }か所の墨消しを適用しました。
 pages-forget-versions-failed = 以前のバージョンを削除できませんでした：{ $error }
 pages-redact-title = 墨消しを適用しますか？
-pages-redact-body = { $count }か所のマークの下にあるテキスト、画像、描画は書類から完全に削除され、マークは黒い四角になります。この操作は取り消せません。また、Coveが保持しているこのファイルの以前のバージョンも削除されます。
+pages-redact-body = { $count }か所のマークの下にあるテキスト、画像、描画、注釈、フォームフィールドは書類から完全に削除され、マークは黒い四角になります。この操作は取り消せません。また、Coveが保持しているこのファイルの以前のバージョンも削除されます。
 # Button that applies redactions.
 pages-redact-apply = 適用
 
@@ -720,6 +719,7 @@ menu-zoom-to-fit = ウインドウサイズに合わせる
 menu-inspector = インスペクタを表示
 menu-slideshow = スライドショー
 menu-full-screen = フルスクリーンにする
+menu-exit-full-screen = フルスクリーンを解除
 menu-go = 移動
 menu-next-page = 次のページ
 menu-previous-page = 前のページ

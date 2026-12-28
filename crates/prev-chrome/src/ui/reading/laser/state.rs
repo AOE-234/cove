@@ -14,11 +14,21 @@ impl Default for LaserState {
             #[cfg(any(test, feature = "test-support"))]
             demo: None,
             bar_hold: std::cell::Cell::new(None),
+            inside: Default::default(),
         }
     }
 }
 
 impl LaserState {
+    /// Whether `p` is over one of the page's own `bars` or one inside it.
+    pub(super) fn over_bar(&self, bars: &[BarZone], p: Point) -> bool {
+        bars.iter().any(|zone| zone.over.contains(p)) || self.over_inside(p)
+    }
+
+    pub(super) fn over_inside(&self, p: Point) -> bool {
+        self.inside.borrow().iter().any(|bar| bar.contains(p))
+    }
+
     pub fn release_controls(&self) {
         self.bar_hold.set(None);
     }

@@ -237,3 +237,22 @@ fn nested_marks_keep_every_word_whatever_is_selected() {
     }
     check(Bold, "‹a __b__ c›", "**‹a b c›**");
 }
+
+#[test]
+fn lines_between_dividers_are_formatted_and_ticked_like_any_other() {
+    for mark in ["---", "+++"] {
+        let text = format!("a\n\n{mark}\n- [ ] one\n\n{mark}\n- [ ] two\n");
+        let ticked = tick(&text, 0, false).unwrap();
+        assert_eq!(ticked, text.replacen("[ ] one", "[x] one", 1));
+
+        let below = format!("a\n\n{mark}\nbig **bold**\n{mark}\n");
+        let at = below.find("bold").unwrap();
+        assert!(active(&below, &(at..at + 4), Bold), "{below:?}");
+
+        let first = format!("{mark}\nbig: **bold**\n{mark}\n- [ ] one\n");
+        let at = first.find("bold").unwrap();
+        assert!(!active(&first, &(at..at + 4), Bold));
+        let ticked = tick(&first, 0, false).unwrap();
+        assert_eq!(ticked, first.replacen("[ ]", "[x]", 1));
+    }
+}

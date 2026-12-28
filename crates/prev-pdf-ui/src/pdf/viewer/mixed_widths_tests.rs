@@ -3,7 +3,7 @@
 //! Fit Width fits the page in view without changing zoom while scrolling.
 
 use super::*;
-use iced::futures::executor::block_on;
+use iced::futures::{StreamExt, executor::block_on};
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{Opened, flatten};
 
@@ -327,4 +327,32 @@ fn mixed_pinch_fit_width_resize_two_pages_and_width_margins() {
             }
         }
     }
+}
+
+#[test]
+fn fit_width_stays_with_its_page_when_an_earlier_one_is_removed() {
+    let (_dir, mut v) = mixed_pdf();
+    let remove = |v: &mut PdfViewer, page: usize| {
+        v.pick_page(page, Pick::Only);
+        let task = v.remove_pages();
+        let mut answers = iced_runtime::task::into_stream(task).unwrap();
+        while let Some(action) = block_on(answers.next()) {
+            if let iced_runtime::Action::Output(message) = action {
+                let _ = v.update(message);
+            }
+        }
+    };
+    let wide = WIDE_PAGES[0];
+    go_to(&mut v, wide);
+    let _ = v.update(PdfMessage::Zoom(Zoom::FitWidth));
+    assert!(fills_space(&v, wide));
+
+    remove(&mut v, 0);
+    assert_eq!(v.info.page_sizes[wide - 1], WIDE);
+    assert!(v.fit == Fit::Width && fills_space(&v, wide - 1));
+
+    // Without the page it was fitted to, the usual page width fits.
+    remove(&mut v, wide - 1);
+    assert_eq!(v.info.page_sizes[wide - 1], PORTRAIT);
+    assert!(v.fit == Fit::Width && fills_space(&v, wide - 1));
 }

@@ -78,6 +78,38 @@ fn concurrent_racer_cannot_be_overwritten_by_rename_excl() {
 }
 
 #[test]
+fn a_file_is_in_sight_under_its_own_ending_between_the_two_moves() {
+    let (_dir, root) = canonical_temp();
+    let old = root.join("a.pdf");
+    let new = root.join("b.pdf");
+    std::fs::write(&old, b"from A").unwrap();
+    let before = FileStamp::of_path(&old).unwrap();
+    let mut seen = Vec::new();
+    move_exclusive(
+        &old,
+        &path_cstring(&old).unwrap(),
+        &path_cstring(&new).unwrap(),
+        before,
+        0,
+        || {
+            for entry in std::fs::read_dir(&root).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                seen.push((name, std::fs::read(path).unwrap()));
+            }
+        },
+    )
+    .unwrap();
+    let [(name, bytes)] = seen.as_slice() else {
+        panic!("{seen:?}")
+    };
+    assert!(!name.starts_with('.') && name.ends_with(".pdf"), "{name}");
+    assert_eq!(bytes, b"from A");
+    assert_eq!(std::fs::read(&new).unwrap(), b"from A");
+    assert_eq!(std::fs::read_dir(&root).unwrap().count(), 1);
+}
+
+#[test]
 fn a_pipe_cannot_hold_the_rename_worker() {
     let (_dir, root) = canonical_temp();
     let old = root.join("file.pdf");

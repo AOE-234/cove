@@ -59,11 +59,15 @@ load_icc_based(fz_context *ctx, pdf_obj *dict, int allow_alt, pdf_cycle_list *cy
 
 #if FZ_ENABLE_ICC
 	{
+		fz_stream *stm = NULL;
 		fz_buffer *buf = NULL;
+		fz_var(stm);
 		fz_var(buf);
 		fz_try(ctx)
 		{
-			buf = pdf_load_stream(ctx, dict);
+			/* Cove: ends at 100 MB, whatever length the file gives. */
+			stm = pdf_open_stream(ctx, dict);
+			buf = fz_read_all(ctx, stm, 64 << 10);
 			cs = fz_new_icc_colorspace(ctx, alt ? alt->type : FZ_COLORSPACE_NONE, 0, NULL, buf);
 			if (cs->n > n)
 			{
@@ -77,7 +81,10 @@ load_icc_based(fz_context *ctx, pdf_obj *dict, int allow_alt, pdf_cycle_list *cy
 			}
 		}
 		fz_always(ctx)
+		{
 			fz_drop_buffer(ctx, buf);
+			fz_drop_stream(ctx, stm);
+		}
 		fz_catch(ctx)
 		{
 			if (fz_caught(ctx) == FZ_ERROR_TRYLATER || fz_caught(ctx) == FZ_ERROR_SYSTEM)
@@ -419,23 +426,20 @@ pdf_load_colorspace_imp(fz_context *ctx, pdf_obj *obj, pdf_cycle_list *cycle_up)
 
 			else
 			{
+				pdf_obj *key = obj;
+
 				sub = pdf_array_get(ctx, obj, 1);
 
-				if (pdf_is_indirect(ctx, obj))
-				{
-					if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, obj)) != NULL)
-						return cs;
-				}
-				else if (pdf_is_indirect(ctx, sub))
-				{
-					if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, sub)) != NULL)
-						return cs;
-				}
-				else
-				{
-					if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, obj)) != NULL)
-						return cs;
-				}
+				/* Cove: only these three are the same whenever their second
+				 * part is. Two palettes can share the colors they are made of. */
+				if (!pdf_is_indirect(ctx, obj) && pdf_is_indirect(ctx, sub) &&
+					(pdf_name_eq(ctx, name, PDF_NAME(ICCBased)) ||
+					pdf_name_eq(ctx, name, PDF_NAME(CalGray)) ||
+					pdf_name_eq(ctx, name, PDF_NAME(CalRGB))))
+					key = sub;
+
+				if ((cs = pdf_find_item(ctx, fz_drop_colorspace_imp, key)) != NULL)
+					return cs;
 
 				if (pdf_name_eq(ctx, name, PDF_NAME(ICCBased)))
 					cs = load_icc_based(ctx, sub, 1, &cycle);
@@ -464,12 +468,7 @@ pdf_load_colorspace_imp(fz_context *ctx, pdf_obj *obj, pdf_cycle_list *cycle_up)
 				else
 					fz_throw(ctx, FZ_ERROR_SYNTAX, "unknown colorspace %s", pdf_to_name(ctx, name));
 
-				if (pdf_is_indirect(ctx, obj))
-					pdf_store_item(ctx, obj, cs, 1000);
-				else if (pdf_is_indirect(ctx, sub))
-					pdf_store_item(ctx, sub, cs, 1000);
-				else
-					pdf_store_item(ctx, obj, cs, 1000);
+				pdf_store_item(ctx, key, cs, 1000);
 
 				return cs;
 			}

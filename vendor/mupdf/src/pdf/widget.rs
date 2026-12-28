@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString};
+use std::ffi::{c_char, CStr, CString};
 
 use mupdf_sys::*;
 
@@ -28,6 +28,19 @@ bitflags::bitflags! {
         const MULTILINE = PDF_TX_FIELD_IS_MULTILINE as i32;
         const PASSWORD = PDF_TX_FIELD_IS_PASSWORD as i32;
         const EDIT = PDF_CH_FIELD_IS_EDIT as i32;
+    }
+}
+
+/// The words of a C string from MuPDF that is ours to free, or null.
+fn owned(text: *mut c_char) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: a C string that nothing else holds.
+    unsafe {
+        let words = CStr::from_ptr(text).to_string_lossy().into_owned();
+        fz_free(context(), text.cast());
+        Some(words)
     }
 }
 
@@ -63,21 +76,17 @@ impl PdfWidget {
         Ok(())
     }
 
+    /// Counts the field as changed, so it does not keep its old picture.
+    pub fn mark_changed(&mut self) -> Result<(), Error> {
+        with_annot!(&self.annot, mupdf_pdf_dirty_widget)
+    }
+
     pub fn update(&mut self) -> Result<bool, Error> {
         with_annot!(&self.annot, mupdf_pdf_update_widget).map(|updated| updated != 0)
     }
 
     pub fn name(&self) -> Result<Option<String>, Error> {
-        let ptr = with_annot!(&self.annot, mupdf_pdf_load_widget_field_name)?;
-        if ptr.is_null() {
-            return Ok(None);
-        }
-        // SAFETY: a C string that is ours to free.
-        unsafe {
-            let name = CStr::from_ptr(ptr).to_string_lossy().into_owned();
-            fz_free(context(), ptr.cast());
-            Ok(Some(name))
-        }
+        with_annot!(&self.annot, mupdf_pdf_load_widget_field_name).map(owned)
     }
 
     pub fn field_flags(&self) -> Result<FieldFlags, Error> {
@@ -85,13 +94,7 @@ impl PdfWidget {
     }
 
     pub fn value(&self) -> Result<Option<String>, Error> {
-        let ptr = with_annot!(&self.annot, mupdf_pdf_widget_field_value)?;
-        if ptr.is_null() {
-            return Ok(None);
-        }
-        // SAFETY: a C string the field's object keeps.
-        let value = unsafe { CStr::from_ptr(ptr) };
-        Ok(Some(value.to_string_lossy().into_owned()))
+        with_annot!(&self.annot, mupdf_pdf_load_widget_field_value).map(owned)
     }
 
     /// Fills the field in without running the document's own scripts.

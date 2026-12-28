@@ -293,6 +293,22 @@ fn hover_zone_widens_bar_while_only_grab_zone_takes_presses() {
     }
 }
 
+#[test]
+fn a_bar_hidden_by_a_menu_does_not_take_the_press_that_closes_it() {
+    let press = Event::Mouse(MouseEvent::ButtonPressed(mouse::Button::Left));
+    let release = Event::Mouse(MouseEvent::ButtonReleased(mouse::Button::Left));
+    let page = mouse_area(space().width(Length::Fill).height(3000.)).on_press("page");
+    let mut h = ScrollHarness::new(Kind::Page, page.into());
+    let at = Cursor::Available(Point::new(h.layout().bounds().width - 5., 150.));
+    h.widget.covered = true;
+    let (offset, _, _, grabbed, messages) = h.send(press.clone(), at);
+    assert!(offset == 0. && !grabbed && messages.is_empty(), "{offset}");
+    h.send(release, at);
+    h.widget.covered = false;
+    let (offset, _, _, grabbed, _) = h.send(press, at);
+    assert!(offset > 0. && grabbed);
+}
+
 /// Pins the user's resting (3.5 pt) and hovered (9 pt) bar widths,
 /// margin, zones, and warm coral colors (#B77663 thumb on #E3DFD7 rail).
 #[test]

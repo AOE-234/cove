@@ -22,17 +22,20 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
+#include "pdf-cove.h"
 
 #include <string.h>
 
+/* Cove: a node whose names were looked through is not looked at again. Both
+ * searches below go into it, so each level used to double the work. */
 static pdf_obj *
-pdf_lookup_name_imp(fz_context *ctx, pdf_obj *node, const char *needle, pdf_cycle_list *cycle_up)
+pdf_lookup_name_imp(fz_context *ctx, pdf_document *doc, pdf_obj *node, const char *needle, pdf_cycle_list *cycle_up, pdf_mark_bits **marks)
 {
 	pdf_cycle_list cycle;
 	pdf_obj *kids = pdf_dict_get(ctx, node, PDF_NAME(Kids));
 	pdf_obj *names = pdf_dict_get(ctx, node, PDF_NAME(Names));
 
-	if (pdf_cycle(ctx, &cycle, cycle_up, node))
+	if (pdf_cycle(ctx, &cycle, cycle_up, node) || pdf_walked_before(ctx, doc, marks, node))
 		return NULL;
 
 	if (pdf_is_array(ctx, kids))
@@ -60,7 +63,7 @@ pdf_lookup_name_imp(fz_context *ctx, pdf_obj *node, const char *needle, pdf_cycl
 				l = m + 1;
 			else
 			{
-				pdf_obj *obj = pdf_lookup_name_imp(ctx, kid, needle, &cycle);
+				pdf_obj *obj = pdf_lookup_name_imp(ctx, doc, kid, needle, &cycle, marks);
 				if (obj)
 					return obj;
 				else
@@ -80,7 +83,7 @@ pdf_lookup_name_imp(fz_context *ctx, pdf_obj *node, const char *needle, pdf_cycl
 				fz_warn(ctx, "non-indirect internal node found in name tree");
 				continue;
 			}
-			obj = pdf_lookup_name_imp(ctx, kid, needle, &cycle);
+			obj = pdf_lookup_name_imp(ctx, doc, kid, needle, &cycle, marks);
 			if (obj)
 				return obj;
 		}
@@ -119,13 +122,30 @@ pdf_lookup_name_imp(fz_context *ctx, pdf_obj *node, const char *needle, pdf_cycl
 	return NULL;
 }
 
+static pdf_obj *
+pdf_lookup_name_in_tree(fz_context *ctx, pdf_document *doc, pdf_obj *tree, const char *needle)
+{
+	pdf_mark_bits *marks = NULL;
+	pdf_obj *obj = NULL;
+
+	fz_var(marks);
+
+	fz_try(ctx)
+		obj = pdf_lookup_name_imp(ctx, doc, tree, needle, NULL, &marks);
+	fz_always(ctx)
+		pdf_drop_mark_bits(ctx, marks);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+	return obj;
+}
+
 pdf_obj *
 pdf_lookup_name(fz_context *ctx, pdf_document *doc, pdf_obj *which, pdf_obj *needle)
 {
 	pdf_obj *root = pdf_dict_get(ctx, pdf_trailer(ctx, doc), PDF_NAME(Root));
 	pdf_obj *names = pdf_dict_get(ctx, root, PDF_NAME(Names));
 	pdf_obj *tree = pdf_dict_get(ctx, names, which);
-	return pdf_lookup_name_imp(ctx, tree, pdf_to_text_string(ctx, needle), NULL);
+	return pdf_lookup_name_in_tree(ctx, doc, tree, pdf_to_text_string(ctx, needle));
 }
 
 pdf_obj *
@@ -148,7 +168,7 @@ pdf_lookup_dest(fz_context *ctx, pdf_document *doc, pdf_obj *needle)
 	if (names)
 	{
 		pdf_obj *tree = pdf_dict_get(ctx, names, PDF_NAME(Dests));
-		return pdf_lookup_name_imp(ctx, tree, pdf_to_text_string(ctx, needle), NULL);
+		return pdf_lookup_name_in_tree(ctx, doc, tree, pdf_to_text_string(ctx, needle));
 	}
 
 	return NULL;

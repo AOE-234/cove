@@ -3,9 +3,10 @@
 //! checkmarks their turn at the Tab key.
 use super::{Action, Folder, Item};
 use crate::ui::key_button;
-use iced::advanced::widget::operation::{Focusable, Operation};
+use iced::advanced::widget::operation::{Focusable, Operation, Outcome, Scrollable, scrollable};
 use iced::advanced::widget::{Tree, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, Widget, layout, overlay, renderer};
+use iced::keyboard::{self, Key, key::Named};
 use iced::mouse::{self, Cursor};
 use iced::{Element, Event, Length, Point, Rectangle, Size, Theme, Vector};
 use std::{ops::Range, path::PathBuf};
@@ -31,6 +32,64 @@ struct State {
     first: usize,
     /// The file whose checkmark has the keyboard.
     focus: Option<PathBuf>,
+}
+
+/// The scroller around the list.
+pub(super) fn list() -> iced::widget::Id {
+    iced::widget::Id::new("cove-folder-files")
+}
+
+/// Scrolls the list just far enough to show the checkmark that has the
+/// keyboard, which the Tab key may have given to a row out of sight.
+pub fn show_focused<T: 'static>() -> impl Operation<T> {
+    #[derive(Default)]
+    struct Show {
+        entered: Option<(Rectangle, f32)>,
+        inside: Option<(Rectangle, f32)>,
+        to: Option<f32>,
+    }
+    impl<T: 'static> Operation<T> for Show {
+        fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+            let outside = self.inside;
+            self.inside = self.entered.take().or(outside);
+            operate(self);
+            self.inside = outside;
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&iced::widget::Id>,
+            view: Rectangle,
+            _: Rectangle,
+            offset: Vector,
+            _: &mut dyn Scrollable,
+        ) {
+            self.entered = (id == Some(&list())).then_some((view, offset.y));
+        }
+        fn focusable(
+            &mut self,
+            _: Option<&iced::widget::Id>,
+            row: Rectangle,
+            state: &mut dyn Focusable,
+        ) {
+            if let Some((view, offset)) = self.inside
+                && state.is_focused()
+            {
+                let top = row.y - view.y;
+                let to = offset.min(top).max(top + row.height - view.height);
+                self.to = (to != offset).then_some(to);
+            }
+        }
+        fn finish(&self) -> Outcome<T> {
+            self.to.map_or(Outcome::None, |y| {
+                let to = scrollable::AbsoluteOffset {
+                    x: None,
+                    y: Some(y),
+                };
+                Outcome::Chain(Box::new(scrollable::scroll_to(list(), to)))
+            })
+        }
+    }
+    Show::default()
 }
 
 /// A checkmark's turn at the keyboard, whether or not its row is built.
@@ -190,15 +249,30 @@ impl Widget<Action, Theme, iced::Renderer> for Rows<'_> {
             );
         }
         let state = tree.state.downcast_mut::<State>();
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event {
+        state.offset = viewport.y - layout.bounds().y;
+        let sight = self.in_sight(state.offset, viewport.height);
+        // A key never checks a file the reader cannot see: it goes on to the
+        // page instead.
+        let unseen = matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: Key::Named(Named::Enter | Named::Space),
+                ..
+            })
+        ) && (state.focus.as_ref())
+            .is_some_and(|path| !self.folder.files[sight.clone()].contains(path));
+        if unseen
+            || matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            )
+        {
             state.focus = None;
         } else if let Some(path) = &state.focus
             && key_button::pressed(event, shell)
         {
             shell.publish(Action::Tick(path.clone()));
         }
-        state.offset = viewport.y - layout.bounds().y;
-        let sight = self.in_sight(state.offset, viewport.height);
         if sight.start < state.first || sight.end > state.first + self.built.len() {
             shell.invalidate_layout();
         }

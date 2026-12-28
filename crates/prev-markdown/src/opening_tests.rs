@@ -95,6 +95,130 @@ fn new_lines_end_as_the_files_own_do() {
 }
 
 #[test]
+fn the_mark_a_file_begins_with_stays_there_and_out_of_the_text() {
+    let (_dir, mut w) = editable("\u{feff}# Title\r\n");
+    assert_eq!(w.edit.current_text(), "# Title\r\n");
+    assert_eq!(w.headings().count(), 1);
+    for typed in ["9", "99"] {
+        type_char(&mut w, '9');
+        save(&mut w);
+        assert!(!w.save_failed() && !w.has_unsaved_edits());
+        assert_eq!(
+            std::fs::read_to_string(&w.path).unwrap(),
+            format!("\u{feff}{typed}# Title\r\n")
+        );
+    }
+}
+
+#[test]
+fn words_typed_under_the_divider_button_stay_on_the_page() {
+    let (_dir, mut w) = editable("");
+    for word in ["Beans", "Rice", "Tea"] {
+        let _ = w.update(Message::Format(prev_chrome::shortcuts::Format::Divider));
+        word.chars().for_each(|c| type_char(&mut w, c));
+    }
+    save(&mut w);
+    let written = std::fs::read_to_string(&w.path).unwrap();
+    assert_eq!(written, "\n---\nBeans\n\n---\nRice\n\n---\nTea");
+    let _ = w.update(Message::ToggleEdit);
+    for word in ["Beans", "Rice", "Tea"] {
+        let _ = w.update(Message::SearchChanged(word.into()));
+        let _ = w.document(&Theme::Light, 800.);
+        assert_eq!(w.found.get(), 1, "{word}");
+    }
+}
+
+fn read_again(w: &mut MarkdownWindow) {
+    let _ = w.update(Message::Loaded(Ok(read_revision(&w.path).unwrap())));
+}
+
+#[test]
+fn an_open_question_about_the_files_version_never_drops_the_typing() {
+    let (_dir, mut w) = editable("report");
+    type_char(&mut w, 'A');
+    let _ = w.update(Message::Loaded(Err("gone".into())));
+    let _ = w.update(Message::ShowTheirVersion(false));
+    assert!(w.edit_sheet_id().is_some());
+    read_again(&mut w);
+    assert_eq!(w.edit.current_text(), "Areport");
+    assert!(w.edit_sheet_id().is_none() && w.undo_state().undo.is_some());
+    save(&mut w);
+    assert_eq!(std::fs::read(&w.path).unwrap(), b"Areport");
+
+    type_char(&mut w, 'B');
+    prev_store::atomic::write(&w.path, b"theirs").unwrap();
+    let _ = w.update(Message::FileChanged);
+    let _ = w.update(Message::ShowTheirVersion(false));
+    let _ = w.update(Message::Loaded(Err("gone".into())));
+    read_again(&mut w);
+    assert_eq!(w.edit.current_text(), "ABreport");
+    assert!(w.edit_sheet_id().is_some());
+    let _ = w.update(Message::ShowTheirVersion(true));
+    type_char(&mut w, 'C');
+    assert_eq!(w.edit.current_text(), "ABreport");
+    read_again(&mut w);
+    assert_eq!(w.edit.current_text(), "theirs");
+    assert!(w.edit_sheet_id().is_none());
+}
+
+#[test]
+fn a_read_begun_before_a_save_never_brings_older_text_back() {
+    let (_dir, mut w) = editable("report");
+    type_char(&mut w, 'A');
+    save(&mut w);
+    let mut late = iced_runtime::task::into_stream(w.update(Message::FileChanged)).unwrap();
+    let Some(iced_runtime::Action::Output(late)) = block_on(late.next()) else {
+        panic!("missing watcher reply");
+    };
+    type_char(&mut w, 'B');
+    save(&mut w);
+    let _ = w.update(late);
+    assert_eq!(w.edit.current_text(), "ABreport");
+    assert!(w.undo_state().undo.is_some());
+}
+
+#[test]
+fn a_note_that_was_not_read_offers_no_editor() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.md");
+    std::fs::write(&path, b"\xff\xfeA").unwrap();
+    let (mut w, load) = MarkdownWindow::open(path.clone());
+    let _ = w.update(Message::ToggleEdit);
+    assert!(!w.is_editing());
+    let mut replies = iced_runtime::task::into_stream(load).unwrap();
+    while let Some(action) = block_on(replies.next()) {
+        if let iced_runtime::Action::Output(reply @ Message::FileLoaded(..)) = action {
+            let _ = w.update(reply);
+            break;
+        }
+    }
+    assert!(w.error.is_some());
+    let _ = w.update(Message::ToggleEdit);
+    assert!(!w.is_editing());
+    std::fs::write(&path, "report").unwrap();
+    read_again(&mut w);
+    let _ = w.update(Message::ToggleEdit);
+    assert!(w.is_editing());
+    std::fs::remove_file(&path).unwrap();
+    let _ = w.update(Message::ToggleEdit);
+    assert!(!w.is_editing());
+}
+
+#[test]
+fn a_link_that_opens_leaves_the_notice_up() {
+    let (_dir, mut w) = editable("report");
+    let _ = w.update(Message::SaveFinished(edit::SaveOutcome::Failed(
+        "full".into(),
+    )));
+    let shown = w.notice.clone();
+    assert!(shown.is_some());
+    let _ = w.update(Message::UriOpened(Ok(())));
+    assert_eq!(w.notice, shown);
+    let _ = w.update(Message::UriOpened(Err("no browser".into())));
+    assert_eq!(w.notice.as_deref(), Some("no browser"));
+}
+
+#[test]
 fn a_file_that_could_not_be_read_for_a_moment_is_not_called_changed() {
     let (_dir, mut w) = editable("report");
     for typing in [false, true] {
@@ -129,6 +253,17 @@ fn a_failed_reload_does_not_empty_a_readable_document() {
     save(&mut window);
     assert!(window.save_failed() && !path.exists());
     assert_eq!(window.edit.current_text(), "!# original");
+    assert!(window.edit_sheet_id().is_some() && window.edit.conflict_sheet);
+    let refused = window.update(Message::SaveAsCopyChosen(Ok(Some(path.clone()))));
+    assert!(iced_runtime::task::into_stream(refused).is_none() && !path.exists());
+    let copy = dir.path().join("recovered.md");
+    let task = window.update(Message::SaveAsCopyChosen(Ok(Some(copy.clone()))));
+    let mut stream = iced_runtime::task::into_stream(task).unwrap();
+    if let Some(iced_runtime::Action::Output(reply)) = block_on(stream.next()) {
+        let _ = window.update(reply);
+    }
+    assert_eq!(loaded(&copy).edit.current_text(), "!# original");
+    assert!(!path.exists());
 }
 
 #[test]
@@ -514,3 +649,5 @@ fn the_formatting_bar_follows_the_caret_the_selection_and_the_words() {
     let _ = w.update(Message::Format(Format::Heading));
     assert!(w.edit.has_format(Format::Heading));
 }
+
+mod preview;

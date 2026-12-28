@@ -26,6 +26,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 
 
 static const char *fz_hex_digits = "0123456789abcdef";
@@ -438,12 +439,13 @@ static void fmtquote_hex(struct fmtbuf *out, const char *s)
 	fmtputc(out, '"');
 }
 
+/* Cove: escapes all that would end a name, as fmt_name in pdf-object.c does. */
 static void fmtname(struct fmtbuf *out, const char *s)
 {
 	int c;
 	fmtputc(out, '/');
 	while ((c = *s++) != 0) {
-		if (c <= 32 || c == '/' || c == '#') {
+		if (c <= 32 || c == 127 || strchr("()<>[]{}/%#", c)) {
 			fmtputc(out, '#');
 			fmtputc(out, "0123456789ABCDEF"[(c>>4)&15]);
 			fmtputc(out, "0123456789ABCDEF"[(c)&15]);

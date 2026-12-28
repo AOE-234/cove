@@ -274,11 +274,25 @@ impl Prev {
                 Err(error) => self.settings_error = Some(error),
             }
         }
+        self.models_stamp = prev::ui::assistant::stamp(&path);
         match prev::ui::assistant::load(&path) {
             Ok(models) => self.assistant_models = models,
             Err(error) => self.settings_error = Some(error),
         }
         task
+    }
+
+    /// Reads the models again when another app has changed them.
+    pub(super) fn look_for_models(&mut self) -> Task<Message> {
+        let Some(path) = &self.models_path else {
+            return Task::none();
+        };
+        let now = prev::ui::assistant::stamp(path);
+        if now == self.models_stamp {
+            return Task::none();
+        }
+        self.models_stamp = now;
+        Task::done(Message::Models(prev::ui::assistant::load(path)))
     }
 
     pub(super) fn models_loaded(&mut self, models: Result<Vec<AssistantModel>, String>) {
@@ -370,7 +384,7 @@ impl Prev {
             form.found = Found::Nothing;
             return off_thread(
                 move || prev_assist::keys::get(keychain_service(), &key_id(provider, None)),
-                || Err("The keychain stopped.".to_owned()),
+                || Err("Could not reach macOS Keychain. Try again.".to_owned()),
                 move |result| ModelMessage::KeyChecked(search, result),
             );
         }
@@ -469,7 +483,7 @@ impl Prev {
                                 &key,
                             )
                         },
-                        || Err("The keychain stopped.".to_owned()),
+                        || Err("Could not reach macOS Keychain. Try again.".to_owned()),
                         ModelMessage::Removed,
                     );
                 }

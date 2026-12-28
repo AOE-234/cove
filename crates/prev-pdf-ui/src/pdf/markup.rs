@@ -250,7 +250,6 @@ pub fn clip_segment(rect: Rect, a: Point, b: Point) -> Option<(Point, Point)> {
 
 /// Tests the whole sweep, including strokes the pointer jumped across
 /// between events. Thin strokes use their path rather than their box.
-#[cfg(test)]
 pub fn eraser_hits(annotation: &Annotation, a: Point, b: Point, slop: f32) -> bool {
     eraser_hits_in(annotation, frame(annotation), a, b, slop)
 }

@@ -17,6 +17,26 @@ pub(crate) fn opened_whole(
 }
 
 impl DocumentThread {
+    pub(super) fn lose_page_order(&mut self) -> Error {
+        self.stop_edits(WriteStop::Failed)
+    }
+
+    /// Ends edits as well as writes: the window no longer shows the document
+    /// as it is. A whole copy can still be exported.
+    pub(super) fn stop_edits(&mut self, stop: WriteStop) -> Error {
+        self.changed();
+        self.page_order_lost = true;
+        self.stopped = Some(stop);
+        Error::WritesStopped(stop)
+    }
+
+    pub(super) fn require_page_order(&self) -> Result<()> {
+        match self.stopped {
+            Some(stop) if self.page_order_lost => Err(Error::WritesStopped(stop)),
+            _ => Ok(()),
+        }
+    }
+
     pub(super) fn save(
         &mut self,
         write: GuardedWriter,
@@ -33,13 +53,14 @@ impl DocumentThread {
         if let Some(stop) = self.stopped {
             // With nothing since the file was read or last written, there
             // is nothing to lose; otherwise the edits are only here.
-            return match self.edited || changed || typing.is_some() || self.typing_on_disk {
+            return match self.edited() || changed || typing.is_some() || self.typing_on_disk {
                 true => Err(Error::WritesStopped(stop)),
                 false => Ok(()),
             };
         }
-        if !changed && !self.document.has_changes() && typing.is_none() && !self.typing_on_disk {
-            self.edited = false;
+        let owed = self.document.has_changes() || self.redacted.is_some() || self.typing_on_disk;
+        if !changed && !owed && typing.is_none() {
+            self.filed();
             return Ok(());
         }
         let images = images.clone();
@@ -59,7 +80,10 @@ impl DocumentThread {
             // loop and opens with no pages. So no later save writes.
             self.stopped = Some(WriteStop::Failed);
         }
-        result.map(|_| ())
+        match self.figures.refused.take() {
+            Some(error) if result.is_ok() => Err(error),
+            _ => result.map(|_| ()),
+        }
     }
 
     /// Keep both copies on the ordinary validated save path. A whole-file
@@ -72,10 +96,14 @@ impl DocumentThread {
         images: Enhancements,
         (page, edit): (usize, Edit),
     ) -> Result<bool> {
-        let (bytes, live, pages) = self.validated_save()?;
-        self.document = live;
-        let mut copy = self.check(&bytes, pages)?;
-        drop(bytes);
+        let mut copy = match self.copy_of_unchanged() {
+            Some(copy) => copy,
+            None => {
+                let (bytes, live, pages) = self.validated_save()?;
+                self.document = live;
+                self.check(&bytes, pages)?
+            }
+        };
         match edit {
             Edit::SetField { id, value } => {
                 copy.set_field(page, id, &value)?;
@@ -96,9 +124,39 @@ impl DocumentThread {
         result
     }
 
+    /// Applies the redactions, writes the result to memory and looks at that
+    /// file before anything says it is done. If it is not as it should be, the
+    /// file on disk stays, and with it the versions kept of it.
+    pub(super) fn redact(&mut self) -> Result<usize> {
+        let applied = self.document.apply_redactions()?;
+        let Some(check) = self.document.redaction_check() else {
+            return Ok(applied);
+        };
+        let checked = self.validated_save().and_then(|(bytes, copy, _)| {
+            check(&bytes)?;
+            Ok((bytes, copy))
+        });
+        let (bytes, copy) = checked.map_err(|error| {
+            // The notice says only that the redaction stopped, not why.
+            eprintln!("prev: the file was kept as it was: {error}");
+            Error::WritesStopped(WriteStop::HalfRedacted)
+        })?;
+        self.document = copy;
+        self.redacted = Some(bytes);
+        Ok(applied)
+    }
+
     fn validated_save(&mut self) -> Result<(Vec<u8>, Box<dyn Document>, usize)> {
         let pages = self.document.page_count()?;
+        if let Some(bytes) = self.redacted.clone()
+            && !self.document.has_changes()
+        {
+            let copy = self.check(&bytes, pages)?;
+            return Ok((bytes, copy, pages));
+        }
         let (notes, fields) = contents_of(self.document.as_ref(), pages)?;
+        let places = self.document.page_places()?;
+        let sizes = self.document.page_sizes().ok();
         let bytes = self.document.save()?;
         let mut checked = self.check(&bytes, pages)?;
         // Every note the open document has must be in what would replace
@@ -113,6 +171,15 @@ impl DocumentThread {
                 "The saved PDF did not keep every form field value.".into(),
             ));
         }
+        let same_size = sizes.is_none_or(|open| {
+            let saved = checked.page_sizes();
+            saved.is_ok_and(|saved| same_sizes(&saved, &open))
+        });
+        if checked.page_places()? != places || !same_size {
+            return Err(Error::Engine(
+                "The saved PDF did not keep every page as it was.".into(),
+            ));
+        }
         // What the save left out of the file stays in memory, so an undo
         // after the save can still put it back. If it cannot be
         // kept, the file is still right: an undo that needed it says it
@@ -125,13 +192,21 @@ impl DocumentThread {
         Ok((bytes, checked, pages))
     }
 
+    /// A second reading of the bytes the document came from, while it has no
+    /// changes of its own. Nothing was written, so nothing can be lost yet:
+    /// the draft's own save is compared like every other.
+    fn copy_of_unchanged(&self) -> Option<Box<dyn Document>> {
+        let bytes = self.document.unchanged_bytes()?;
+        self.check(&bytes, self.document.page_count().ok()?).ok()
+    }
+
     fn save_checked(
         &mut self,
         write: GuardedWriter,
         images: Enhancements,
         changed: bool,
     ) -> Result<bool> {
-        let markup = self.document.has_changes();
+        let markup = self.document.has_changes() || self.redacted.is_some();
         let with_images = !images.is_empty() || !self.figures.baseline.is_empty();
         if with_images && (self.expected_stamp.is_none() || !self.document.figure_access().1) {
             return Err(Error::Engine(
@@ -153,21 +228,32 @@ impl DocumentThread {
             figures::compare(self.document.as_ref(), candidate.as_ref(), pages)?;
             Ok(filtered)
         };
-        let mut filtered = if with_images {
-            materialize(&images)?
+        let made = if with_images {
+            materialize(&images)
         } else {
-            None
+            Ok(None)
         };
-        // An Undo may arrive while validating a textbook. Do not publish
-        // the superseded filter. Still honor a grade due in the same save.
+        // Do not publish a filter that an Undo has replaced meanwhile, or that
+        // fits no picture. Still honor a grade due in the same save.
         let superseded = changed && self.figures.superseded();
-        if superseded {
-            if !markup && !self.typing_on_disk {
-                self.document = checked;
-                return Ok(false);
+        let (made, refused) = match made {
+            Ok(filtered) if !superseded => (Ok(filtered), None),
+            made => {
+                let refused = made.err().filter(|_| !superseded);
+                if markup || self.typing_on_disk {
+                    (materialize(&self.figures.baseline), refused)
+                } else {
+                    self.figures.refused = refused;
+                    self.document = checked;
+                    return Ok(false);
+                }
             }
-            filtered = materialize(&self.figures.baseline)?;
-        }
+        };
+        // After an error what is due is still unwritten, so no later save may
+        // say there is nothing to do.
+        let filtered = made?;
+        let current = !superseded && refused.is_none();
+        self.figures.refused = refused;
         let bytes = filtered.unwrap_or(bytes);
         // Keep the validated revision for later edits or recovery, even if
         // the writer refused it. Reading the path again could pick up a
@@ -179,8 +265,9 @@ impl DocumentThread {
         })?;
         self.set_expected_stamp(new_stamp);
         self.typing_on_disk = false;
-        self.edited = false;
-        Ok(!superseded)
+        self.redacted = None;
+        self.filed();
+        Ok(current)
     }
 
     fn set_expected_stamp(&mut self, stamp: Option<FileStamp>) {
@@ -308,6 +395,13 @@ fn contents_of(document: &dyn Document, pages: usize) -> Result<Contents> {
     }
     values.sort_unstable();
     Ok((notes, values))
+}
+
+fn same_sizes(saved: &[Size], open: &[Size]) -> bool {
+    let near = |a: f32, b: f32| (a - b).abs() <= MARK_DRIFT;
+    saved.len() == open.len()
+        && std::iter::zip(saved, open)
+            .all(|(a, b)| near(a.width, b.width) && near(a.height, b.height))
 }
 
 /// How far a mark's edges may drift through a save's own rounding, in points.

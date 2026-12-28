@@ -45,11 +45,16 @@ impl MarkdownWindow {
             }
             Message::Loaded(Ok((source, disk_id))) => {
                 // A brief read failure is not a conflict once the exact revision is readable again.
+                let agreed = self.edit.show_theirs == edit::ShowTheirs::Agreed;
                 let same = self.edit.disk_identity.as_ref() == Some(&disk_id)
                     && *self.edit.saved_text == source
-                    && !self.edit.confirm_show_theirs;
+                    && !agreed;
                 self.edit.external_change = !same;
-                if self.edit.is_dirty() && !self.edit.confirm_show_theirs {
+                if self.edit.is_dirty() && !agreed {
+                    if same {
+                        // Nothing is left to choose between.
+                        self.edit.show_theirs = edit::ShowTheirs::No;
+                    }
                     return Task::none();
                 }
                 if same && *self.source == source && self.pending_place.is_none() {
@@ -58,9 +63,7 @@ impl MarkdownWindow {
                 let anchor = self.geometry.anchor();
                 let old = anchor.block.and_then(|(index, _)| self.item_key(index));
                 self.content_revision += 1;
-                self.items = markdown::parse(&inline_math::prepare(&source)).collect();
-                self.blocks.resize_with(self.items.len(), Id::unique);
-                self.matches.clear();
+                self.set_items(&source);
                 // Arc<String> moves the read buffer intact, even for large files.
                 let source = Arc::new(source);
                 if !same {
@@ -102,8 +105,8 @@ impl MarkdownWindow {
                 // A failed refresh must leave the last readable snapshot intact.
                 // A switch to another file clears the identity and old text first.
                 if self.edit.disk_identity.is_some() || self.edit.is_dirty() {
-                    if self.edit.confirm_show_theirs {
-                        self.edit.confirm_show_theirs = false;
+                    if self.edit.show_theirs == edit::ShowTheirs::Agreed {
+                        self.edit.show_theirs = edit::ShowTheirs::No;
                         self.notice = Some(error);
                     }
                     self.edit.external_change = true;
@@ -143,6 +146,11 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
+            Message::ToggleFront => self.toggle_front(),
+            Message::RichEnded(batch) => {
+                self.rich_ended(&batch);
+                Task::none()
+            }
             Message::ToggleMermaidSource(index) => {
                 self.chrome.context = None;
                 if !self.rich_show_source.remove(&index) {
@@ -166,10 +174,12 @@ impl MarkdownWindow {
                 match picture {
                     Some(picture) => {
                         self.admit_picture(&picture);
+                        self.images_failed.remove(&url);
                         self.images.insert(url, picture);
                     }
                     None => {
                         self.images.remove(&url);
+                        self.images_failed.insert(url);
                     }
                 }
                 Task::none()
@@ -243,6 +253,7 @@ impl MarkdownWindow {
                 }
                 self.execute_jump_history(is_back, index)
             }
+            Message::PreviewDue => self.preview_due(),
             Message::ToggleEdit
             | Message::SetEditPane(_)
             | Message::EditAction(_)
@@ -264,10 +275,10 @@ impl MarkdownWindow {
                 if load == self.edit.load {
                     return self.update(Message::SaveFinished(*why));
                 }
-                // The window shows another text now, which this must not
-                // mark unsaved. Name the file that still lacks its edits.
+                // A late failure belongs to its original file.
                 let error = match *why {
                     edit::SaveOutcome::Failed(error) => error,
+                    edit::SaveOutcome::Locked => crate::fl!("markdown-save-failed-locked"),
                     _ => "another program changed it.".to_owned(),
                 };
                 let name = path.file_name().unwrap_or(path.as_os_str());
@@ -288,8 +299,9 @@ impl MarkdownWindow {
                 ..
             }) => {
                 self.edit.saving = false;
-                // The save went through: a failed save's notice,
-                // still showing, no longer holds.
+                // A read begun before this save holds an older text.
+                self.load_generation += 1;
+                // Clear only the matching failure notice.
                 if let Some(failed) = self.edit.save_failed_notice.take()
                     && self.notice.as_ref() == Some(&failed)
                 {
@@ -305,7 +317,7 @@ impl MarkdownWindow {
                 self.edit.external_change = false;
                 self.edit.last_save_failed = false;
                 self.edit.conflict_sheet = false;
-                self.edit.confirm_show_theirs = false;
+                self.edit.show_theirs = edit::ShowTheirs::No;
                 let preview =
                     Task::batch([self.sync_preview_from_buffer(), self.saved_to_revert()]);
                 if self.edit.is_dirty() {
@@ -315,8 +327,7 @@ impl MarkdownWindow {
                     return preview;
                 }
                 self.edit.finish_leave_after_save = false;
-                // Everything is in the file, also when this save began before
-                // the question whether to save was asked.
+                // A save begun before Close also settles it.
                 if let Some(leave) = self.edit.pending_leave.take() {
                     let next = self.perform_pending_leave(leave);
                     return Task::batch([preview, next]);
@@ -333,13 +344,10 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::SaveFinished(edit::SaveOutcome::Failed(error)) => {
-                self.edit.saving = false;
-                self.edit.revert = None;
-                self.edit.finish_leave_after_save = false;
-                self.edit.last_save_failed = true;
-                self.edit.save_failed_notice = Some(error.clone());
-                self.notice = Some(error);
-                Task::none()
+                self.report_save_failure(error, true)
+            }
+            Message::SaveFinished(edit::SaveOutcome::Locked) => {
+                self.report_save_failure(crate::fl!("markdown-save-failed-locked"), false)
             }
             Message::SaveAsCopy => {
                 self.edit.conflict_sheet = false;
@@ -361,9 +369,8 @@ impl MarkdownWindow {
             }
             Message::SaveAsCopyChosen(Ok(Some(target))) => {
                 let target = prev_store::atomic::ExportTarget::capture(target);
-                // Never allow a conflict-recovery copy to overwrite the original
-                // file or any alias/symlink pointing to it.
-                if crate::saving::same_file(&target, &self.path) {
+                // Refuse the missing original name and any live alias.
+                if *target == self.path || crate::saving::same_file(&target, &self.path) {
                     self.edit.conflict_sheet = true;
                     self.notice = Some(SAME_FILE_COPY_ERROR.to_owned());
                     return Task::none();
@@ -404,22 +411,22 @@ impl MarkdownWindow {
             }
             Message::ShowTheirVersion(confirmed) => {
                 if !confirmed && self.edit.is_dirty() {
-                    self.edit.confirm_show_theirs = true;
+                    self.edit.show_theirs = edit::ShowTheirs::Asking;
                     return Task::none();
                 }
-                self.edit.confirm_show_theirs = true;
+                self.edit.show_theirs = edit::ShowTheirs::Agreed;
                 self.edit.conflict_sheet = false;
                 self.edit.external_change = false;
                 self.reload_from_disk()
             }
             Message::KeepEditing => {
                 self.edit.external_change = false;
-                self.edit.confirm_show_theirs = false;
+                self.edit.show_theirs = edit::ShowTheirs::No;
                 Task::none()
             }
             Message::DismissConflict => {
                 self.edit.conflict_sheet = false;
-                self.edit.confirm_show_theirs = false;
+                self.edit.show_theirs = edit::ShowTheirs::No;
                 Task::none()
             }
             Message::LeaveDecision(choice) => {
@@ -428,6 +435,7 @@ impl MarkdownWindow {
                 };
                 match choice {
                     LeaveChoice::Cancel => {
+                        self.edit.conflict_sheet = false;
                         self.edit.pending_leave = None;
                         self.edit.finish_leave_after_save = false;
                         Task::none()
@@ -453,7 +461,9 @@ impl MarkdownWindow {
                 Task::none()
             }
             Message::UriOpened(result) => {
-                self.notice = result.err();
+                if let Err(error) = result {
+                    self.notice = Some(error);
+                }
                 Task::none()
             }
             Message::Paper(mode) => {
@@ -507,6 +517,7 @@ impl MarkdownWindow {
             | Message::CopyBlock(_)
             | Message::HoverCode(_)
             | Message::Copied(_)
+            | Message::PillContext
             | Message::Context(_)
             | Message::ContextDrill(_)
             | Message::LinkContext(_)
@@ -641,6 +652,11 @@ impl MarkdownWindow {
                 font_size,
                 pictures,
             } => {
+                let waited = |waiting: &Arc<String>| Arc::ptr_eq(waiting, &source);
+                let waited = print && self.pending_print.as_ref().is_some_and(waited);
+                if waited {
+                    self.pending_print = None;
+                }
                 // A delayed job must never open a sheet or send a printout for
                 // a different document or an earlier version of the text.
                 if self.edit.load != load
@@ -648,6 +664,12 @@ impl MarkdownWindow {
                     || *self.edit.text() != source
                     || self.font_size != font_size
                 {
+                    if waited && self.edit.load == load {
+                        self.notice = Some(crate::fl!("markdown-print-changed"));
+                    }
+                    return Task::none();
+                }
+                if print && !waited {
                     return Task::none();
                 }
                 let Some(pictures) = pictures else {

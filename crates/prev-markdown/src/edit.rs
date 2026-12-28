@@ -15,6 +15,10 @@ use prev_store::atomic::{self, FileIdentity};
 use crate::shortcuts;
 use crate::ui::Scheme;
 
+/// The byte order mark a file may begin with. It is kept in the file and out
+/// of the text.
+pub(super) const MARK: &str = "\u{feff}";
+
 mod changes;
 use changes::Snapshot;
 
@@ -33,6 +37,16 @@ struct Lit {
     at: Option<(text_editor::Cursor, Option<String>)>,
     selected: Range<usize>,
     formats: Vec<(shortcuts::Format, bool)>,
+}
+
+/// Showing the file's version instead of the text typed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShowTheirs {
+    No,
+    /// The question is open: the typing stays whatever is read meanwhile.
+    Asking,
+    /// The next read of the file replaces the text.
+    Agreed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +70,7 @@ pub enum SaveOutcome {
         load: Option<u64>,
     },
     ExternalConflict,
+    Locked,
     Failed(String),
     /// A save that did not succeed, with its file and the
     /// [`EditState::load`] it was begun in.
@@ -137,6 +152,8 @@ fn ended_alike(editor: &text_editor::Content, action: text_editor::Action) -> te
 pub struct EditState {
     pub active: bool,
     pub pane: EditPane,
+    pub(super) pane_width: std::cell::Cell<f32>,
+    pub(super) preview_pending: bool,
     /// Only created on entering Edit. Keep it across Done, including any
     /// unsaved changes and the selection to return to.
     pub content: Option<Buffer>,
@@ -155,8 +172,7 @@ pub struct EditState {
     pub external_change: bool,
     /// True while showing the external-conflict sheet (`Save as Copy…` / `Show Their Version` / `Cancel`).
     pub conflict_sheet: bool,
-    /// True while confirming discard of edits before reloading the external version.
-    pub confirm_show_theirs: bool,
+    pub(super) show_theirs: ShowTheirs,
     /// Pending close / link navigation waiting on the 3-button `Save / Don't Save / Cancel` sheet.
     pub pending_leave: Option<PendingLeave>,
     /// True once the user chose `Save` in `pending_leave` and we are awaiting save completion.
@@ -184,6 +200,8 @@ impl Default for EditState {
         Self {
             active: false,
             pane: EditPane::Source,
+            pane_width: std::cell::Cell::new(1040.),
+            preview_pending: false,
             content: None,
             editor_id: iced::widget::Id::unique(),
             sheet_id: iced::widget::Id::unique(),
@@ -193,7 +211,7 @@ impl Default for EditState {
             saving: false,
             external_change: false,
             conflict_sheet: false,
-            confirm_show_theirs: false,
+            show_theirs: ShowTheirs::No,
             pending_leave: None,
             finish_leave_after_save: false,
             discarded_for_close: false,
@@ -222,7 +240,7 @@ impl EditState {
         }
         self.external_change = false;
         self.conflict_sheet = false;
-        self.confirm_show_theirs = false;
+        self.show_theirs = ShowTheirs::No;
         self.saving = false;
         self.last_save_failed = false;
         self.typing = None;
@@ -319,7 +337,8 @@ impl EditState {
 }
 
 /// Writes `contents` to `path` using Cove's atomic external-change-safe writer:
-/// 1. Refuses if the file's identity or exact on-disk bytes no longer match what was loaded/last saved.
+/// 1. Refuses if the file's identity or exact on-disk bytes no longer match what was loaded/last saved,
+///    but for a byte order mark, which it writes again.
 /// 2. Writes to a sibling temporary file in the same folder and calls `sync_all()`.
 /// 3. Reads the sibling temporary file back and verifies its exact bytes match `contents`.
 /// 4. Checks the target revision both before and after the atomic exchange.
@@ -329,9 +348,26 @@ pub fn atomic_save_markdown(
     expected_identity: Option<&FileIdentity>,
     expected_saved_text: &str,
 ) -> SaveOutcome {
+    save_marked(path, contents, None, expected_identity, expected_saved_text)
+}
+
+/// The same, with the mark `marked` says rather than the one the file has.
+pub(super) fn save_marked(
+    path: &Path,
+    contents: &str,
+    marked: Option<bool>,
+    expected_identity: Option<&FileIdentity>,
+    expected_saved_text: &str,
+) -> SaveOutcome {
+    let mut has_mark = false;
     if let Some(expected) = expected_identity {
         match expected.read_current(path) {
             Ok(bytes) if bytes == expected_saved_text.as_bytes() => {}
+            Ok(bytes)
+                if bytes.strip_prefix(MARK.as_bytes()) == Some(expected_saved_text.as_bytes()) =>
+            {
+                has_mark = true;
+            }
             Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
                 return SaveOutcome::Failed(crate::saving::save_error(path, e));
             }
@@ -339,7 +375,12 @@ pub fn atomic_save_markdown(
         }
     }
 
-    match atomic::write_if_unchanged(path, contents.as_bytes(), expected_identity) {
+    let bytes: std::borrow::Cow<'_, str> = if marked.unwrap_or(has_mark) {
+        [MARK, contents].concat().into()
+    } else {
+        contents.into()
+    };
+    match atomic::write_if_unchanged(path, bytes.as_bytes(), expected_identity) {
         Ok(identity) => SaveOutcome::Saved {
             saved_text: contents.to_owned(),
             identity,
@@ -350,9 +391,7 @@ pub fn atomic_save_markdown(
         }
         // A file locked in Finder. ⌘S tries again, so
         // unlocking it is the way on.
-        Err(err) if crate::saving::refused_as_locked(path, &err) => {
-            SaveOutcome::Failed(crate::fl!("markdown-save-failed-locked"))
-        }
+        Err(err) if crate::saving::refused_as_locked(path, &err) => SaveOutcome::Locked,
         Err(err) => SaveOutcome::Failed(crate::saving::save_error(path, err)),
     }
 }

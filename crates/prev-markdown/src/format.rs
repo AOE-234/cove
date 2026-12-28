@@ -4,18 +4,24 @@
 //! page is drawn with, so the two never disagree.
 use std::ops::Range;
 
-use iced::widget::text_editor::Position;
+use iced::widget::{markdown, text_editor::Position};
 use prev_chrome::shortcuts::Format;
 use pulldown_cmark::{Event, Options, Parser, Tag};
 
 /// What the page itself is read with.
-pub(super) fn options() -> Options {
-    Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
-        | Options::ENABLE_TABLES
+fn options() -> Options {
+    Options::ENABLE_TABLES
         | Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_MATH
+}
+
+/// Reads `text` as the page does, past the information it may begin with.
+pub(super) fn read(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)> {
+    let start = markdown::front_matter(text);
+    Parser::new_ext(&text[start..], options())
+        .into_offset_iter()
+        .map(move |(event, range)| (event, start + range.start..start + range.end))
 }
 
 type Edits = Vec<(Range<usize>, String)>;
@@ -85,12 +91,11 @@ pub(super) fn active(text: &str, selection: &Range<usize>, format: Format) -> bo
 }
 
 /// Flips the `index`th box the page draws, when it still shows `done`.
-/// Numbered lists draw their number in place of a box, so theirs are not
-/// counted.
+/// Those in numbered lists are only drawn, so theirs are not counted.
 pub(super) fn tick(text: &str, index: usize, done: bool) -> Option<String> {
     let mut numbered = Vec::new();
     let mut seen = 0;
-    for (event, range) in Parser::new_ext(text, options()).into_offset_iter() {
+    for (event, range) in read(text) {
         match event {
             Event::Start(Tag::List(start)) => numbered.push(start.is_some()),
             Event::End(pulldown_cmark::TagEnd::List(_)) => {
@@ -337,7 +342,10 @@ fn parts(text: &str, selection: &Range<usize>) -> Vec<Range<usize>> {
 }
 
 fn spans(text: &str, selection: &Range<usize>, format: Format) -> Vec<Range<usize>> {
-    let around = paragraph(text, selection);
+    let mut around = paragraph(text, selection);
+    if around.start == 0 {
+        around.start = markdown::front_matter(&text[..around.end]);
+    }
     Parser::new_ext(&text[around.clone()], options())
         .into_offset_iter()
         .filter(|(event, _)| {

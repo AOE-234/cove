@@ -50,6 +50,7 @@ static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
 thread_local! {
     // Set alongside the other native menu items. AppKit rebuilds the two
     // submenus on demand, after the regular menu state was applied.
+    static MISSING: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
     static OPEN_ENABLED: Cell<bool> = const { Cell::new(true) };
     /// Delegates for File > Open in New Window and File > Open in New Tab;
     /// each NSMenu holds its delegate weakly.
@@ -127,6 +128,7 @@ static DURABLE_STORE_ENABLED: AtomicBool = AtomicBool::new(false);
 /// mirror starting at launch, before AppKit's run loop begins.
 pub fn enable_durable_store() {
     DURABLE_STORE_ENABLED.store(true, Ordering::Release);
+    drop(crate::bg::spawn(crate::drag::clean_up_after_crashes));
 }
 
 fn durable_store(
@@ -195,6 +197,7 @@ pub fn note_native(path: &Path, metadata: &Metadata, previous: Option<&Path>) ->
         return false;
     }
     if let Some(mtm) = MainThreadMarker::new() {
+        MISSING.with_borrow_mut(|missing| missing.retain(|p| p != path));
         if let Some(old) = previous {
             remove_native(mtm, old);
         }
@@ -345,67 +348,65 @@ pub fn recent_paths() -> Vec<PathBuf> {
     let Some(mtm) = MainThreadMarker::new() else {
         return Vec::new();
     };
-    let ctrl = controller(mtm);
-    let live: Vec<PathBuf> = ctrl
+    let live = native_paths(mtm);
+    let persisted = with_mirror(|mirror| mirror.list().to_vec()).unwrap_or_default();
+    prev_store::recents::Recents::merge_with_live(live, persisted).0
+}
+
+fn native_paths(mtm: MainThreadMarker) -> Vec<PathBuf> {
+    controller(mtm)
         .recentDocumentURLs()
         .iter()
         .map(|url| url_path(&url))
-        .collect();
-    let Some(persisted) = with_mirror(|mirror| mirror.list().to_vec()) else {
-        return live;
-    };
-    static RESEEDED: Once = Once::new();
-    merge_recents(
-        live,
-        persisted,
-        Path::is_file,
-        |paths| note_batch(paths, None),
-        &RESEEDED,
-        |path| {
-            if let Some(url) = file_url(path) {
-                ctrl.noteNewRecentDocumentURL(&url);
-            }
-        },
-    )
+        .collect()
 }
 
-fn merge_recents(
+fn restore_checked(mtm: MainThreadMarker, checked: Vec<PathBuf>, found: Vec<PathBuf>) {
+    let live = native_paths(mtm);
+    let Some(persisted) = with_mirror(|mirror| mirror.list().to_vec()) else {
+        return;
+    };
+    static RESEEDED: Once = Once::new();
+    merge_checked(
+        live,
+        persisted,
+        &checked,
+        &found,
+        |paths| {
+            RESEEDED.call_once(|| {
+                let ctrl = controller(mtm);
+                for path in paths {
+                    if let Some(url) = file_url(path) {
+                        ctrl.noteNewRecentDocumentURL(&url);
+                    }
+                }
+            });
+        },
+        |paths| note_batch(paths, None),
+    );
+}
+
+fn merge_checked(
     live: Vec<PathBuf>,
     persisted: Vec<PathBuf>,
-    mut check: impl FnMut(&Path) -> bool,
+    checked: &[PathBuf],
+    found: &[PathBuf],
+    restore: impl FnOnce(&[PathBuf]),
     backfill: impl FnOnce(Vec<PathBuf>),
-    reseeded: &Once,
-    mut restore: impl FnMut(&Path),
-) -> Vec<PathBuf> {
-    let mut files = std::collections::HashMap::new();
-    let mut is_file = |path: &Path| *files.entry(path.to_owned()).or_insert_with(|| check(path));
-    let had_live_only = live
-        .iter()
-        .any(|p| !persisted.contains(p) && !is_disposable(p) && is_file(p));
-    let (merged, restored) = prev_store::recents::Recents::merge_with_live(live, persisted);
-    // Backfill pre-upgrade AppKit live entries into recents.toml on first launch
-    // so the very next re-signed update preserves them too.
-    if had_live_only {
-        backfill(
-            merged
-                .iter()
-                .rev()
-                .filter(|p| !is_disposable(p) && is_file(p))
-                .cloned()
-                .collect(),
-        );
+) {
+    let (current, restored) =
+        prev_store::recents::Recents::merge_with_live(live, persisted.iter().cloned());
+    if checked != current {
+        return;
     }
+    MISSING.set(current.into_iter().filter(|p| !found.contains(p)).collect());
+    let oldest: Vec<_> = found.iter().rev().cloned().collect();
     if !restored.is_empty() {
-        reseeded.call_once(|| {
-            // Re-note oldest first so newest stays at the top of AppKit's list.
-            for path in merged.iter().rev() {
-                if is_file(path) {
-                    restore(path);
-                }
-            }
-        });
+        restore(&oldest);
     }
-    merged
+    if found.iter().any(|path| !persisted.contains(path)) {
+        backfill(oldest);
+    }
 }
 
 /// The files the File menu lists, newest first.
@@ -426,16 +427,30 @@ pub fn start_paths(
 ) -> (Vec<(PathBuf, Metadata)>, bool) {
     let wanted = wanted.min(KEPT);
     let mut found = Vec::new();
+    let restore = wanted == KEPT && DURABLE_STORE_ENABLED.load(Ordering::Acquire);
+    let mut checked = Vec::new();
     let mut paths = paths.peekable();
     while found.len() < wanted {
         let Some(path) = paths.next() else {
-            return (found, false);
+            break;
         };
+        if restore {
+            checked.push(path.clone());
+        }
         if let Ok(metadata) = std::fs::metadata(&path)
             && metadata.is_file()
         {
             found.push((path, metadata));
         }
+    }
+    if restore {
+        let available = found
+            .iter()
+            .map(|(path, _)| path)
+            .filter(|p| !is_disposable(p))
+            .cloned()
+            .collect();
+        crate::print_macos::on_main(move |mtm| restore_checked(mtm, checked, available));
     }
     let more = paths.peek().is_some();
     (found, more)
@@ -551,7 +566,7 @@ impl RecentMenu {
         let paths: Vec<(Retained<NSURL>, PathBuf)> = menu_entries(
             merged
                 .into_iter()
-                .filter(|path| path.is_file())
+                .filter(|path| !MISSING.with_borrow(|missing| missing.contains(path)))
                 .filter_map(|path| file_url(&path).map(|url| (url, path))),
         );
         let titles = titles(
@@ -561,15 +576,21 @@ impl RecentMenu {
                 .collect::<Vec<_>>(),
         );
         let workspace = NSWorkspace::sharedWorkspace();
-        for ((url, _), title) in paths.iter().zip(&titles) {
+        for ((url, path), title) in paths.iter().zip(&titles) {
             let item = menu_item(mtm, title, Some(sel!(openRecent:)));
             item.setEnabled(enabled);
             unsafe { item.setTarget(Some(self)) };
             unsafe { item.setRepresentedObject(Some(url)) };
-            let Some(name) = url.path() else {
-                continue;
-            };
-            let icon = workspace.iconForFile(&name);
+            // A type icon never has to fetch the file from a sleeping drive.
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or_default();
+            #[allow(
+                deprecated,
+                reason = "The available AppKit bindings accept a file extension"
+            )]
+            let icon = workspace.iconForFileType(&NSString::from_str(ext));
             icon.setSize(NSSize::new(16.0, 16.0));
             item.setImage(Some(&icon));
             show_image(&item);
@@ -648,46 +669,12 @@ pub fn install_open_submenus(
 
 #[cfg(test)]
 mod disposable_tests;
+#[cfg(test)]
+mod restore_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn recent_files_are_checked_only_when_needed_and_at_most_once() {
-        let a = PathBuf::from("/grades/a.pdf");
-        let b = PathBuf::from("/grades/b.pdf");
-        let mut checked = vec![];
-        let mut check = |p: &Path| {
-            checked.push(p.to_owned());
-            true
-        };
-        merge_recents(
-            vec![a.clone()],
-            vec![a.clone()],
-            &mut check,
-            |_| unreachable!(),
-            &Once::new(),
-            |_| unreachable!(),
-        );
-        assert!(checked.is_empty());
-        let mut restored = vec![];
-        let mut saved = vec![];
-        merge_recents(
-            vec![a.clone()],
-            vec![b.clone()],
-            |p| {
-                checked.push(p.to_owned());
-                true
-            },
-            |paths| saved = paths,
-            &Once::new(),
-            |p| restored.push(p.to_owned()),
-        );
-        assert_eq!(saved, [b.clone(), a.clone()]);
-        assert_eq!(restored, saved);
-        assert_eq!(checked, [a, b]);
-    }
 
     /// [`start_paths`]' paths, without their metadata.
     fn paths_of(paths: impl Iterator<Item = PathBuf>, wanted: usize) -> (Vec<PathBuf>, bool) {

@@ -37,6 +37,19 @@ fn drain(w: &mut PdfWindow, task: Task<Message>) {
     }
 }
 
+fn receive_export(window: &mut PdfWindow, done: Vec<Message>) {
+    assert!(
+        done.iter()
+            .any(|m| matches!(m, Message::Export(ExportMessage::Done(Ok(_))))),
+        "{done:?}"
+    );
+    assert_eq!(window.save_state(), SaveState::Saving);
+    for message in done {
+        let _ = window.update(message);
+    }
+    assert!(!window.has_exports_running());
+}
+
 fn load_display(v: &mut PdfViewer) -> prev_pdf::geometry::Size {
     let page = flatten(block_on(v.handle.display(0))).unwrap();
     let size = page.size();
@@ -58,30 +71,6 @@ fn open_pdf(name: &str, bytes: &[u8]) -> (tempfile::TempDir, PathBuf, PdfWindow)
 fn reopened_screen(path: &Path) -> Vec<u8> {
     let saved = MupdfEngine.open(path).unwrap();
     preview_then_screen(&*saved.display(0).unwrap())
-}
-
-#[test]
-fn sharpened_export_preserves_the_selected_figure_in_png() {
-    let (dir, _, mut w) = open_pdf("edge.pdf", &fixture());
-    let original = screen(w.viewer().unwrap(), PaperMode::Original);
-    let (id, _) = PdfWindow::image_menu(w.viewer().unwrap(), 0, Point::new(28., 35.)).unwrap();
-    let pending = w.image_action(0, id, ImageAction::Sharpen, false);
-    drain(&mut w, pending);
-    let sharp = screen(w.viewer().unwrap(), PaperMode::Original);
-    assert_ne!(original, sharp);
-    let path = dir.path().join("copy.png");
-    for message in [
-        Message::PageAction(PageAction::Export),
-        Message::Export(ExportMessage::Format(crate::pdf::export::Format::Png)),
-        Message::Export(ExportMessage::Dpi(144.)),
-        Message::Export(ExportMessage::Target(Ok(Some(path.clone())))),
-    ] {
-        let task = w.update(message);
-        drain(&mut w, task);
-    }
-    let out = ::image::open(path).unwrap().into_rgba8();
-    assert_eq!(out.dimensions(), (320, 160));
-    assert!(out.as_raw() == &sharp[160 * 80 * 4..]);
 }
 
 #[test]
@@ -295,11 +284,7 @@ fn sharpen_masked_figure_on_each_paper_and_reopen_both_copies() {
         let target = dir.path().join(format!("{name}.pdf"));
         let done =
             all_outputs(window.enhanced_target(ticket.clone(), epoch, Ok(Some(target.clone()))));
-        assert!(
-            done.iter()
-                .any(|m| matches!(m, Message::Export(ExportMessage::Done(Ok(_))))),
-            "{done:?}"
-        );
+        receive_export(&mut window, done);
         let saved = MupdfEngine.open(&target).unwrap().display(0).unwrap();
         assert_eq!(
             Sha256::digest(&saved.render(scale, area).unwrap().pixels),
@@ -356,12 +341,7 @@ fn sharpen_view_restore_and_save_copy_leave_close_and_quit_clean() {
     }
     let target = dir.path().join("Enhanced.pdf");
     let done = all_outputs(window.enhanced_target(ticket.clone(), epoch, Ok(Some(target.clone()))));
-    assert!(
-        done.iter()
-            .any(|m| matches!(m, Message::Export(ExportMessage::Done(Ok(_))))),
-        "{done:?}"
-    );
-    assert!(!window.has_exports_running());
+    receive_export(&mut window, done);
     assert!(
         reopened_screen(&target) == after,
         "reopened preview or full image differs"
@@ -519,6 +499,49 @@ fn all_scanned_pages_sharpen_as_one_change_and_strips_join() {
 }
 
 #[test]
+fn closing_and_printing_wait_for_every_scanned_page() {
+    for stopped in [false, true] {
+        let (_dir, path, mut w) = open_pdf("Scan.pdf", &scans());
+        let before = reopened_screen(&path);
+        assert_eq!(w.save_state(), SaveState::Saved);
+        let mut replies = all_outputs(w.update(Message::Sharpen(Step::AllScans)));
+        assert_eq!(w.save_state(), SaveState::Saving, "closing waits");
+        assert!(w.is_settled(), "a rename need not wait");
+        let _ = w.print();
+        for _page in 0..3 {
+            assert_eq!(w.save_state(), SaveState::Saving);
+            assert!(!w.share_status().permits(true));
+            assert_eq!(w.leaving.len(), 1, "the print waits");
+            assert_eq!(replies.len(), 1);
+            let next = if stopped {
+                Message::Sharpen(Step::StopScans)
+            } else {
+                replies.remove(0)
+            };
+            replies = all_outputs(w.update(next));
+            if stopped {
+                break;
+            }
+        }
+        assert!(!w.arriving());
+        assert!(w.leaving.is_empty());
+        let (prints, others): (Vec<_>, Vec<_>) =
+            (replies.into_iter()).partition(|reply| matches!(reply, Message::PrintReady(Ok(_), _)));
+        assert_eq!(prints.len(), 1, "the print goes on by itself");
+        // Not handed on: that would open the window of the Mac for printing.
+        drop(prints);
+        for reply in others {
+            let task = w.update(reply);
+            settle(&mut w, task);
+        }
+        let task = w.save_everything();
+        settle(&mut w, task);
+        assert_eq!(w.save_state(), SaveState::Saved, "{:?}", w.notice());
+        assert_eq!(reopened_screen(&path) == before, stopped);
+    }
+}
+
+#[test]
 fn stopping_the_scans_changes_nothing_and_own_choices_stay() {
     let (_dir, _, mut w) = open_pdf("Scan.pdf", &scans());
     let first = w.update(Message::Sharpen(Step::AllScans));
@@ -661,12 +684,166 @@ fn the_last_of_several_quick_choices_wins_and_each_command_opens_one_panel() {
 /// instead of waiting for a save nobody began.
 #[test]
 fn rename_writes_a_sharpened_figure_first() {
-    let (_dir, _, mut w) = open_pdf("Figure.pdf", &fixture());
+    let (_dir, path, mut w) = open_pdf("Figure.pdf", &fixture());
     let (id, _) = PdfWindow::image_menu(w.viewer().unwrap(), 0, Point::new(28., 35.)).unwrap();
     let sharpen = w.image_action(0, id, ImageAction::Sharpen, false);
     drain(&mut w, sharpen);
     assert!(!w.is_settled());
+    let expected = screen(w.viewer().unwrap(), PaperMode::Original);
     let write = w.write_owed_for_rename();
     drain(&mut w, write);
     assert!(w.is_settled());
+    assert_eq!(reopened_screen(&path), expected);
+}
+
+mod exports;
+
+#[test]
+fn a_strength_chosen_during_the_last_check_is_kept_when_the_panel_closes() {
+    let (_dir, _, mut w) = open_pdf("Figure.pdf", &fixture());
+    let first = w.shortcut(Action::Sharpen).unwrap();
+    let next = w.update(choose(Strength::Max));
+    let closed = w.update(Message::Overflow(None));
+    assert!(w.open_panel().is_none());
+    assert_eq!(w.save_state(), SaveState::Saving);
+    settle(&mut w, Task::batch([first, next, closed]));
+    let edits = w.viewer().unwrap().image_edits(0);
+    assert!(!edits.is_empty());
+    assert!(edits.iter().all(|e| e.settings.strength == Strength::Max));
+}
+
+#[test]
+fn restore_and_undo_also_take_back_a_strength_that_still_waits() {
+    for undo in [false, true] {
+        let (_dir, _, mut w) = open_pdf("Figure.pdf", &fixture());
+        let first = w.shortcut(Action::Sharpen).unwrap();
+        let next = w.update(choose(Strength::Max));
+        let back = if undo {
+            w.shortcut(Action::Undo).unwrap()
+        } else {
+            w.update(Message::Sharpen(Step::Restore))
+        };
+        settle(&mut w, Task::batch([first, next, back]));
+        assert!(sharpened_pages(&w).is_empty(), "undo: {undo}");
+        assert_eq!(w.save_state(), SaveState::Saved);
+    }
+}
+
+#[test]
+fn page_commands_take_the_strength_the_panel_shows() {
+    let strengths = |w: &PdfWindow, page| -> Vec<_> {
+        let edits = w.viewer().unwrap().image_edits(page).iter();
+        edits.map(|e| e.settings.strength).collect()
+    };
+    let click = |w: &mut PdfWindow, point| {
+        let (id, _) = PdfWindow::image_menu(w.viewer().unwrap(), 0, point).unwrap();
+        w.image_action(0, id, ImageAction::Sharpen, false)
+    };
+    let (_dir, _, mut w) = open_pdf("Figure.pdf", &fixture());
+    let first = click(&mut w, Point::new(28., 35.));
+    let next = w.update(choose(Strength::Max));
+    let whole = w.update(Message::Sharpen(Step::WholePage));
+    settle(&mut w, Task::batch([first, next, whole]));
+    assert_eq!(strengths(&w, 0), [Strength::Max; 2]);
+
+    let (_dir, _, mut w) = open_pdf("Scan.pdf", &scans());
+    let first = click(&mut w, Point::new(50., 30.));
+    let next = w.update(choose(Strength::Max));
+    let all = w.update(Message::Sharpen(Step::AllScans));
+    settle(&mut w, Task::batch([first, next, all]));
+    assert_eq!(strengths(&w, 0), [Strength::Max; 2]);
+    assert_eq!(strengths(&w, 2), [Strength::Max]);
+}
+
+#[test]
+fn a_page_change_ends_the_run_through_the_scans_and_says_so() {
+    for during in [true, false] {
+        let (_dir, _, mut w) = open_pdf("Scan.pdf", &scans());
+        let run = w.update(Message::Sharpen(Step::AllScans));
+        let turn = w.viewer_mut().unwrap().rotate_pages(1);
+        let turn = turn.map(Message::Viewer);
+        let order = if during { [run, turn] } else { [turn, run] };
+        for task in order {
+            settle(&mut w, task);
+        }
+        assert!(w.scans.is_none(), "during: {during}");
+        assert!(sharpened_pages(&w).is_empty());
+        assert!(w.notice().unwrap().contains("stopped sharpening"));
+        let again = w.update(Message::Sharpen(Step::AllScans));
+        settle(&mut w, again);
+        assert_eq!(sharpened_pages(&w), [(0, 2), (2, 1)]);
+    }
+}
+
+#[test]
+fn a_file_replaced_by_another_program_closes_the_panel_and_ends_the_run() {
+    let (dir, path, mut w) = open_pdf("Scan.pdf", &scans());
+    let sharpen = w.shortcut(Action::Sharpen).unwrap();
+    settle(&mut w, sharpen);
+    let save = w.save_everything();
+    settle(&mut w, save);
+    assert_eq!(w.save_state(), SaveState::Saved);
+    assert!(w.open_panel().is_some());
+    let run = w.update(Message::Sharpen(Step::AllScans));
+    let other = dir.path().join("other.pdf");
+    std::fs::write(&other, scans()).unwrap();
+    std::fs::rename(&other, &path).unwrap();
+    let opened = test_output(w.update(Message::FileChangedOnDisk));
+    let _ = w.update(opened);
+    assert!(sharpened_pages(&w).is_empty(), "the new file is shown");
+    assert!(w.sharpen.is_none() && w.overflow.is_none());
+    assert!(w.scans.is_none());
+    settle(&mut w, run);
+    assert!(sharpened_pages(&w).is_empty());
+}
+
+#[test]
+fn scans_that_all_failed_are_counted_not_denied() {
+    let (_dir, _, mut w) = open_pdf("Scan.pdf", &scans());
+    let mut task = w.update(Message::Sharpen(Step::AllScans));
+    while let Some(mut message) = all_outputs(task).pop() {
+        if let Message::Sharpen(Step::Scanned(.., result)) = &mut message {
+            *result = Err("no".into());
+        }
+        task = w.update(message);
+    }
+    assert_eq!(w.notice(), Some("Cove couldn’t sharpen 3 pages."));
+}
+
+#[test]
+fn a_stopped_run_adds_nothing_to_the_next_one() {
+    let (_dir, _, mut w) = open_pdf("Scan.pdf", &scans());
+    let first = w.update(Message::Sharpen(Step::AllScans));
+    let _ = w.update(Message::Sharpen(Step::StopScans));
+    let v = w.viewer_mut().unwrap();
+    let last = flatten(block_on(v.handle.display(2))).unwrap();
+    let _ = v.update(PdfMessage::DisplayReady(2, Some(SharedDisplay(last))));
+    let open = w.open_sharpen(2, None, false);
+    settle(&mut w, open);
+    let strong = w.update(choose(Strength::Max));
+    settle(&mut w, strong);
+    let second = w.update(Message::Sharpen(Step::AllScans));
+    settle(&mut w, first);
+    settle(&mut w, second);
+    assert_eq!(sharpened_pages(&w), [(0, 2), (2, 1)]);
+    let edits = w.viewer().unwrap().image_edits(0);
+    assert!(edits.iter().all(|e| e.settings.strength == Strength::Max));
+}
+
+#[test]
+fn a_page_not_read_yet_is_read_before_anyone_says_it_has_no_picture() {
+    super::super::save_tests::isolate_stores();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Figure.pdf");
+    std::fs::write(&path, fixture()).unwrap();
+    let (mut w, opening) = PdfWindow::open(path);
+    let _ = w.update(test_output(opening));
+    assert!(w.viewer().unwrap().image_display(0).is_none());
+    let sharpen = w.shortcut(Action::Sharpen).unwrap();
+    assert_eq!(w.notice(), None);
+    assert_eq!(w.save_state(), SaveState::Saving, "closing waits for it");
+    settle(&mut w, sharpen);
+    assert_eq!(sharpened_pages(&w), [(0, 2)]);
+    assert!(w.open_panel().is_some());
+    assert!(!w.arriving());
 }

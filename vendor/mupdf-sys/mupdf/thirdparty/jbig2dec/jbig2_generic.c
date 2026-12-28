@@ -1388,10 +1388,10 @@ jbig2_decode_generic_region(Jbig2Ctx *ctx,
 }
 
 /**
- * Handler for immediate generic region segments
+ * Handler for generic region segments
  */
 int
-jbig2_immediate_generic_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data)
+jbig2_generic_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data)
 {
     Jbig2RegionSegmentInfo rsi;
     byte seg_flags;
@@ -1406,6 +1406,7 @@ jbig2_immediate_generic_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte 
     Jbig2ArithCx *GB_stats = NULL;
     uint32_t height;
     Jbig2Page *page = &ctx->pages[ctx->current_page];
+    const int intermediate = (segment->flags & 63) == 36;
 
     /* 7.4.6 */
     if (segment->data_length < 18)
@@ -1450,7 +1451,9 @@ jbig2_immediate_generic_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte 
     params.USESKIP = 0;
     memcpy(params.gbat, gbat, gbat_bytes);
 
-    if (page->height == 0xffffffff && page->striped && page->stripe_size > 0) {
+    if (intermediate) {
+        /* a later segment refers to the whole region, wherever the page ends */
+    } else if (page->height == 0xffffffff && page->striped && page->stripe_size > 0) {
         if (rsi.y >= page->end_row + page->stripe_size) {
             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "ignoring %u x %u region at (%u, %u) outside of stripe at row %u covering %u rows, on page of height %u", rsi.width, rsi.height, rsi.x, rsi.y, page->end_row, page->stripe_size, page->image->height);
             return 0;
@@ -1508,6 +1511,11 @@ jbig2_immediate_generic_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte 
             code = jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to decode immediate generic region");
             goto cleanup;
         }
+    }
+
+    if (intermediate) {
+        segment->result = jbig2_image_reference(ctx, image);
+        goto cleanup;
     }
 
     code = jbig2_page_add_result(ctx, &ctx->pages[ctx->current_page], image, rsi.x, rsi.y, rsi.op);

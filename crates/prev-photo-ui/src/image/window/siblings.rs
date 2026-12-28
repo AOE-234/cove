@@ -2,6 +2,8 @@
 //! Link the precise item, including when it is not the active filmstrip image.
 use super::*;
 
+pub(super) const EDITED_IN_ANOTHER_TAB: &str = "Finish editing this photo in the other tab first.";
+
 impl ImageWindow {
     /// A neighbor can finish decoding before a different tab saves it.
     /// Only discard speculative pixels. Never replace a visited editor.
@@ -73,6 +75,7 @@ impl ImageWindow {
             let item = &self.items[index];
             (self.turned_svg(index)
                 || self.pixel_edits_pending(index)
+                || self.arrives_at(index)
                 || item.markup.as_ref().is_some_and(Markup::has_content))
             .then_some(item.path.as_path())
         })
@@ -86,7 +89,7 @@ impl ImageWindow {
         {
             true
         } else {
-            self.notice = Some("Finish editing this photo in the other tab first.".into());
+            self.notice = Some(EDITED_IN_ANOTHER_TAB.into());
             false
         }
     }
@@ -119,7 +122,7 @@ impl ImageWindow {
                 self.last_shown = None;
                 self.color = ColorAdjust::default();
                 self.live_reload_generation = self.live_reload_generation.wrapping_add(1);
-                self.live_reload_in_flight = false;
+                self.live_reload_in_flight = None;
                 self.selection = None;
                 self.inspector = None;
                 tasks.push(self.load_item_now(index));

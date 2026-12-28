@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.0-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v1.0.0 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.1-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v1.0.1 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -33,7 +33,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-1.0.0-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-1.0.1-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -69,18 +69,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.0-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.1-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-1.0.0-arm64.dmg.sha256
+   shasum -a 256 -c Cove-1.0.1-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-1.0.0-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-1.0.1-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -109,7 +109,7 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ### Compared to Skim
 - **Standard embedded annotations:** By default, Skim stores notes in macOS extended attributes (with an optional `.skim` backup file) unless you export a copy with embedded notes. Cove writes highlights, notes, ink, shapes, and form entries directly into the PDF so Windows, iPad, and Apple Preview users see them immediately.
-- **Two-document Split View & more formats:** While Skim includes single-document Split PDF, Cove lets you compare two separate documents (or two spots in one file) Side by Side or Top & Bottom with independent linked scroll speeds, alongside interactive PDF forms, signatures, permanent redaction, Markdown, folder photos, and SVGs.
+- **Two-document Split View & more formats:** While Skim includes single-document Split PDF, Cove lets you compare two separate documents (or two spots in one file) Side by Side or Top & Bottom with independent linked scroll speeds, alongside interactive PDF forms, signatures, redaction, Markdown, folder photos, and SVGs.
 
 ### Compared to PDF Expert and PDFgear
 - **Free and open source (`AGPL-3.0-or-later`):** No accounts, subscriptions, or paywalled markup, form, redaction, or page tools.
@@ -117,30 +117,20 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 1.0.0
+## What's new in 1.0.1
 
-If you have 0.14.31 (or 0.14.24–0.14.30), Cove downloads this update for you. If you use an older version, download 1.0.0 and drag it into Applications to replace your copy. macOS may ask once more for access to your folders.
+If you have 1.0.0 (or 0.14.24–0.14.31), Cove downloads this update for you automatically. If you're on an older version, download 1.0.1 and drag it into **Applications** to replace your copy. macOS may ask once more for permission to access your folders.
 
-### New features
+Cove 1.0.1 closes security faults when opening PDFs and strengthens redaction, password exports, clean copies, and page deletion. It also fixes forms filled in side by side in Split View, waits for recent edits before closing or exporting, and improves notes and photos.
 
-- **Go back to an earlier version of a Markdown note.** Cove keeps what the note said before the first save each time you open it. Choose File > Revert To to pick a version. What you have now is kept as a version first.
-- **A small formatting bar while you edit Markdown.** Bold, Italic, Heading and List sit in the bar, and the ⋯ beside them has Code, Quote, Link, Checklist and Divider. Click Bold again to take it off, or Heading again for a smaller size. ⌘B, ⌘I and ⌘K work too, and Undo takes back one step at a time.
-- **Export a clean copy.** Choose File > Export Clean Copy…, or turn it on in Export, to get a PDF without highlights, notes or other markup. Applied redactions stay redacted, your own file is not touched, and your bookmarks already stay on your Mac.
-- **Whole pages and whole scans.** Choose Sharpen Whole Page, or Sharpen All Scanned Pages. One Undo takes it all back, and you can stop at any time.
-- **The same tool for photos.** Photos get the full Sharpen Image panel from ⋯, right-click and the menu bar. You can give it a shortcut in Settings > Shortcuts.
-
-### Improvements
-
-- **Sharpen rescues much worse pictures.** It now works out what went wrong, then undoes it: a figure far out of focus, a photo of homework taken with a shaky hand, heavy JPEG blocks, dots from a printing press, pale pencil in a shadow, dark slides, and tiny formulas or labels.
-- **Split View zooms the page under the pointer.** You no longer have to click a page first. With three or more tabs, each name sits over its own page.
-- **Truer photo colors and wider format support.** Wide-color and Display P3 photos now match macOS color rendering, grayscale and CMYK images open cleanly, and Remove Location checks every metadata block in WebP files.
-
-### Bug fixes
-
-- **Redaction removes hidden copies of the words.** Some PDFs keep a second, unseen copy of their text for screen readers, and an earlier Cove could leave the redacted words in it. Those copies now go too. If you shared a redacted PDF made with an earlier version, redact the original once more and send the new file.
-- **Safer with files from strangers.** A damaged or hostile PDF could crash Cove, hang it, or reach outside its own memory as the file opened. Many such faults in the PDF engine are closed, including two with public security notices, and only everyday picture types are read inside a text note.
-- **Remove Location reaches every copy.** It now covers iPhone HEIC photos, pictures inside TIFF files with several pages, and places written in other ways. The date and camera stay.
-- **A clear way out when a save fails.** If a PDF can't be saved, ⌘S opens Export so you can keep a copy. ⌘S also saves details you typed in the Photo Inspector.
+**What you should do if you used an earlier version:**
+- **Password-protected PDFs exported in Cove:** Export them again from the original with a password in Cove 1.0.1 and replace the old files (re-saving does not help, and sent copies stay weak, though passwords were never given away). Files locked by other apps are not affected.
+- **Redacted PDFs you shared or kept:** Redact them again from the original and replace or re-share the old copies, because earlier versions could leave markup, form answers, screen-reader text, off-screen pages, or letters beside a mark.
+- **Any chosen pages taken from a private PDF:** If you exported, dragged, copied, or moved one or more pages from a PDF with private pages, make the copy again from the original and replace or re-share it; earlier versions could carry unseen images from other pages (exporting pages as pictures was not affected).
+- **PDFs where you deleted private pages:** Delete those pages again from the original and replace or re-share the copy, because in some PDFs pictures from deleted pages could remain in the file (opening and saving in 1.0.1 does not clean an old copy).
+- **Clean copies you shared or kept:** Make them again from the original, because earlier versions could still hold words from a removed note where nobody sees them.
+- **Flattened copies:** Compare earlier copies with the original and export again if any picture, word, or answer is missing or wrong, or if hidden notes appeared.
+- **Forms filled in or graded side by side in Split View:** Check those fields for missing or wrong entries.
 
 The [changelog](CHANGELOG.md) lists everything else.
 
@@ -148,7 +138,7 @@ The [changelog](CHANGELOG.md) lists everything else.
 
 ## What else is included
 
-- **PDF markup & forms:** Pen, Circle Eraser (`E`), Stroke Eraser (`X`), Highlight/Underline/Strikethrough, sticky notes with sidebar folders, text boxes, shapes, signatures, permanent redaction, interactive forms, and `File → Combine Files…`.
+- **PDF markup & forms:** Pen, Circle Eraser (`E`), Stroke Eraser (`X`), Highlight/Underline/Strikethrough, sticky notes with sidebar folders, text boxes, shapes, signatures, redaction, interactive forms, and `File → Combine Files…`.
 - **On-device OCR:** Uses Apple Vision to make scanned and rotated PDFs searchable and selectable without modifying the PDF on disk.
 - **Folder photo browsing:** Views PNG, JPEG, HEIC, AVIF, GIF, TIFF, WebP, and camera RAW with Left/Right arrow navigation, two-step Crop, Rotate/Flip, Adjust Color, Resize, right-click undoable Sharpen, GPS metadata removal, and Version Revert.
 - **Themes & Look Up:** Light and Dark modes (warm paper, macOS System Accent, or custom accent), middle-click / Force Click / `⌃⌘D` Dictionary Look Up, and reading-place memory stored outside your PDFs.
@@ -168,7 +158,7 @@ The [changelog](CHANGELOG.md) lists everything else.
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 1.0.0 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 1.0.1 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 

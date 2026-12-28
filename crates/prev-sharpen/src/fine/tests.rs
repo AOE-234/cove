@@ -1,52 +1,23 @@
 use super::*;
 
-#[test]
-fn sharpening_a_scan_keeps_paper_grain_and_ink_within_their_original_range() {
-    let (w, h) = (48, 16);
-    let input: Vec<_> = (0..w * h)
-        .map(|i| {
-            let v = match i % w {
-                0..=19 => 40,
-                20..=25 => [48, 72, 108, 152, 188, 212][i % w - 20],
-                _ => 220 + ((i + i / w) % 2) as u8 * 5,
-            };
-            [v; 3]
-        })
-        .collect();
-    for strong in [false, true] {
-        let mut output = vec![[0; 3]; w * h];
-        plane::<3>(
-            input.as_flattened(),
-            output.as_flattened_mut(),
-            w,
-            1,
-            strong,
-        );
-        let row = &output[8 * w..9 * w];
-        assert!(row[23][0] - row[22][0] > 44);
-        assert!(row.iter().all(|p| (40..=225).contains(&p[0])));
-        assert_eq!(&row[30..], &input[8 * w + 30..9 * w]);
-    }
-}
-
 // Measure the middle four fine samples under each original pixel.
 // An off-centre minimum elsewhere in the row cannot pass this test.
 fn check_peak_gaps(rows: &[[u8; 8]], gaps: &[(usize, usize, usize)]) {
     let (w, s) = (32, 4);
-    let mut src = vec![[241u8; 3]; w * (rows.len() + 10)];
+    let mut src = vec![241u8; w * (rows.len() + 10)];
     for (y, row) in rows.iter().enumerate() {
         for (x, &ink) in row.iter().enumerate() {
-            src[(y + 5) * w + x + 12] = [255 - ink; 3];
+            src[(y + 5) * w + x + 12] = 255 - ink;
         }
     }
     for strong in [false, true] {
-        let mut dst = vec![0; src.len() * 3 * s * s];
-        plane::<3>(src.as_flattened(), &mut dst, w, s, strong);
+        let mut dst = vec![0; src.len() * s * s];
+        plane(&src, &mut dst, w, s, strong);
         for &(y, left, right) in gaps {
             let light = |x: usize| {
                 let j = ((y + 5) * s + 1) * w * s + (12 + x) * s + 1;
                 [j, j + 1, j + w * s, j + w * s + 1]
-                    .map(|k| i32::from(dst[k * 3 + 1]))
+                    .map(|k| i32::from(dst[k]))
                     .iter()
                     .sum::<i32>()
                     / 4
@@ -101,40 +72,23 @@ fn fine_grid_recovers_faint_diagonals_without_joining_parallel_strokes() {
         let d = y.abs().min((y - 4.).abs());
         *pixel = (88. * (-2. * d * d).exp()).round() as u8;
     }
-    let color: Vec<_> = mask
-        .iter()
-        .flat_map(|&a| [246 - a, 242 - a, 239 - a])
-        .collect();
+    let page: Vec<_> = mask.iter().map(|&a| 242 - a).collect();
     for strong in [false, true] {
-        let mut alpha = vec![0; mask.len() * s * s];
-        let mut rgb = vec![0; alpha.len() * 3];
-        plane::<1>(&mask, &mut alpha, w, s, strong);
-        plane::<3>(&color, &mut rgb, w, s, strong);
-        for opacity in [true, false] {
-            let mut peaks = Vec::new();
-            for x in 10 * s..(w - 10) * s {
-                let center = ((y_at((x as f32 + 0.5) / s as f32 - 0.5) + 0.5) * s as f32) as usize;
-                let at = |y| {
-                    let i = y * w * s + x;
-                    if opacity {
-                        alpha[i]
-                    } else {
-                        242u8.saturating_sub(rgb[i * 3 + 1])
-                    }
-                };
-                for y in [center, center + 4 * s] {
-                    peaks.push((y - s..=y + s).map(at).max().unwrap());
-                }
-                assert!(at(center + 2 * s) < 8, "merged bonds");
-                assert_eq!(
-                    &rgb[((center - 3 * s) * w * s + x) * 3..][..3],
-                    &[246, 242, 239]
-                );
+        let mut out = vec![0; page.len() * s * s];
+        plane(&page, &mut out, w, s, strong);
+        let mut peaks = Vec::new();
+        for x in 10 * s..(w - 10) * s {
+            let center = ((y_at((x as f32 + 0.5) / s as f32 - 0.5) + 0.5) * s as f32) as usize;
+            let at = |y| 242u8.saturating_sub(out[y * w * s + x]);
+            for y in [center, center + 4 * s] {
+                peaks.push((y - s..=y + s).map(at).max().unwrap());
             }
-            let min = peaks.iter().copied().min().unwrap();
-            let max = peaks.iter().copied().max().unwrap();
-            assert!(min >= 130 && max - min < 35);
+            assert!(at(center + 2 * s) < 8, "merged bonds");
+            assert_eq!(out[(center - 3 * s) * w * s + x], 242);
         }
+        let min = peaks.iter().copied().min().unwrap();
+        let max = peaks.iter().copied().max().unwrap();
+        assert!(min >= 130 && max - min < 35);
     }
 }
 
@@ -150,21 +104,21 @@ fn faint_crossbars_survive_between_the_counters_of_crowded_small_type() {
         [55, 98, 57, 18],
     ];
     let (w, h, s) = (48, 22, 4);
-    let paper = [218u8, 237, 232];
+    let paper = 237u8;
     let mut pattern = vec![paper; w * h];
     for (y, row) in source.into_iter().enumerate() {
         for x in 0..36 {
-            pattern[(y + 8) * w + x + 5] = paper.map(|c| c - row[x % 4]);
+            pattern[(y + 8) * w + x + 5] = paper - row[x % 4];
         }
     }
     for strong in [false, true] {
-        let mut out = vec![0; w * h * s * s * 3];
-        plane::<3>(pattern.as_flattened(), &mut out, w, s, strong);
+        let mut out = vec![0; w * h * s * s];
+        plane(&pattern, &mut out, w, s, strong);
         for left in (13..33).step_by(4) {
             let dark = |x: usize, y: usize| {
                 let at = ((8 + y) * s + 1) * w * s + (left + x) * s + 1;
                 [at, at + 1, at + w * s, at + w * s + 1]
-                    .map(|p| 237 - i32::from(out[3 * p + 1]))
+                    .map(|p| 237 - i32::from(out[p]))
                     .iter()
                     .sum::<i32>()
                     / 4
@@ -179,51 +133,39 @@ fn faint_crossbars_survive_between_the_counters_of_crowded_small_type() {
 }
 
 #[test]
-fn fine_grid_keeps_flat_color_around_small_print() {
+fn fine_grid_keeps_flat_paper_around_small_print() {
     let (w, h, s) = (48, 28, 4);
-    let paper = [208u8, 232, 248];
+    let paper = 232u8;
     let mut src = vec![paper; w * h];
     for y in 6..22 {
         for x in [12, 16, 27, 31] {
             for (dx, a) in [(0, 35u16), (1, 116), (2, 26)] {
-                let foreground = if x < 20 { [8u8, 10, 14] } else { [212, 24, 40] };
-                src[y * w + x + dx] = std::array::from_fn(|i| {
-                    ((u16::from(foreground[i]) * a + u16::from(paper[i]) * (255 - a)) / 255) as u8
-                });
+                src[y * w + x + dx] = ((10 * a + u16::from(paper) * (255 - a)) / 255) as u8;
             }
         }
     }
     for strong in [false, true] {
-        let mut dst = vec![0; src.len() * s * s * 3];
-        plane::<3>(src.as_flattened(), &mut dst, w, s, strong);
+        let mut dst = vec![0; src.len() * s * s];
+        plane(&src, &mut dst, w, s, strong);
         for y in 8 * s..20 * s {
-            let row = &dst.as_chunks::<3>().0[y * w * s..][..w * s];
+            let row = &dst[y * w * s..][..w * s];
             for (x, pixel) in row.iter().enumerate() {
                 if x < 9 * s || x > 36 * s || (21 * s..24 * s).contains(&x) {
                     assert_eq!(pixel, &paper);
                 }
-                assert!(
-                    pixel[1] <= paper[1] + 1 && pixel[2] <= paper[2] + 1,
-                    "white fringe at {x} {pixel:?}"
-                );
+                assert!(*pixel <= paper + 1, "white fringe at {x} {pixel}");
             }
-            let darkest = |x: usize| *row[x * s..(x + 3) * s].iter().min_by_key(|p| p[1]).unwrap();
-            let black = darkest(12);
-            let red = darkest(27);
-            assert!(black[1] < 105, "weak gray stroke {black:?}");
-            assert!(red[0] > red[1] + 55 && red[2] < 200, "lost color {red:?}");
+            let darkest = row[12 * s..15 * s].iter().min().unwrap();
+            assert!(*darkest < 105, "weak stroke {darkest}");
         }
     }
 }
 
 #[test]
-fn fine_grid_keeps_constant_color_and_opacity_including_image_edges() {
+fn fine_grid_keeps_a_constant_shade_including_image_edges() {
     for s in 1..=4 {
-        let mut out = vec![0; 27 * 13 * 3 * s * s];
-        plane::<3>(&[181, 213, 242].repeat(27 * 13), &mut out, 27, s, true);
-        assert!(out.as_chunks::<3>().0.iter().all(|&p| p == [181, 213, 242]));
         let mut out = vec![0; 27 * 13 * s * s];
-        plane::<1>(&[113; 27 * 13], &mut out, 27, s, false);
+        plane(&[113; 27 * 13], &mut out, 27, s, false);
         assert!(out.iter().all(|&v| v == 113));
     }
 }
@@ -232,9 +174,9 @@ fn fine_grid_keeps_constant_color_and_opacity_including_image_edges() {
 fn fine_grid_strips_join_exactly_in_a_diagonal_gradient() {
     let (w, h, s) = (31, 112, 3);
     let src: Vec<_> = (0..w * h)
-        .map(|i| [((i % w * 3 + i / w * 2) % 11 * 24) as u8])
+        .map(|i| ((i % w * 3 + i / w * 2) % 11 * 24) as u8)
         .collect();
-    let mut full = vec![[0]; src.len() * s * s];
+    let mut full = vec![0; src.len() * s * s];
     let mut split = full.clone();
     band(&src, &mut full, w, s, 0, true, 0.6);
     for (i, rows) in split.chunks_mut(w * s * 59).enumerate() {

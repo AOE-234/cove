@@ -135,6 +135,7 @@ impl ImageWindow {
                         let decoded = prev_image::decode::decode_shared(&bytes, format)
                             .map_err(|error| error.describe())?;
                         let mut image = super::loaded_raster(decoded, Some(screen));
+                        image.copy_only = prev_image::decode::copy_only(&bytes, format);
                         image.revision = Some(super::editor::Revision::new(identity));
                         Ok(image)
                     })

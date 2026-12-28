@@ -136,6 +136,12 @@ fn the_ring_follows_the_pointer_over_start_cards_and_rows() {
             Some(cards[3].0.as_str()),
             "{view:?}: resting pointer"
         );
+        // The next move of the pointer takes the ring back from the keys.
+        for card in [0, 1] {
+            move_pointer(&mut app, cards[card].1.center());
+            let expected = Some(cards[card].0.as_str());
+            assert_eq!(ringed(&app).as_deref(), expected, "{view:?}: after keys");
+        }
         // Typing a filter rings the first match regardless of pointer position.
         app.send(Message::StartQuery(id, "Card".into()));
         assert_eq!(
@@ -158,7 +164,7 @@ fn the_ring_follows_the_pointer_over_start_cards_and_rows() {
             .path
             .clone();
         app.deliver(vec![Message::StartPick(id, first, start::Pick::Toggle)]);
-        move_pointer(&mut app, cards[1].1.center());
+        move_pointer(&mut app, cards[2].1.center());
         assert_eq!(
             ringed(&app).as_deref(),
             Some(cards[0].0.as_str()),
@@ -203,7 +209,11 @@ fn title_and_toolbar_hover_cards_are_warm_light_and_dark() {
             iced::Point::new(at.x - 60., at.y + 10.),
             Size::new(200., 60.),
         );
-        let (_, slate) = tooltip_pixels(&mut app, &theme, below);
+        let (warm, slate) = tooltip_pixels(&mut app, &theme, below);
+        assert!(
+            warm > 100,
+            "dark {dark}: the button's card is warm ({warm} pixels)"
+        );
         assert!(
             slate < 20,
             "dark {dark}: no slate card under the toolbar ({slate} pixels)"

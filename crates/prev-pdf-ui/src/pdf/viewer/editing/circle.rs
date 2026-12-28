@@ -1,7 +1,6 @@
 //! A circle swipe cuts ink and optionally selected-text annotations.
 #[path = "circle_text.rs"]
 mod text;
-use std::collections::HashMap;
 
 use iced::Task;
 use prev_pdf::annotation::{Annotation, Kind};
@@ -16,9 +15,6 @@ pub(super) struct CircleSwipe {
     pub radius: f32,
     cut: Option<Cut>,
     group: Option<u64>,
-    // A later pointer sample may revisit a cut before the document worker
-    // has sent the new page snapshot back. Continue from its sent geometry.
-    sent: HashMap<usize, HashMap<String, Option<Annotation>>>,
 }
 
 impl CircleSwipe {
@@ -28,7 +24,6 @@ impl CircleSwipe {
             radius,
             cut: None,
             group: None,
-            sent: HashMap::new(),
         }
     }
 }
@@ -127,12 +122,13 @@ impl PdfViewer {
                         tasks.push(self.paint_circle_cut(cut));
                     }
                 }
-                let sent = swipe.sent.get(&page);
-                let hits: Vec<_> = self
-                    .markup
-                    .get(&page)
-                    .into_iter()
+                // A sweep may come back to a cut, or cross a new stroke,
+                // before the page shows it. Go by the mark as last sent.
+                let shown = self.markup.get(&page).into_iter();
+                let hits: Vec<_> = shown
                     .flat_map(|data| &data.annotations)
+                    .filter(|shown| self.sent_mark(page, &shown.id).is_none())
+                    .chain(self.sent_on(page))
                     .filter(|annotation| {
                         (matches!(annotation.kind, Kind::Ink(_))
                             || !self.edit.image_mode
@@ -142,22 +138,7 @@ impl PdfViewer {
                                 cut.page == page && cut.before.id == annotation.id
                             })
                     })
-                    .filter_map(|snapshot| {
-                        let latest = sent.and_then(|sent| sent.get(&snapshot.id));
-                        let before = match latest {
-                            Some(latest) => latest.as_ref()?,
-                            None => snapshot,
-                        };
-                        // Reject a distant stroke before looking through pending edits.
-                        // A previous cut can have newer geometry than the snapshot.
-                        if matches!(before.kind, Kind::Ink(_))
-                            && !may_cut_ink(before, a, b, swipe.radius)
-                        {
-                            return None;
-                        }
-                        if latest.is_none() && self.pending_erase(page, &snapshot.id) {
-                            return None;
-                        }
+                    .filter_map(|before| {
                         let after = match make_cut(before) {
                             Result::Unchanged => return None,
                             Result::Trimmed(survivors) => Some(*survivors),
@@ -172,13 +153,6 @@ impl PdfViewer {
                     .collect();
                 for hit in hits {
                     if let Some(previous) = swipe.cut.take() {
-                        if !self.edit.image_mode {
-                            swipe
-                                .sent
-                                .entry(previous.page)
-                                .or_default()
-                                .insert(previous.before.id.clone(), previous.after.clone());
-                        }
                         tasks.push(self.commit_circle_cut(previous, &mut swipe.group));
                     }
                     tasks.push(self.lift_background_only(hit.page, &hit.before));

@@ -389,6 +389,18 @@ pub(crate) struct RemovedEntry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemovedEntries {
     pub(crate) entries: [Option<RemovedEntry>; 2],
+    pub(crate) tags: Vec<RemovedTag>,
+}
+
+/// What a tag for accessibility lost with the mark it was about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RemovedTag {
+    pub(crate) object: i32,
+    pub(crate) mark: i32,
+    /// Where it led to the mark: a place in its list, or none without a list.
+    pub(crate) places: Vec<Option<i32>>,
+    /// Its entries with words, as PDF text.
+    pub(crate) words: Vec<(&'static str, String)>,
 }
 
 /// A deleted annotation, kept so the deletion can be undone exactly.
@@ -401,6 +413,8 @@ pub struct Removed(pub(crate) Box<RemovedEntries>);
 pub struct ChoiceOption {
     pub value: String,
     pub label: String,
+    /// The form says this entry is chosen. Two entries can have one value.
+    pub chosen: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -449,7 +463,10 @@ impl Field {
 
     pub fn label<'a>(&'a self, value: &'a str) -> &'a str {
         if let FieldKind::Choice { options, .. } = &self.kind
-            && let Some(option) = options.iter().find(|o| o.value == value)
+            && let Some(option) = options
+                .iter()
+                .filter(|o| o.value == value)
+                .min_by_key(|o| !o.chosen)
         {
             return &option.label;
         }

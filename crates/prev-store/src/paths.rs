@@ -58,11 +58,11 @@ const APP_DIR: &str = if PRODUCTION { "prev" } else { "prev-dev" };
 /// turn on. A test build keeps settings, version history, signatures,
 /// bookmarks, recents and caches in a folder of its own under the temporary
 /// folder, so no test can read or change the person's real ones, whether or
-/// not the test remembered to point the stores elsewhere. App builds
-/// (`cargo build`) never turn the feature on.
+/// not the test remembered to point the stores elsewhere. A build of the app
+/// alone never turns the feature on; `cargo build` with `--tests` or
+/// `--all-targets` does.
 pub const ISOLATED_FOR_TESTS: bool = cfg!(any(test, feature = "isolated-test-folders"));
 
-/// What a test build's own folder is called, before its process number.
 const TEST_ROOT_PREFIX: &str = "prev-test-folders-";
 
 /// A test build's stand-in for the home folder:
@@ -73,28 +73,23 @@ pub(super) fn test_root() -> &'static Path {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
         let temp = env::temp_dir();
-        remove_ended_test_roots(&temp);
+        remove_folders_of_ended_processes(&temp, TEST_ROOT_PREFIX);
         temp.join(format!("{TEST_ROOT_PREFIX}{}", std::process::id()))
     })
 }
 
-fn remove_ended_test_roots(temp: &Path) {
-    let Ok(entries) = std::fs::read_dir(temp) else {
-        return;
-    };
-    for entry in entries.flatten() {
+/// Removes the folders in `parent` named `prefix` and the number of a process
+/// that has ended. Links and any other name are left alone.
+pub fn remove_folders_of_ended_processes(parent: &Path, prefix: &str) {
+    for entry in std::fs::read_dir(parent).into_iter().flatten().flatten() {
         let name = entry.file_name();
-        let Some(process) = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(TEST_ROOT_PREFIX))
-            .and_then(|number| number.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        let is_folder = entry
-            .file_type()
-            .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink());
-        if is_folder && process != std::process::id() && !process_is_running(process) {
+        if let Some(number) = name.to_str().and_then(|name| name.strip_prefix(prefix))
+            && let Ok(process) = number.parse::<u32>()
+            && process > 0
+            && number == process.to_string()
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && !process_is_running(process)
+        {
             let _ = std::fs::remove_dir_all(entry.path());
         }
     }
@@ -390,7 +385,7 @@ mod real_folder_tests {
         for folder in [&ended, &running, &unrelated] {
             std::fs::create_dir_all(folder.join("Library")).unwrap();
         }
-        remove_ended_test_roots(temp.path());
+        remove_folders_of_ended_processes(temp.path(), TEST_ROOT_PREFIX);
         assert!(!ended.exists());
         assert!(running.exists());
         assert!(unrelated.exists());

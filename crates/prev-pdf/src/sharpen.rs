@@ -81,7 +81,7 @@ pub struct Enhancement {
 
 pub type Enhancements = BTreeMap<usize, Vec<Enhancement>>;
 
-fn mismatch() -> Error {
+pub(crate) fn mismatch() -> Error {
     Error::Engine("Could not safely identify the same image in the copy.".into())
 }
 
@@ -98,6 +98,37 @@ pub(crate) use replay::{
     ANNOTATIONS, FigureIndex, diagram_pixels, enhanced, figure_at, follow, page_list, pixels,
     whole_figure,
 };
+
+/// Whether the pictures the file has on a page are the ones `list` shows, in
+/// that order, as [`apply`] needs. Pictures in a hidden layer are not shown.
+pub(crate) fn tells_apart(
+    document: &mupdf::pdf::PdfDocument,
+    index: usize,
+    list: &mupdf::DisplayList,
+) -> Result<bool> {
+    let shown = replay::images(list)?.pictures;
+    if shown.is_empty() {
+        return Ok(true);
+    }
+    let copy = crate::mupdf_pages::page_copy(document, index, &|_| false, false, false)?;
+    let mut page = copy.load_pdf_page(0)?;
+    let page_ctm = page.ctm()?;
+    let (mut seen, mut matched) = (0, true);
+    page.filter_image_instances(false, |ctm, image, kind| {
+        if kind == ImageUse::Picture {
+            let id = ImageId::new(kind, seen, image, &on_page(ctm, &page_ctm));
+            matched &= shown.get(seen).is_some_and(|shown| shown.matches(id));
+            seen += 1;
+        }
+        Ok(None)
+    })?;
+    Ok(matched)
+}
+
+/// PDF image coordinates have their origin at the bottom left.
+fn on_page(ctm: Matrix, page_ctm: &Matrix) -> Matrix {
+    Matrix::new(1., 0., 0., -1., 0., 1.) * ctm * page_ctm.clone()
+}
 
 /// Called only on a private, whole-document copy. MuPDF assigns a fresh
 /// resource name to each invocation and recursively instances shared forms.
@@ -124,9 +155,7 @@ pub(crate) fn apply(
         let mut matched = true;
         let masks = edits.iter().any(|e| e.image.kind == ImageUse::Mask);
         page.filter_image_instances(masks, |ctm, image, kind| {
-            // PDF image coordinates have their origin at the bottom left.
-            let m = Matrix::new(1., 0., 0., -1., 0., 1.) * ctm * page_ctm.clone();
-            let id = ImageId::new(kind, seen, image, &m);
+            let id = ImageId::new(kind, seen, image, &on_page(ctm, &page_ctm));
             if kind == ImageUse::Picture {
                 matched &= before
                     .pictures

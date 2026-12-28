@@ -1,12 +1,12 @@
 //! AppKit drag and drop, through the vendored winit's drag hook (`dnd_macos`).
 
 #[cfg(feature = "test-support")]
-pub use crate::dnd_macos::{TEST_DRAGS, is_cove_only, set_surface_drag};
+pub use crate::dnd_macos::{TEST_DRAGS, drop_moves_pages, is_cove_only, set_surface_drag};
 pub use crate::dnd_macos::{
     clear_file_badge, clear_surface_drag, control_held, dragging_file_count, dragging_info_for,
     is_surface_blocked, register, set_accepted_mimes, set_cove_only, set_drag_handler,
-    set_file_badge, set_prefer_move, set_surface_blocked, set_surface_takes_drop, start_drag,
-    surface_badge_at, surface_takes_drop,
+    set_file_badge, set_surface_blocked, set_surface_takes_drop, start_drag, surface_badge_at,
+    surface_takes_drop,
 };
 
 /// Control sends a drop to the sidebar. On Mac, Control with Command

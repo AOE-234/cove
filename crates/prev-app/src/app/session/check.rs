@@ -15,11 +15,12 @@ pub const WORKERS: usize = 8;
 
 fn probe(file: &Reference) -> Option<FileKind> {
     let metadata = std::fs::symlink_metadata(&file.path).ok()?;
-    if !metadata.is_file() || FileIdentity::from_metadata(&metadata) != file.identity {
+    let found = FileIdentity::from_metadata(&metadata);
+    if !metadata.is_file() || !file.identity.is_but_for_the_drive(&found) {
         return None;
     }
     let kind = filetype::detect_path(&file.path).ok()??;
-    file.identity.require_at(&file.path).ok()?;
+    found.require_at(&file.path).ok()?;
     Some(kind)
 }
 

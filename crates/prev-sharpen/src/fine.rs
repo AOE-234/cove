@@ -1,13 +1,13 @@
 //! Bounded, separable inverse imaging. The observation is one low-resolution
 //! sample per original pixel, even when the estimate lives on a finer grid.
-//! All concentrations below are in 8-bit ink (or opacity) units.
+//! All concentrations below are in 8-bit ink units.
 use crate::plane::{Plane, step};
 
 /// Estimate spread from the fraction of a monotonic edge falling in its
 /// steepest pixel. A broad defocus distributes the same change over more
 /// samples. Ignore reversals (thin rules), paper noise and saturated flats.
-fn spread<const N: usize>(src: &[[u8; N]], w: usize) -> f32 {
-    if N == 1 || w < 6 || src.len() / w < 6 {
+fn spread(src: &[u8], w: usize) -> f32 {
+    if w < 6 || src.len() / w < 6 {
         return 0.60;
     }
     let mut sum = 0.;
@@ -17,7 +17,7 @@ fn spread<const N: usize>(src: &[[u8; N]], w: usize) -> f32 {
         for x in (2..w - 3).step_by((w / 512).max(1)) {
             for step in [1, w] {
                 let i = y * w + x;
-                let at = |j: usize| ink(&src[i + j * step - 2 * step]);
+                let at = |j: usize| ink(src[i + j * step - 2 * step]);
                 let d = at(3) - at(2);
                 if d.abs() < 18.
                     || d.abs() < (at(2) - at(1)).abs()
@@ -176,20 +176,15 @@ impl Cubic {
     }
 }
 
-fn ink<const N: usize>(color: &[u8; N]) -> f32 {
-    if N == 1 {
-        f32::from(color[0])
-    } else {
-        255. - (77. * f32::from(color[0]) + 150. * f32::from(color[1]) + 29. * f32::from(color[2]))
-            / 256.
-    }
+fn ink(shade: u8) -> f32 {
+    f32::from(255 - shade)
 }
 
 /// Dampen only small oscillations. A faint line next to clear paper and
 /// a true flat field should not be blurred together.
-fn measure<const N: usize>(pixels: &[[u8; N]], w: usize) -> (Vec<f32>, Vec<[f32; 2]>) {
+fn measure(pixels: &[u8], w: usize) -> (Vec<f32>, Vec<[f32; 2]>) {
     let h = pixels.len() / w;
-    let raw: Vec<_> = pixels.iter().map(ink).collect();
+    let raw: Vec<_> = pixels.iter().map(|&p| ink(p)).collect();
     let mut bounds = Vec::with_capacity(raw.len());
     let mut measured = Vec::with_capacity(raw.len());
     for (i, &v) in raw.iter().enumerate() {
@@ -207,7 +202,7 @@ fn measure<const N: usize>(pixels: &[[u8; N]], w: usize) -> (Vec<f32>, Vec<[f32;
             }
         }
         bounds.push([lo, hi]);
-        measured.push(if N == 3 && hi - lo > 2. {
+        measured.push(if hi - lo > 2. {
             v + 0.6 * sum / mass
         } else {
             v
@@ -246,15 +241,7 @@ fn contour(values: &[f32], w: usize, i: usize, r: usize, strong: bool) -> f32 {
     c + 0.20 * tangent - if strong { 0.37 } else { 0.27 } * shock
 }
 
-fn band<const N: usize>(
-    src: &[[u8; N]],
-    dst: &mut [[u8; N]],
-    w: usize,
-    s: usize,
-    first: usize,
-    strong: bool,
-    sigma: f32,
-) {
+fn band(src: &[u8], dst: &mut [u8], w: usize, s: usize, first: usize, strong: bool, sigma: f32) {
     let iterations = if strong { 5 } else { 3 };
     let width = w * s;
     let count = dst.len() / width;
@@ -264,12 +251,12 @@ fn band<const N: usize>(
     let src = &src[start * w..end * w];
     let h = end - start;
     let (measured, bounds) = measure(src, w);
-    let details = (s > 1).then(|| printed::guide(src, &measured, &bounds, w));
+    let details = printed::guide(src, &measured, &bounds, w);
     let xs: Vec<_> = (0..width).map(|i| Cubic::new(i, w, s)).collect();
-    let mut rows = vec![[0f32; N]; width * h];
+    let mut rows = vec![0f32; width * h];
     for (src, row) in src.chunks_exact(w).zip(rows.chunks_exact_mut(width)) {
         for (out, x) in row.iter_mut().zip(&xs) {
-            *out = std::array::from_fn(|c| x.at(x.indices.map(|j| f32::from(src[j][c]))));
+            *out = x.at(x.indices.map(|j| f32::from(src[j])));
         }
     }
     let offset = first - start * s;
@@ -277,12 +264,10 @@ fn band<const N: usize>(
     for (i, row) in estimate.chunks_exact_mut(width).enumerate() {
         let y = Cubic::new(i, h, s);
         for (x, v) in row.iter_mut().enumerate() {
-            let color = std::array::from_fn::<_, N, _>(|c| {
-                y.at(y.indices.map(|j| rows[j * width + x][c])).round() as u8
-            });
-            *v = ink(&color);
+            let shade = y.at(y.indices.map(|j| rows[j * width + x])).round() as u8;
+            *v = ink(shade);
             if (offset..offset + count).contains(&i) {
-                dst[(i - offset) * width + x] = color;
+                dst[(i - offset) * width + x] = shade;
             }
         }
     }
@@ -298,7 +283,7 @@ fn band<const N: usize>(
         let [lo, hi] = bounds[source];
         // Keep the bounded interpolation on quiet paper. Deconvolution
         // would otherwise turn small variations into speckled ink.
-        if hi - lo <= 2. || (N == 3 && hi - lo <= 8.) {
+        if hi - lo <= 8. {
             continue;
         }
         let v = if x >= r && x + r < width && y >= r && y + r < h * s {
@@ -306,34 +291,19 @@ fn band<const N: usize>(
         } else {
             estimate[j]
         };
-        let detail = details.as_ref().map_or_else(
-            || Detail::plain(lo, hi),
-            |map| Detail::sample(map, w, xs[x], Cubic::new(y, h, s)),
-        );
+        let detail = Detail::sample(&details, w, xs[x], Cubic::new(y, h, s));
         let v = if x >= s && y >= s && x + s < width && y + s < h * s {
             detail.smooth(&estimate, width, j, s, v)
         } else {
             v
         };
-        if N == 1 {
-            pixel[0] = detail.opacity([lo, hi], ink(pixel), v, strong);
-        } else {
-            *pixel = detail.color([lo, hi], pixel, v, strong, sigma, s > 1);
-        }
+        *pixel = detail.shade([lo, hi], *pixel, v, strong, sigma);
     }
 }
 
 /// Use only a few strips at a time, even on an oversize scan. Include
 /// every neighbouring sample reachable by the finite iteration count.
-pub(crate) fn plane<const N: usize>(
-    input: &[u8],
-    output: &mut [u8],
-    w: usize,
-    s: usize,
-    strong: bool,
-) {
-    let src = input.as_chunks::<N>().0;
-    let dst = output.as_chunks_mut::<N>().0;
+fn plane(src: &[u8], dst: &mut [u8], w: usize, s: usize, strong: bool) {
     if let Some(first) = src.first()
         && src.iter().all(|p| p == first)
     {
@@ -376,11 +346,11 @@ pub(crate) fn strokes(p: &Plane, side: &Plane, scale: usize, strong: bool) -> Pl
     let draw = |dark: bool| {
         let turn = |v: u8| if dark { 255 - v } else { v };
         let input: Vec<u8> = (p.v.iter())
-            .flat_map(|&v| [turn((255. * v.clamp(0., 1.) + 0.5) as u8); 3])
+            .map(|&v| turn((255. * v.clamp(0., 1.) + 0.5) as u8))
             .collect();
         let mut output = vec![0; input.len() * scale * scale];
-        plane::<3>(&input, &mut output, p.w, scale, strong);
-        let v = (output.iter().step_by(3))
+        plane(&input, &mut output, p.w, scale, strong);
+        let v = (output.iter())
             .map(|&v| f32::from(turn(v)) / 255.)
             .collect();
         Plane::new(p.w * scale, p.h * scale, v)

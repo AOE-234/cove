@@ -44,6 +44,8 @@ typedef struct
 	size_t cap, len;
 	int unused_bits;
 	int shared;
+	int whole_file; /* Cove: see fz_new_whole_file_buffer */
+	int fixed; /* Cove: others read the bytes where they are, so these never move */
 } fz_buffer;
 
 /**
@@ -78,6 +80,13 @@ size_t fz_buffer_storage(fz_context *ctx, fz_buffer *buf, unsigned char **datap)
 const char *fz_string_from_buffer(fz_context *ctx, fz_buffer *buf);
 
 fz_buffer *fz_new_buffer(fz_context *ctx, size_t capacity);
+
+/**
+	Cove: a buffer for the bytes of a file that Cove has read or writes.
+	It grows as long as the system has memory: a save that is refused for
+	its size would lose work.
+*/
+fz_buffer *fz_new_whole_file_buffer(fz_context *ctx, size_t capacity);
 
 /**
 	Create a new buffer with existing data.

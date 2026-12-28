@@ -202,6 +202,55 @@ fn tab_close_failed_background_and_dock_quit_save_safeguards() {
 }
 
 #[test]
+fn close_without_saving_a_locked_pdf_never_answers_for_another() {
+    use pdf_window::UnsavedChoice::{Cancel, Discard};
+    for quit in [false, true] {
+        let (_dir, first, second, mut driver, window, a, b) = two_pdfs();
+        let before = std::fs::read(&first).unwrap();
+        let lock = FinderLock::lock(&first);
+        driver.send_edit(a, EditMessage::Agent(Box::new(note("Locked"))));
+        driver.send_edit(b, EditMessage::Agent(Box::new(note("Before"))));
+        let leave = |driver: &mut Driver| {
+            if quit {
+                driver.send(Message::External(External::Menu(Action::Quit)));
+            } else {
+                driver.send(Message::CloseRequested(window));
+            }
+        };
+        let asked = |d: &Driver, doc| {
+            d.prev.doc(window) == doc
+                && d.prev.save_state(doc) == SaveState::Failed
+                && d.pdf(window).unwrap().blocks_title_bar_drag()
+        };
+        for text in ["Asked", "Cancelled"] {
+            leave(&mut driver);
+            assert!(driver.run_until(LIMIT, |d| asked(d, a)));
+            assert!(!driver.prev.quit_in_progress());
+            driver.send_edit(b, EditMessage::Agent(Box::new(note(text))));
+            driver.unsaved_choice(a, Cancel);
+            driver.send_edit(a, EditMessage::Agent(Box::new(note(text))));
+        }
+        leave(&mut driver);
+        assert!(driver.run_until(LIMIT, |d| asked(d, a)));
+        driver.unsaved_choice(a, Discard);
+        assert!(driver.run_until(LIMIT, |d| d.prev.tab(a).is_none()));
+        assert!(!driver.exited && driver.prev.doc(window) == b);
+        assert!(driver.run_until(LIMIT, |d| d.prev.save_state(b) == SaveState::Saved));
+        assert_eq!(notes_on_disk(&second), ["Before", "Asked", "Cancelled"]);
+        let second_lock = FinderLock::lock(&second);
+        driver.send_edit(b, EditMessage::Agent(Box::new(note("After"))));
+        leave(&mut driver);
+        assert!(driver.run_until(LIMIT, |d| asked(d, b)));
+        assert!(!driver.exited && driver.prev.tab(b).is_some());
+        driver.unsaved_choice(b, Discard);
+        assert!(driver.run_until(LIMIT, |d| d.exited));
+        drop((lock, second_lock));
+        assert_eq!(std::fs::read(&first).unwrap(), before);
+        assert_eq!(notes_on_disk(&second), ["Before", "Asked", "Cancelled"]);
+    }
+}
+
+#[test]
 fn decoded_drop_share_binding_and_strip_miss_guards() {
     // 1. Decoded drop and Share stay bound to their originating tabs.
     let (_dir, first, second, mut driver, window, a, b) = two_pdfs();
@@ -209,8 +258,7 @@ fn decoded_drop_share_binding_and_strip_miss_guards() {
     driver.send(Message::Strip(window, tabs::StripMessage::Select(a)));
     driver.send(Message::DropDecodedTargeted(
         b,
-        200.0,
-        300.0,
+        driver.prev.drop_place(b, 200., 300.),
         prev::drag::Action::Copy,
         prev::drag::Dropped::Pages(std::sync::Arc::new(first_before.clone())),
         true,
@@ -341,4 +389,110 @@ fn decoded_drop_share_binding_and_strip_miss_guards() {
         (SaveState::Saved, SaveState::Saved)
     );
     assert_eq!(std::fs::read(&first).unwrap(), before);
+}
+
+#[test]
+fn a_page_moved_to_another_pdf_leaves_the_first_once_it_has_arrived() {
+    use prev::drag::{Action, Dropped};
+    for arrives in [false, true] {
+        let (_dir, first, _, mut driver, _, a, b) = two_pdfs();
+        let page = std::fs::read(&first).unwrap();
+        let task = driver
+            .prev
+            .shortcut(a, prev::shortcuts::Action::InsertBlankPage);
+        driver.add(task);
+        let pages = |d: &mut Driver, doc| {
+            let pdf = d.prev.pdf_mut(doc).unwrap();
+            pdf.viewer().unwrap().page_count()
+        };
+        let settled = |d: &Driver| {
+            [a, b].map(|doc| d.prev.save_state(doc)) == [SaveState::Saved, SaveState::Saved]
+        };
+        assert!(driver.run_until(LIMIT, settled));
+        assert_eq!([pages(&mut driver, a), pages(&mut driver, b)], [2, 1]);
+
+        driver.prev.pdf_mut(a).unwrap().set_outgoing_pages(vec![0]);
+        driver.prev.drag_origin = Some(a);
+        let bytes = if arrives { page } else { b"no pages".to_vec() };
+        let dropped = driver.prev.update(Message::DropDecodedTargeted(
+            b,
+            driver.prev.drop_place(b, 200., 300.),
+            Action::Move,
+            Dropped::Pages(std::sync::Arc::new(bytes)),
+            true,
+            pdf_window::DropTarget::AddToThisPdf,
+        ));
+        driver.send(Message::External(External::Drag(DragEvent::SourceEnded {
+            action: Some(Action::Move),
+        })));
+        assert!(
+            !driver.run_until(Duration::from_millis(100), |d| d.prev.save_state(a)
+                != SaveState::Saving)
+        );
+        assert_eq!(pages(&mut driver, a), 2);
+        assert_eq!(driver.prev.save_state(a), SaveState::Saving);
+        driver.add(dropped);
+        assert!(driver.run_until(LIMIT, settled));
+        let left = [pages(&mut driver, a), pages(&mut driver, b)];
+        assert_eq!(left, if arrives { [1, 2] } else { [2, 1] });
+        if arrives {
+            // Each PDF takes its part of the move back.
+            for doc in [a, b] {
+                let undo = driver.prev.shortcut(doc, prev::shortcuts::Action::Undo);
+                driver.add(undo);
+                assert!(driver.run_until(LIMIT, |d| d.prev.save_state(doc) == SaveState::Saving));
+            }
+            assert!(driver.run_until(LIMIT, settled));
+            assert_eq!([pages(&mut driver, a), pages(&mut driver, b)], [2, 1]);
+        }
+    }
+}
+
+/// Copying is the safe answer: only a key held as the pages are let go takes
+/// them out of the PDF they came from.
+#[test]
+fn a_remembered_command_does_not_move_dropped_pages() {
+    let (_dir, _, _, mut driver, window, ..) = two_pdfs();
+    let before = prev::dnd::drop_moves_pages();
+    driver.send(Message::Modifiers(
+        window,
+        iced::keyboard::Modifiers::COMMAND,
+    ));
+    assert_eq!(prev::dnd::drop_moves_pages(), before);
+}
+
+#[test]
+fn pages_dropped_as_a_copy_stay_in_the_pdf_they_came_from() {
+    use prev::drag::{Action, Dropped};
+    let (_dir, first, _, mut driver, _, a, b) = two_pdfs();
+    let page = std::fs::read(&first).unwrap();
+    let task = driver
+        .prev
+        .shortcut(a, prev::shortcuts::Action::InsertBlankPage);
+    driver.add(task);
+    let settled = |d: &Driver| {
+        [a, b].map(|doc| d.prev.save_state(doc)) == [SaveState::Saved, SaveState::Saved]
+    };
+    assert!(driver.run_until(LIMIT, settled));
+    driver.prev.pdf_mut(a).unwrap().set_outgoing_pages(vec![0]);
+    driver.prev.drag_origin = Some(a);
+    driver.send(Message::DropDecodedTargeted(
+        b,
+        driver.prev.drop_place(b, 200., 300.),
+        Action::Copy,
+        Dropped::Pages(std::sync::Arc::new(page)),
+        true,
+        pdf_window::DropTarget::AddToThisPdf,
+    ));
+    // The key came up just before: macOS still reports the move it last showed.
+    driver.send(Message::External(External::Drag(DragEvent::SourceEnded {
+        action: Some(Action::Move),
+    })));
+    driver.run_for(Duration::from_millis(250));
+    assert!(driver.run_until(LIMIT, settled));
+    let left = [a, b].map(|doc| {
+        let pdf = driver.prev.pdf_mut(doc).unwrap();
+        pdf.viewer().unwrap().page_count()
+    });
+    assert_eq!(left, [2, 2]);
 }

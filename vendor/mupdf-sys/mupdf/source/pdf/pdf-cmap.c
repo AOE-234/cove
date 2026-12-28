@@ -672,6 +672,8 @@ exit:
 #endif
 }
 
+#define MOST_NUMBERS_IN_CMAP (4 << 20)
+
 /*
  * Add a one-to-many mapping.
  */
@@ -680,6 +682,16 @@ add_mrange(fz_context *ctx, pdf_cmap *cmap, unsigned int low, int *out, int len)
 {
 	int out_pos;
 	int new_len = cmap->dlen + len + 1;
+
+	/* Cove: one line can name 65,536 codes, and a code named again takes room
+	 * again. A map of every code there is needs a tenth of this. */
+	if (new_len > MOST_NUMBERS_IN_CMAP)
+	{
+		if (!cmap->dict_full)
+			fz_warn(ctx, "too many one to many mappings in cmap %s", cmap->cmap_name);
+		cmap->dict_full = 1;
+		return;
+	}
 
 	if (new_len > cmap->dcap)
 	{
@@ -974,5 +986,6 @@ pdf_cmap_size(fz_context *ctx, pdf_cmap *cmap)
 		cmap->xcap * sizeof *cmap->xranges +
 		cmap->mcap * sizeof *cmap->mranges +
 		cmap->tcap * sizeof *cmap->tree +
+		cmap->dcap * sizeof *cmap->dict +
 		sizeof(*cmap);
 }

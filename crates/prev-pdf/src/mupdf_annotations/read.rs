@@ -5,14 +5,17 @@ use std::collections::{HashMap, HashSet};
 pub(crate) fn read_annotations(page: &PdfPage) -> Result<Vec<Annotation>> {
     let space = Space::of(page)?;
     let mut annotations = Vec::new();
-    for annot in page.annotations() {
+    for (place, annot) in page.annotations().enumerate() {
         let Ok(annotation_type) = annot.r#type() else {
             continue;
         };
         if hidden_type(annotation_type) {
             continue;
         }
-        annotations.push(read_annotation(&annot, annotation_type, space)?);
+        if let Ok(mut annotation) = read_annotation(&annot, annotation_type, space) {
+            annotation.id = annotation_id(&page.object(), place, &annot.object());
+            annotations.push(annotation);
+        }
     }
     Ok(annotations)
 }
@@ -108,12 +111,7 @@ pub(super) fn read_annotation(
             Some(Rgb::new(rgb[0]?, rgb[1]?, rgb[2]?))
         });
     }
-    let contents = annot
-        .contents()
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-        .to_owned();
+    let contents = annot.readable_contents().ok().flatten().unwrap_or_default();
     // Rich text only counts when it styles some of the text; its text
     // then stands, as the one Acrobat shows.
     let runs = if kind == Kind::FreeText {
@@ -134,7 +132,7 @@ pub(super) fn read_annotation(
         rich::plain(&runs)
     };
     Ok(Annotation {
-        id: annotation_id(&object),
+        id: String::new(),
         named: string_entry(&object, "NM").is_some(),
         kind,
         rect,
@@ -143,21 +141,29 @@ pub(super) fn read_annotation(
         runs,
         subject: string_entry(&object, "Subj"),
         author: annot
-            .author()
+            .readable_author()
             .ok()
             .flatten()
-            .filter(|author| !author.trim().is_empty())
-            .map(str::to_owned),
+            .filter(|author| !author.trim().is_empty()),
     })
 }
 
-pub(super) fn on_state(widget_object: &PdfObject) -> Option<String> {
+/// The name of a button's state as text: of a name that is not UTF-8, a letter
+/// for each byte, so that two such names stay two.
+fn state_text(state: &PdfObject) -> Option<String> {
+    let name = state.as_name().ok()?;
+    let letters = |name: &[u8]| name.iter().copied().map(char::from).collect();
+    Some(String::from_utf8(name).unwrap_or_else(|error| letters(error.as_bytes())))
+}
+
+/// The name a button's own state has in the document, and as text.
+pub(super) fn on_state(widget_object: &PdfObject) -> Option<(PdfObject, String)> {
     let normal = widget_object.get_dict("AP").ok()??.get_dict("N").ok()??;
     let count = normal.dict_len().ok()?;
     (0..count as i32).find_map(|index| {
         let key = normal.get_dict_key(index).ok()??;
-        let name = String::from_utf8(key.as_name().ok()?).ok()?;
-        (name != "Off").then_some(name)
+        let text = state_text(&key)?;
+        (text != "Off").then_some((key, text))
     })
 }
 
@@ -166,6 +172,16 @@ fn choice_options(widget_object: &PdfObject) -> Vec<ChoiceOption> {
         return Vec::new();
     };
     let count = options.len().unwrap_or(0);
+    let chosen: Vec<i32> = widget_object
+        .get_dict_inheritable("I")
+        .ok()
+        .flatten()
+        .into_iter()
+        .flat_map(|list| {
+            (0..list.len().unwrap_or(0) as i32)
+                .filter_map(move |i| list.get_array(i).ok()??.as_int().ok())
+        })
+        .collect();
     (0..count as i32)
         .filter_map(|index| {
             let option = options.get_array(index).ok()??;
@@ -182,7 +198,11 @@ fn choice_options(widget_object: &PdfObject) -> Vec<ChoiceOption> {
                 let value = option.as_string().ok()?;
                 (value.clone(), value)
             };
-            Some(ChoiceOption { value, label })
+            Some(ChoiceOption {
+                value,
+                label,
+                chosen: chosen.contains(&index),
+            })
         })
         .collect()
 }
@@ -235,7 +255,7 @@ pub(crate) fn read_fields<'a>(
 
 /// The dictionary holding a widget's value. A named widget owns its value.
 /// Unnamed widgets share their parent's.
-pub(super) fn value_owner(widget: &PdfObject) -> Result<PdfObject> {
+pub(crate) fn value_owner(widget: &PdfObject) -> Result<PdfObject> {
     match widget.get_dict("Parent")? {
         Some(parent) if widget.get_dict("T")?.is_none() => Ok(parent),
         _ => widget.try_clone().map_err(Error::from),
@@ -268,9 +288,13 @@ pub(super) fn read_field(
         WidgetType::Signature => FieldKind::Signature,
         WidgetType::Button | WidgetType::Unknown => FieldKind::Button,
     };
-    let on_value = matches!(kind, FieldKind::Checkbox | FieldKind::Radio)
-        .then(|| on_state(&object))
-        .flatten();
+    let ticks = matches!(kind, FieldKind::Checkbox | FieldKind::Radio);
+    let on_value = ticks.then(|| on_state(&object)).flatten();
+    let ticked = object
+        .get_dict_inheritable("V")
+        .ok()
+        .flatten()
+        .filter(|value| ticks && value.is_name().unwrap_or(false));
     let id = widget.xref()?;
     Ok(Field {
         id,
@@ -278,8 +302,11 @@ pub(super) fn read_field(
         name: widget.name().ok().flatten().unwrap_or_default(),
         kind,
         rect: space.rect(widget.annotation().rect()?),
-        value: widget.value().ok().flatten().unwrap_or_default(),
-        on_value,
+        value: match ticked {
+            Some(state) => state_text(&state).unwrap_or_default(),
+            None => widget.value().ok().flatten().unwrap_or_default(),
+        },
+        on_value: on_value.map(|(_, text)| text),
         read_only: flags.contains(mupdf::pdf::FieldFlags::READ_ONLY)
             || widget.annotation().flags().is_ok_and(|f| {
                 f.intersects(

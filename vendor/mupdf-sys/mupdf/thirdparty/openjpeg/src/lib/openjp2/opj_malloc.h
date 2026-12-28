@@ -54,6 +54,9 @@ Allocate an uninitialized memory block
 */
 void * opj_malloc(size_t size);
 
+/* Cove: the picture is too large to decode, not damaged. See load-jpx.c. */
+void fz_opj_refuse(void);
+
 /**
 Allocate a memory block with elements initialized to 0
 @param numOfElements  Blocks to allocate

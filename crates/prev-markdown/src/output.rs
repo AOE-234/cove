@@ -26,7 +26,7 @@ impl MarkdownWindow {
             ui::export::Dialog {
                 format: &choice.format,
                 quality: &choice.quality,
-                warning: None,
+                warning: self.export_warning(picture_scale(&choice.size)),
                 sizes: Some(ui::export::Sizes {
                     options: PICTURE_SIZES,
                     chosen: &choice.size,
@@ -44,6 +44,24 @@ impl MarkdownWindow {
                 on_choose: Message::ExportChoose,
             },
         )
+    }
+
+    /// What the exported picture will lack, said before it is made.
+    fn export_warning(&self, scale: f32) -> Option<String> {
+        let small = fitting_scale(self.export_height, scale) < scale;
+        let small = small.then(|| crate::fl!("markdown-export-small"));
+        let warnings: Vec<_> = small.into_iter().chain(self.missing_pictures()).collect();
+        (!warnings.is_empty()).then(|| warnings.join("\n\n"))
+    }
+
+    /// Says how many pictures of the note have only their description on the
+    /// page, as those on the internet have.
+    fn missing_pictures(&self) -> Option<String> {
+        let mut urls = Vec::new();
+        image_urls(&self.items, &mut urls);
+        let missing = urls.iter().filter(|url| !self.images.contains_key(*url));
+        let count = missing.count();
+        (count > 0).then(|| crate::fl!("markdown-output-pictures", count = count))
     }
 
     /// The picture's size in pixels at `scale`, scaled down to the longest
@@ -100,8 +118,30 @@ impl MarkdownWindow {
         }
     }
 
+    /// Brings the page up to date and reads the pictures that are not on it:
+    /// one just typed, one still on its way, and once more any that failed.
+    /// Also returns whether there are any to wait for.
+    fn read_pictures(&mut self) -> (bool, Task<Message>) {
+        let missing = |window: &Self| -> Vec<String> {
+            let requested = window.images_requested.iter();
+            let missing = requested.filter(|url| !window.images.contains_key(*url));
+            missing.cloned().collect()
+        };
+        let earlier = missing(self);
+        let preview = self.prepare_output();
+        if missing(self).is_empty() {
+            return (false, preview);
+        }
+        let again = earlier
+            .into_iter()
+            .filter(|url| self.images_requested.remove(url))
+            .collect();
+        (true, Task::batch([preview, self.request_images(again)]))
+    }
+
     /// Drawing a missing diagram can be much slower than laying out the page.
     /// Finish those drawings off the window thread before measuring or printing.
+    /// A picture that is not read yet would leave its description on the paper.
     pub(super) fn start_output(&mut self, print: bool) -> Task<Message> {
         if self
             .pending_picture
@@ -111,10 +151,17 @@ impl MarkdownWindow {
             self.notice = Some("Wait for the current export to finish.".into());
             return Task::none();
         }
+        if print
+            && let Some(source) = &self.pending_print
+            && Arc::ptr_eq(source, self.edit.text())
+        {
+            self.notice = Some(crate::fl!("markdown-print-waiting"));
+            return Task::none();
+        }
         self.pending_picture = None;
-        let preview = self.prepare_output();
+        let (waits, pictures) = self.read_pictures();
         if !self.has_content() {
-            return preview;
+            return pictures;
         }
         let dark = !print
             && self
@@ -123,24 +170,30 @@ impl MarkdownWindow {
                 .as_ref()
                 .is_some_and(|t| ui::Scheme::of(t).dark);
         let missing = self.missing_rich(dark);
-        let output = if missing.is_empty() {
-            self.finish_output(print)
+        if missing.is_empty() && !waits {
+            return Task::batch([pictures, self.finish_output(print)]);
+        }
+        if print {
+            self.pending_print = Some(Arc::clone(&self.source));
+        }
+        let source = Arc::clone(&self.source);
+        let load = self.edit.load;
+        let font_size = self.font_size;
+        let diagrams = Task::perform(
+            crate::bg::spawn(move || rich::render_all(missing)),
+            move |result| Message::OutputReady {
+                print,
+                load,
+                source: source.clone(),
+                font_size,
+                pictures: result.ok(),
+            },
+        );
+        if waits {
+            pictures.chain(diagrams)
         } else {
-            let source = Arc::clone(&self.source);
-            let load = self.edit.load;
-            let font_size = self.font_size;
-            Task::perform(
-                crate::bg::spawn(move || rich::render_all(missing)),
-                move |result| Message::OutputReady {
-                    print,
-                    load,
-                    source: source.clone(),
-                    font_size,
-                    pictures: result.ok(),
-                },
-            )
-        };
-        Task::batch([preview, output])
+            Task::batch([pictures, diagrams])
+        }
     }
 
     pub(super) fn finish_output(&mut self, print: bool) -> Task<Message> {
@@ -164,7 +217,12 @@ impl MarkdownWindow {
             return Task::none();
         }
         match self.printout() {
-            Ok((printout, title)) => Task::perform(printout.print(title), Message::PrintFinished),
+            Ok((printout, title)) => {
+                if let Some(missing) = self.missing_pictures() {
+                    self.notice = Some(missing);
+                }
+                Task::perform(printout.print(title), Message::PrintFinished)
+            }
             Err(error) => {
                 self.notice = Some(error);
                 Task::none()
@@ -343,22 +401,8 @@ impl MarkdownWindow {
         // A newly typed picture, or one still loading from an earlier edit,
         // must be in the layout before the output is drawn. Retain the exact
         // destination revision from the dialog throughout the wait.
-        let earlier: Vec<_> = self
-            .images_requested
-            .iter()
-            .filter(|url| !self.images.contains_key(*url))
-            .cloned()
-            .collect();
-        let preview = self.prepare_output();
-        if self
-            .images_requested
-            .iter()
-            .any(|url| !self.images.contains_key(url))
-        {
-            let retry = earlier
-                .into_iter()
-                .filter(|url| self.images_requested.remove(url))
-                .collect();
+        let (waits, loading) = self.read_pictures();
+        if waits {
             self.pending_picture = Some((Arc::clone(&self.source), choice, target));
             let ready = Message::OutputReady {
                 print: false,
@@ -367,9 +411,9 @@ impl MarkdownWindow {
                 font_size: self.font_size,
                 pictures: Some(HashMap::new()),
             };
-            return Task::batch([preview, self.request_images(retry)]).chain(Task::done(ready));
+            return loading.chain(Task::done(ready));
         }
-        Task::batch([preview, self.write_picture(choice, target)])
+        Task::batch([loading, self.write_picture(choice, target)])
     }
 
     fn write_picture(
@@ -507,3 +551,6 @@ pub(super) fn picture_renderer() -> Option<iced::Renderer> {
         Some("tiny-skia"),
     ))
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,7 +6,7 @@ use std::{env, fs};
 
 /// What MuPDF can do and Cove never asks of it: 1 keeps it, 0 leaves it out.
 /// Only a PDF opens. The HTML engine draws the styled text of text boxes.
-const FEATURES: [(&str, &str); 20] = [
+const FEATURES: [(&str, &str); 18] = [
     ("FZ_ENABLE_HTML_ENGINE", "1"),
     ("FZ_ENABLE_XPS", "0"),
     ("FZ_ENABLE_SVG", "0"),
@@ -26,24 +26,18 @@ const FEATURES: [(&str, &str); 20] = [
     // Leaves out every font but the ones each PDF reader has.
     ("TOFU", "1"),
     ("TOFU_CJK", "1"),
-    ("ARCH_HAS_SSE", "0"),
-    ("ARCH_HAS_NEON", "0"),
 ];
 
 /// The files that include the rest of FreeType.
-const FREETYPE: [&str; 22] = [
+const FREETYPE: [&str; 18] = [
     "base/ftbase",
-    "base/ftbbox",
     "base/ftbitmap",
     "base/ftdebug",
     "base/ftfstype",
-    "base/ftgasp",
     "base/ftglyph",
     "base/ftinit",
     "base/ftstroke",
-    "base/ftsynth",
     "base/ftsystem",
-    "base/fttype1",
     "cff/cff",
     "cid/type1cid",
     "psaux/psaux",
@@ -54,6 +48,34 @@ const FREETYPE: [&str; 22] = [
     "smooth/smooth",
     "truetype/truetype",
     "type1/type1",
+];
+
+/// The files of libjpeg-turbo that do not depend on how many bits a sample has.
+/// The rest are included by those in `wrapper`. MuPDF brings `jmemnobs`.
+const JPEG: [&str; 23] = [
+    "jaricom",
+    "jcapimin",
+    "jcarith",
+    "jchuff",
+    "jcinit",
+    "jclhuff",
+    "jcmarker",
+    "jcmaster",
+    "jcomapi",
+    "jcparam",
+    "jcphuff",
+    "jdapimin",
+    "jdarith",
+    "jdhuff",
+    "jdinput",
+    "jdlhuff",
+    "jdmarker",
+    "jdmaster",
+    "jdphuff",
+    "jerror",
+    "jfdctflt",
+    "jmemmgr",
+    "jpeg_nbits",
 ];
 
 /// Every C or C++ file directly in these folders, always in the same order.
@@ -76,10 +98,20 @@ fn main() {
     // Whole folders: a change to a header rebuilds what includes it too.
     println!("cargo:rerun-if-changed=mupdf");
     println!("cargo:rerun-if-changed=wrapper");
-    // The display's colors, see mupdf/source/fitz/colorspace.c.
-    for framework in ["CoreGraphics", "Accelerate", "CoreFoundation"] {
+    // The display's colors, see mupdf/source/fitz/colorspace.c, and the kernels
+    // for the graphics processor in wrapper/metal.
+    for framework in [
+        "CoreGraphics",
+        "Accelerate",
+        "CoreFoundation",
+        "Foundation",
+        "Metal",
+    ] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+    // The Mac's own zlib unpacks nearly twice as fast as the one here, which only
+    // packs what is saved.
+    println!("cargo:rustc-link-lib=z");
 
     let mut base = cc::Build::new();
     base.warnings(false)
@@ -102,7 +134,6 @@ fn main() {
             "mupdf/source/fitz",
             "mupdf/source/pdf",
             "mupdf/source/html",
-            "mupdf/source/reflow",
             "mupdf/generated/resources/fonts/urw",
             "wrapper",
         ]),
@@ -112,8 +143,8 @@ fn main() {
                 .include("mupdf/scripts/freetype")
                 .include("mupdf/thirdparty/gumbo-parser/src")
                 .include("mupdf/thirdparty/harfbuzz/src")
-                .include("mupdf/thirdparty/libjpeg")
-                .include("mupdf/scripts/libjpeg")
+                .include("mupdf/thirdparty/libjpeg-turbo/src")
+                .include("mupdf/scripts/libjpeg-turbo")
                 .include("mupdf/thirdparty/lcms2/include")
                 .include("mupdf/thirdparty/zlib")
                 .include("mupdf/thirdparty/jbig2dec")
@@ -173,8 +204,23 @@ fn main() {
                 .flag("-fvisibility-inlines-hidden");
         },
     );
-    compile(sources(&["mupdf/thirdparty/libjpeg"]), &|build| {
-        build.include("mupdf/scripts/libjpeg");
+    let mut jpeg = sources(&["mupdf/thirdparty/libjpeg-turbo/src/wrapper"]);
+    jpeg.extend(JPEG.map(|name| format!("mupdf/thirdparty/libjpeg-turbo/src/{name}.c").into()));
+    let arm64 = env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64";
+    if arm64 {
+        jpeg.push("mupdf/thirdparty/libjpeg-turbo/simd/jsimd.c".into());
+        jpeg.extend(sources(&[
+            "mupdf/thirdparty/libjpeg-turbo/simd/arm/aarch64",
+        ]));
+        jpeg.extend(sources(&["mupdf/thirdparty/libjpeg-turbo/simd/arm"]));
+        jpeg.retain(|path| !path.to_str().unwrap().ends_with("ext-neon.c"));
+    }
+    compile(jpeg, &|build| {
+        build
+            .include("mupdf/scripts/libjpeg-turbo")
+            .include("mupdf/thirdparty/libjpeg-turbo/src")
+            .include("mupdf/thirdparty/libjpeg-turbo/simd/arm")
+            .define("NO_GETENV", None);
     });
     compile(sources(&["mupdf/thirdparty/lcms2/src"]), &|build| {
         build
@@ -197,7 +243,20 @@ fn main() {
         &|build| {
             build
                 .define("OPJ_STATIC", None)
-                .define("MUTEX_pthread", "0");
+                .define("MUTEX_pthread", "1");
+        },
+    );
+    compile(
+        vec![
+            "wrapper/metal/cove_metal.m".into(),
+            "wrapper/metal/cove_metal_ps4_compiler.c".into(),
+            "wrapper/metal/cove_metal_ps4_ranges.c".into(),
+        ],
+        &|build| {
+            build.opt_level(3).flag("-fobjc-arc");
+            if arm64 {
+                build.flag("-mcpu=apple-m1");
+            }
         },
     );
     cc::Build::new().objects(objects).compile("mupdf");
@@ -207,12 +266,13 @@ fn main() {
 
 fn bindings() {
     let mut builder = bindgen::builder()
+        .header("wrapper/metal/cove_metal.h")
         .clang_arg("-Imupdf/include")
         .allowlist_recursively(false)
         .allowlist_type("FILE")
         .opaque_type("FILE")
         .allowlist_type("cmap_splay")
-        .allowlist_item("(fz|FZ|pdf|PDF|mupdf)_.*")
+        .allowlist_item("(fz|FZ|pdf|PDF|mupdf|cove|COVE)_.*")
         // These take a va_list.
         .blocklist_function("fz_vthrow")
         .blocklist_function("fz_vwarn")

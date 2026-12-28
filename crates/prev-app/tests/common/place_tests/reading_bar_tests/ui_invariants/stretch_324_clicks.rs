@@ -13,7 +13,7 @@ use winit::platform::scroll_touch::{Touch, set_touch};
 const FIELDS: usize = 12;
 
 /// Q`k`'s marker colour, distinct for each question.
-fn swatch(k: usize) -> [u8; 3] {
+pub(super) fn swatch(k: usize) -> [u8; 3] {
     [30 + 18 * k as u8, 200, 60]
 }
 
@@ -63,7 +63,7 @@ pub(super) fn graded_form(path: &Path) {
 }
 
 /// Where Q`k`'s marker is drawn, as its centre in points.
-fn drawn(img: &::image::RgbaImage, k: usize) -> Option<iced::Point> {
+pub(super) fn drawn(img: &::image::RgbaImage, k: usize) -> Option<iced::Point> {
     let want = swatch(k);
     let (mut x0, mut x1, mut y0, mut y1, mut n) = (u32::MAX, 0, u32::MAX, 0, 0);
     for (x, y, p) in img.enumerate_pixels() {

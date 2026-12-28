@@ -86,6 +86,7 @@ pub(super) fn run(dir: PathBuf, build: &str, session: u64, rx: Receiver<Row>) {
 }
 
 const LOCK: &str = "scroll-frames-v2.lock";
+const BUILD_LINE: &[u8] = b"# prev-frame-v2 build=";
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -141,7 +142,6 @@ struct Log {
     dir: File,
     lock: File,
     file: File,
-    new: bool,
 }
 
 impl Log {
@@ -156,14 +156,7 @@ impl Log {
         }
         let lock = open_at(&dir, c"scroll-frames-v2.lock", libc::O_CREAT)?;
         lock.try_lock().map_err(io::Error::from)?;
-        let (file, new) = match open_at(&dir, c"scroll-frames-v2.csv", libc::O_CREAT | libc::O_EXCL)
-        {
-            Ok(file) => (file, true),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                (open_at(&dir, c"scroll-frames-v2.csv", 0)?, false)
-            }
-            Err(e) => return Err(e),
-        };
+        let file = open_at(&dir, c"scroll-frames-v2.csv", libc::O_CREAT)?;
         // Preserve exclusion even if a non-cooperating process replaces the lock name.
         file.try_lock().map_err(io::Error::from)?;
         Ok(Self {
@@ -171,7 +164,6 @@ impl Log {
             dir,
             lock,
             file,
-            new,
         })
     }
 
@@ -190,23 +182,23 @@ impl Log {
         }
         let f = &mut self.file;
         let size = meta.len();
-        if self.new && size == 0 {
-            self.new = false;
-            f.write_all(header.as_bytes())?;
-            f.write_all(rows)?;
-            return f.flush();
-        }
-        self.new = false;
         // Check the full two-line signature before touching an existing file.
         f.rewind()?;
         let mut prefix = Vec::new();
         (&mut *f)
             .take((FIELDS.len() + 80) as u64)
             .read_to_end(&mut prefix)?;
+        if size == prefix.len() as u64 && begins_header(&prefix) {
+            f.set_len(0)?;
+            f.rewind()?;
+            f.write_all(header.as_bytes())?;
+            f.write_all(rows)?;
+            return f.flush();
+        }
         let mut lines = prefix.split_inclusive(|b| *b == b'\n');
         let recorded = lines
             .next()
-            .and_then(|l| l.strip_prefix(b"# prev-frame-v2 build="))
+            .and_then(|l| l.strip_prefix(BUILD_LINE))
             .and_then(|l| l.strip_suffix(b"\n"));
         if !recorded.is_some_and(valid_build)
             || lines.next().and_then(|l| l.strip_suffix(b"\n")) != Some(FIELDS.as_bytes())
@@ -275,6 +267,27 @@ fn valid_row(body: &[u8]) -> bool {
         }
     }
     fields.next().is_none()
+}
+
+/// Whether a file has nothing in it yet, or only the beginning of its first two
+/// lines: Cove ended or the disk was full while it was being written.
+fn begins_header(content: &[u8]) -> bool {
+    let Some(rest) = content.strip_prefix(BUILD_LINE) else {
+        return BUILD_LINE.starts_with(content);
+    };
+    match rest.iter().position(|b| *b == b'\n') {
+        Some(end) => {
+            let fields = &rest[end + 1..];
+            valid_build(&rest[..end])
+                && (FIELDS.as_bytes().starts_with(fields)
+                    || fields.strip_suffix(b"\n") == Some(FIELDS.as_bytes()))
+        }
+        None => {
+            b"unknown".starts_with(rest)
+                || valid_build(rest)
+                || rest.len() < 7 && rest.iter().all(u8::is_ascii_hexdigit)
+        }
+    }
 }
 
 fn valid_build(value: &[u8]) -> bool {
@@ -619,13 +632,37 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_or_cut_off_recording_starts_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let whole = header("abc1234");
+        let unknown = header("unknown");
+        let mut left = vec![&unknown[..25], &unknown[..]];
+        left.extend([0, 1, 25, 29, 30, 40, whole.len() - 1].map(|end| &whole[..end]));
+        for left in left {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(FILE);
+            fs::write(&path, left).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            tx.try_send(row(1)).unwrap();
+            drop(tx);
+            run(dir.path().into(), "abc1234", 7, rx);
+            let logged = fs::read_to_string(&path).unwrap();
+            let rows = logged.strip_prefix(&whole);
+            let rows = rows.unwrap_or_else(|| panic!("{left:?} gave {logged:?}"));
+            assert_eq!(rows.lines().count(), 1, "{left:?}");
+            assert!(valid_row(rows.trim_end().as_bytes()), "{left:?}");
+        }
+    }
+
+    #[test]
     fn unsafe_existing_logs_are_left_alone() {
         use std::os::unix::fs::PermissionsExt;
-        for kind in ["empty", "unrelated", "public", "hardlinked"] {
+        for kind in ["unrelated", "almost", "public", "hardlinked"] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join(FILE);
             let content = match kind {
-                "empty" => String::new(),
+                "almost" => "# prev-frame-v2 notes".into(),
                 "unrelated" => "# prev-frame-v2 build=abc1234\nprivate notes\n".into(),
                 _ => header("abc1234"),
             };

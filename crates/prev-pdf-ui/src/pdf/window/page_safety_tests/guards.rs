@@ -2,7 +2,7 @@ use super::*;
 use crate::shortcuts::Action;
 use crate::ui::reading::actions::PageAction;
 
-fn add(window: &mut PdfWindow, page: usize, id: &str, kind: Kind) {
+pub(super) fn add(window: &mut PdfWindow, page: usize, id: &str, kind: Kind) {
     let annotation = Annotation::new(id, kind, Rect::new(0., 0., 24., 24.));
     let add = AgentEdit::Add { page, annotation };
     let task = window.update(Message::Edit(EditMessage::Agent(Box::new(add))));
@@ -41,6 +41,44 @@ fn a_late_note_color_never_lands_on_another_page() {
     save(&mut a);
     assert_eq!(read(0)[0].style.color, Some(Rgb::BLACK));
     assert!(read(3).is_empty());
+}
+
+#[test]
+fn a_note_that_cannot_be_read_gets_its_own_color_back_with_a_notice() {
+    let (_dir, path, mut a) = open(&WIDTHS);
+    add(&mut a, 3, "late", Kind::Note);
+    save(&mut a);
+    a.sidebar = Some(Sidebar::Notes);
+    let notes = a.load_notes();
+    deliver_until(&mut a, notes, |a| !a.notes.is_empty());
+    let card = |a: &PdfWindow| {
+        let (_, notes) = a.notes.iter().find(|(page, _)| *page == 3).unwrap();
+        notes[0].style.color
+    };
+    let own = card(&a);
+    a.viewer_mut().unwrap().markup.remove(&3);
+    let late = a.update(Message::SetNoteColor(3, "late".into(), Rgb::BLACK));
+    assert_eq!(card(&a), Some(Rgb::BLACK));
+    let unread = |message| match message {
+        Message::NoteColorReady {
+            id, color, ticket, ..
+        } => Message::NoteColorReady {
+            id,
+            color,
+            ticket,
+            annotation: None,
+        },
+        other => other,
+    };
+    let answers = super::super::tests::all_outputs(late).into_iter();
+    let next: Vec<_> = answers.map(|message| a.update(unread(message))).collect();
+    deliver_until(&mut a, Task::batch(next), |a| card(a) == own);
+    assert_eq!(a.pending_note_colors, 0);
+    let failed = crate::fl!("markup-note-color-failed");
+    assert_eq!(a.notice(), Some(failed.as_str()));
+    save(&mut a);
+    let notes = MupdfEngine.open(&path).unwrap().annotations(3).unwrap();
+    assert_eq!(notes[0].style.color, own);
 }
 
 #[test]
@@ -211,6 +249,31 @@ fn a_shorter_file_drops_the_bookmarks_it_has_no_pages_for() {
 }
 
 #[test]
+fn moving_pages_never_drops_bookmarks_that_could_not_be_read_at_opening() {
+    use std::os::unix::fs::PermissionsExt;
+    let store = bookmarks::default_path().unwrap();
+    let mode = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&store, mode).unwrap();
+    };
+    for (readable_again, expected) in [(true, vec![0]), (false, vec![3])] {
+        let (_dir, _path, mut a) = open(&WIDTHS);
+        let _ = a.toggle_bookmark(3);
+        *a.bookmarks.borrow_mut() = Default::default();
+        a.bookmarks.borrow_mut().unread = true;
+        mode(if readable_again { 0o644 } else { 0 });
+        let moved = a.viewer_mut().unwrap().move_pages(&[3], 0);
+        let moved = a.viewer_task(moved);
+        deliver(&mut a, moved);
+        save(&mut a);
+        mode(0o644);
+        let all = BookmarkStore::read_for_update(&store).unwrap();
+        let pages: Vec<_> = all.get(&a.path).iter().map(|b| b.page).collect();
+        assert_eq!(pages, expected);
+    }
+}
+
+#[test]
 fn a_click_never_takes_hold_of_a_mark_on_a_page_not_shown() {
     let (_dir, _path, mut a) = open(&WIDTHS);
     add(&mut a, 0, "corner", Kind::Square);
@@ -351,4 +414,160 @@ fn typing_a_folder_name_or_a_page_number_never_changes_the_pages() {
         let _ = a.shortcut(Action::RotateRight);
         assert!(a.viewer().unwrap().page_change_pending());
     }
+}
+
+#[test]
+fn edits_made_before_redacting_are_saved_first() {
+    let (_dir, path, _) = open(&WIDTHS[..2]);
+    let page = |entries: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] {entries} >>").into_bytes()
+    };
+    let picture = b"q 20 0 0 20 100 100 cm BI /W 1 /H 1 /BPC 8 ID x EI Q";
+    let file = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        page(""),
+        page("/Contents 5 0 R /Resources << >>"),
+        stream_object("", picture),
+    ]);
+    std::fs::write(&path, file).unwrap();
+    let (mut a, opening) = PdfWindow::open(path.clone());
+    deliver(&mut a, opening);
+    add(&mut a, 0, "grade", Kind::Note);
+    for page in [0, 1] {
+        add(&mut a, page, &format!("hide {page}"), Kind::Redact);
+    }
+    let (mut b, ready) = a.duplicate_tab().unwrap();
+    deliver(&mut b, ready);
+    let apply = a.apply_redactions();
+    deliver(&mut a, apply);
+    let half = crate::fl!("pdf-half-redacted");
+    let saved = std::fs::read(&path).unwrap();
+    let doc = MupdfEngine.open(&path).unwrap();
+    let marks = doc.annotations(0).unwrap();
+    assert!(marks.iter().any(|mark| mark.id == "grade"));
+    assert!(marks.iter().any(|mark| mark.id == "hide 0"));
+
+    let late = Message::Saved(a.save_generation, 0, Err("late".into()));
+    let _ = a.update(late);
+    sync(&mut a, &mut b);
+    let (mut c, ready) = b.duplicate_tab().unwrap();
+    deliver(&mut c, ready);
+    for tab in [&mut a, &mut b, &mut c] {
+        save(tab);
+        assert_eq!(tab.save_state(), SaveState::Saved);
+        assert_eq!(tab.shown_notice(), Some(half.as_str()));
+        assert!(!tab.save_failed && !tab.can_revert());
+        assert!(tab.export_document().1.is_none());
+        tab.sidebar = Some(Sidebar::Thumbnails);
+        let _ = tab.update(Message::ThumbnailPressed(0));
+        for x in [50., 20.] {
+            let _ = tab.update(Message::ThumbnailsViewportMoved(iced::Point::new(x, 80.)));
+        }
+        assert!(tab.is_dragged(0));
+        assert!(iced_runtime::task::into_stream(tab.drag_pages_out()).is_none());
+        assert_eq!(tab.shown_notice(), Some(half.as_str()));
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+}
+
+#[test]
+fn a_redaction_waiting_for_another_tabs_save_goes_on_once_it_is_done() {
+    let (_dir, path, mut a) = open(&WIDTHS[..1]);
+    add(&mut a, 0, "hide", Kind::Redact);
+    let (mut b, ready) = a.duplicate_tab().unwrap();
+    deliver(&mut b, ready);
+    let saving = a.write(a.save_generation, false);
+    sync(&mut b, &mut a);
+    let waiting = b.apply_redactions();
+    deliver(&mut b, waiting);
+    assert!(!b.viewer().unwrap().page_change_pending());
+    deliver(&mut a, saving);
+    let saved: Vec<_> = a.take_tab_changes().into_iter().collect();
+    let going_on = b.sync_tab_changes(&saved);
+    deliver(&mut b, going_on);
+    assert!(
+        MupdfEngine
+            .open(&path)
+            .unwrap()
+            .annotations(0)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_half_redacted_pdf_asks_nothing_about_unsaved_work() {
+    let (_dir, _path, mut a) = open(&WIDTHS[..1]);
+    a.unsaved_prompt = true;
+    a.show_half_redacted();
+    assert!(!a.unsaved_prompt);
+}
+
+#[test]
+fn an_edit_made_while_redacting_waits_for_the_save_asks_again() {
+    let (_dir, path, mut a) = open(&WIDTHS[..1]);
+    add(&mut a, 0, "hide", Kind::Redact);
+    let waiting = a.apply_redactions();
+    let task = a.update(Message::Edit(EditMessage::Agent(Box::new(
+        AgentEdit::Add {
+            page: 0,
+            annotation: Annotation::new("late", Kind::Note, Rect::new(0., 0., 24., 24.)),
+        },
+    ))));
+    deliver(&mut a, Task::batch([waiting, task]));
+    assert!(a.redact_confirm.is_some() || a.redact_confirm_pending.is_some());
+    save(&mut a);
+    let marks = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
+    assert_eq!(marks.len(), 2);
+}
+
+#[test]
+fn a_reloaded_pdf_owes_its_first_edit_whatever_was_saved_before() {
+    let (_dir, path, mut a) = open(&WIDTHS);
+    for n in 0..5 {
+        add(&mut a, 0, &format!("grade {n}"), Kind::Note);
+    }
+    save(&mut a);
+    let (generation, covered) = (a.save_generation, a.viewer().unwrap().edits_sent());
+    let other = std::fs::read(open(&WIDTHS[..2]).1).unwrap();
+    std::fs::write(&path, other).unwrap();
+    let reload = a.handle_file_changed_on_disk();
+    let shown = answer(&mut a, reload);
+    deliver(&mut a, shown);
+    assert_eq!(a.viewer().unwrap().page_count(), 2);
+    assert_eq!(a.save_state(), SaveState::Saved);
+
+    let annotation = Annotation::new("late", Kind::Note, Rect::new(0., 0., 24., 24.));
+    let edit = AgentEdit::Add {
+        page: 0,
+        annotation,
+    };
+    let held = a.update(Message::Edit(EditMessage::Agent(Box::new(edit))));
+    for reply in ["none", "a save of the document before"] {
+        assert!(a.has_unsaved_in_flight_edits(), "after {reply}");
+        assert_eq!(a.save_state(), SaveState::Owed, "after {reply}");
+        assert!(a.file_gap().is_some() && !a.share_status().permits(true));
+        let _ = a.update(Message::Saved(generation, covered, Ok(())));
+    }
+    deliver(&mut a, held);
+    save(&mut a);
+    let marks = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
+    assert!(marks.iter().any(|mark| mark.id == "late"));
+}
+
+#[test]
+fn pages_a_pdf_would_not_insert_are_not_taken() {
+    let (_other, dragged, _) = open(&[230]);
+    let (_dir, _path, mut a) = open(&WIDTHS);
+    let viewer = a.viewer_mut().unwrap();
+    let change = crate::pdf::history::Change::Figures {
+        before: Default::default(),
+        after: Default::default(),
+    };
+    let entry = viewer.edit.history.record(change);
+    viewer.checking_figure(entry);
+    let (_, taken) = drop_pages(&mut a, std::fs::read(dragged).unwrap(), Drag::Move, 0);
+    assert!(!taken && a.notice().is_some_and(|n| n.contains("sharpening")));
+    assert_eq!(shown(&a), WIDTHS);
 }

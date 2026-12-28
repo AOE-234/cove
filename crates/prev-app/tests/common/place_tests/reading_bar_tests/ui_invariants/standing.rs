@@ -200,8 +200,6 @@ fn ui_invariant_tab_plus_keeps_pointer_and_pin_until_recent_file_is_chosen() {
         "recent row failed to open; menu: {:?}",
         app.window().strip.plus_menu
     );
-    // The existing filename_reveal check requires dismissal on successful
-    // navigation. Do not dispatch the action during the probe.
 }
 
 #[test]
@@ -339,6 +337,7 @@ fn ui_invariant_complete_default_bars_keep_their_icons() {
     let pdf = pdf_fixture_with(1280., "Coastal survey.pdf", |p| {
         numbered_packet(p, &[(612, 792); 12]);
     });
+    let retake = std::env::var_os("PREV_RETAKE_STANDING_PICTURES");
     for (name, mut app, reference) in [
         ("PDF", pdf, include_bytes!("standing/PDF.png").as_slice()),
         (
@@ -364,8 +363,8 @@ fn ui_invariant_complete_default_bars_keep_their_icons() {
         let (w, h, rgba) = render_top_rgba(&mut app, theme, 54.);
         // Retake after a deliberate change, then check the pictures by eye
         // and copy the changed ones over `standing/*.png`.
-        if let Some(out) = std::env::var_os("PREV_RETAKE_STANDING_PICTURES") {
-            let file = std::path::Path::new(&out).join(format!("{name}.png"));
+        if let Some(out) = &retake {
+            let file = std::path::Path::new(out).join(format!("{name}.png"));
             ::image::RgbaImage::from_raw(w, h, rgba)
                 .unwrap()
                 .save(file)
@@ -395,6 +394,7 @@ fn ui_invariant_complete_default_bars_keep_their_icons() {
             );
         }
     }
+    assert!(retake.is_none(), "pictures retaken, unset the variable");
 }
 
 /// In a narrow window ⋯ holds Save. A typed description is an edit like any
@@ -419,6 +419,15 @@ fn more_saves_a_photo_description() {
     assert!(
         sent.iter().any(|m| matches!(m, Message::Image(_, I::Save))),
         "{sent:?}"
+    );
+    app.deliver(sent);
+    prev_test_kit::reading::wait_for(&mut app, |a| {
+        a.prev.save_state(doc) == prev::saving::SaveState::Saved
+    });
+    let bytes = std::fs::read(app._dir.path().join("lab-bench.png")).unwrap();
+    assert_eq!(
+        prev_image::metadata::read(&bytes).description.as_deref(),
+        Some("Resubmit by Friday")
     );
 }
 

@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 //! The same edits, saves and exports every time, through the same calls
 //! the app makes, so that two builds of one commit can be compared byte
 //! for byte. Only made-up files are touched: copies of the fixtures,

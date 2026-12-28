@@ -1,16 +1,21 @@
-//! macOS native file dialogs (through rfd).
+//! macOS native file dialogs (through rfd). Call these while handling what the
+//! reader did: each notes the window in front at once, and its panel hangs
+//! there even if another window has come forward by the time it opens.
 
 use std::path::PathBuf;
 
 use rfd::AsyncFileDialog;
 
 use crate::filetype;
+use crate::native_macos::FrontWindow;
+
+type Answer<T> = Result<T, String>;
 
 const PDF: &[&str] = &["pdf"];
 const SVG: &[&str] = &["svg", "svgz"];
 
 /// Every photo type Cove opens, so the dialog never greys one out.
-fn photos() -> Vec<&'static str> {
+pub(crate) fn photos() -> Vec<&'static str> {
     let others = [PDF, SVG, filetype::MARKDOWN_EXTENSIONS].concat();
     let types = filetype::EXTENSIONS.iter().copied();
     types.filter(|ext| !others.contains(ext)).collect()
@@ -20,20 +25,31 @@ fn photos() -> Vec<&'static str> {
 /// Documents until then, rather than wherever prev was started from.
 static LAST_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
-fn starting(dialog: AsyncFileDialog) -> AsyncFileDialog {
+fn starting(front: Option<&FrontWindow>) -> AsyncFileDialog {
+    let dialog = hanging(front);
+    match first_folder() {
+        Some(folder) => dialog.set_directory(folder),
+        None => dialog,
+    }
+}
+
+fn hanging(front: Option<&FrontWindow>) -> AsyncFileDialog {
+    match front {
+        Some(window) => AsyncFileDialog::new().set_parent(window),
+        None => AsyncFileDialog::new(),
+    }
+}
+
+fn first_folder() -> Option<PathBuf> {
     let last = LAST_FOLDER
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
         .clone();
-    let folder = last.or_else(|| {
+    last.or_else(|| {
         prev_store::paths::home()
             .map(|home| home.join("Documents"))
             .filter(|documents| documents.is_dir())
-    });
-    match folder {
-        Some(folder) => dialog.set_directory(folder),
-        None => dialog,
-    }
+    })
 }
 
 fn remember(path: &std::path::Path) {
@@ -50,29 +66,62 @@ fn remember(path: &std::path::Path) {
 }
 
 /// Asks the user for files to open. Cancelling yields an empty list.
-pub async fn open_files() -> Result<Vec<PathBuf>, String> {
-    pick_documents(true).await
+pub fn open_files() -> impl Future<Output = Answer<Vec<PathBuf>>> + Send {
+    pick_documents(FrontWindow::now(), true)
 }
 
-pub async fn open_selection(folder: bool) -> Result<Vec<PathBuf>, String> {
-    if folder {
-        Ok(choose_folder("Open Folder".into(), None)
-            .await?
-            .into_iter()
-            .collect())
-    } else {
-        open_files().await
+pub fn open_selection(folder: bool) -> impl Future<Output = Answer<Vec<PathBuf>>> + Send {
+    let front = FrontWindow::now();
+    async move {
+        if folder {
+            let chosen = pick_folder(front, "Open Folder".into(), None).await?;
+            Ok(opened(chosen))
+        } else {
+            pick_documents(front, true).await
+        }
     }
 }
 
-pub async fn open_split_file() -> Result<Vec<PathBuf>, String> {
-    pick_documents(false).await
+/// Not for a folder chosen in Settings: no document is opened from there.
+fn opened(folder: Option<PathBuf>) -> Vec<PathBuf> {
+    folder.iter().for_each(|folder| remember(folder));
+    folder.into_iter().collect()
 }
 
-async fn pick_documents(multiple: bool) -> Result<Vec<PathBuf>, String> {
+pub fn open_split_file() -> impl Future<Output = Answer<Vec<PathBuf>>> + Send {
+    pick_documents(FrontWindow::now(), false)
+}
+
+/// Asks for one app, or for several. Cancelling yields an empty list.
+pub fn choose_apps(title: String, several: bool) -> impl Future<Output = Vec<PathBuf>> + Send {
+    let front = FrontWindow::now();
+    async move {
+        let picker = hanging(front.as_ref())
+            .set_title(title)
+            .set_directory("/Applications")
+            .add_filter("Applications", &["app"]);
+        pick(front, picker, several).await
+    }
+}
+
+async fn pick(front: Option<FrontWindow>, picker: AsyncFileDialog, several: bool) -> Vec<PathBuf> {
+    let files = if several {
+        let asked = picker.pick_files();
+        drop(front);
+        asked.await.unwrap_or_default()
+    } else {
+        let asked = picker.pick_file();
+        drop(front);
+        asked.await.into_iter().collect()
+    };
+    let paths = files.iter().map(|file| file.path().to_path_buf());
+    paths.collect()
+}
+
+async fn pick_documents(front: Option<FrontWindow>, several: bool) -> Answer<Vec<PathBuf>> {
     let photos = photos();
     let all: Vec<&str> = [PDF, &photos, SVG, filetype::MARKDOWN_EXTENSIONS].concat();
-    let picker = starting(AsyncFileDialog::new())
+    let picker = starting(front.as_ref())
         .set_title(crate::fl!("dialog-open"))
         .add_filter(crate::fl!("dialog-filter-all"), &all)
         .add_filter(crate::fl!("dialog-filter-pdf"), PDF)
@@ -82,16 +131,7 @@ async fn pick_documents(multiple: bool) -> Result<Vec<PathBuf>, String> {
             crate::fl!("dialog-filter-markdown"),
             filetype::MARKDOWN_EXTENSIONS,
         );
-    let files = if multiple {
-        picker.pick_files().await
-    } else {
-        picker.pick_file().await.map(|file| vec![file])
-    };
-    let files: Vec<PathBuf> = files
-        .unwrap_or_default()
-        .iter()
-        .map(|file| file.path().to_path_buf())
-        .collect();
+    let files = pick(front, picker, several).await;
     if let Some(first) = files.first() {
         remember(first);
     }
@@ -99,61 +139,58 @@ async fn pick_documents(multiple: bool) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Asks for a folder, starting in `current`. Cancelling yields `None`.
-pub async fn choose_folder(
+pub fn choose_folder(
     title: String,
     current: Option<PathBuf>,
-) -> Result<Option<PathBuf>, String> {
-    let mut dialog = starting(AsyncFileDialog::new()).set_title(title);
+) -> impl Future<Output = Answer<Option<PathBuf>>> + Send {
+    pick_folder(FrontWindow::now(), title, current)
+}
+
+async fn pick_folder(
+    front: Option<FrontWindow>,
+    title: String,
+    current: Option<PathBuf>,
+) -> Answer<Option<PathBuf>> {
+    let mut dialog = starting(front.as_ref()).set_title(title);
     if let Some(current) = current {
         dialog = dialog.set_directory(current);
     }
-    Ok(dialog
-        .pick_folder()
-        .await
-        .map(|folder| folder.path().to_path_buf()))
+    let asked = dialog.pick_folder();
+    drop(front);
+    Ok(asked.await.map(|folder| folder.path().to_path_buf()))
 }
 
 /// Asks where to save a file, suggesting `name`. Cancelling yields `None`.
-pub async fn save_file(title: String, name: String) -> Result<Option<PathBuf>, String> {
-    save_file_in(title, name, None).await
+pub fn save_file(
+    title: String,
+    name: String,
+) -> impl Future<Output = Answer<Option<PathBuf>>> + Send {
+    save_file_in(title, name, None)
 }
 
 /// Asks where to save a file, suggesting `name` in `folder`. Cancelling
 /// yields `None`.
-pub async fn save_file_in(
+pub fn save_file_in(
     title: String,
     name: String,
     folder: Option<PathBuf>,
-) -> Result<Option<PathBuf>, String> {
-    let mut dialog = starting(AsyncFileDialog::new())
-        .set_title(title)
-        .set_file_name(name);
-    if let Some(folder) = folder {
-        dialog = dialog.set_directory(folder);
+) -> impl Future<Output = Answer<Option<PathBuf>>> + Send {
+    let front = FrontWindow::now();
+    async move {
+        let mut dialog = starting(front.as_ref())
+            .set_title(title)
+            .set_file_name(name);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        let asked = dialog.save_file();
+        drop(front);
+        let path = asked.await.map(|file| file.path().to_path_buf());
+        if let Some(path) = &path {
+            remember(path);
+        }
+        Ok(path)
     }
-    let path = dialog
-        .save_file()
-        .await
-        .map(|file| file.path().to_path_buf());
-    if let Some(path) = &path {
-        remember(path);
-    }
-    Ok(path)
-}
-
-/// What `save_file_with_menus` gives.
-pub type SavedWithMenus = (PathBuf, Vec<()>);
-
-/// `save_file_in` as the photo window still calls it, from when the dialog
-/// could hold menus.
-pub async fn save_file_with_menus(
-    title: String,
-    name: String,
-    folder: Option<PathBuf>,
-    _menus: Vec<()>,
-) -> Result<Option<SavedWithMenus>, String> {
-    let path = save_file_in(title, name, folder).await?;
-    Ok(path.map(|path| (path, Vec::new())))
 }
 
 /// Converts a local `file://` URI to a path, decoding percent escapes.
@@ -199,6 +236,16 @@ mod tests {
                 && !filetype::MARKDOWN_EXTENSIONS.contains(ext);
             assert_eq!(photos.contains(ext), photo, "{ext}");
         }
+    }
+
+    #[test]
+    fn the_next_panel_starts_in_the_folder_opened_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().to_path_buf();
+        assert_eq!(opened(Some(folder.clone())), std::slice::from_ref(&folder));
+        assert_eq!(first_folder(), Some(folder.clone()));
+        assert!(opened(None).is_empty());
+        assert_eq!(first_folder(), Some(folder));
     }
 
     #[test]

@@ -154,22 +154,28 @@ impl PdfWindow {
         let Some(viewer) = self.viewer() else {
             return commit;
         };
-        let edits = viewer.edits_sent();
+        let (generation, edits) = (self.viewer_generation, viewer.edits_sent());
         let snapshot = viewer.handle.all_annotations();
         Task::batch([
             commit,
             Task::perform(snapshot, move |result| {
-                Message::ConfirmClearNotes(edits, flatten(result).map_err(|error| error.describe()))
+                Message::ConfirmClearNotes(
+                    generation,
+                    edits,
+                    flatten(result).map_err(|error| error.describe()),
+                )
             }),
         ])
     }
 
     pub(super) fn confirm_clear_notes(
         &mut self,
+        generation: u64,
         edits: u64,
         notes: prev_pdf::worker::DocumentAnnotations,
     ) -> Task<Message> {
         if self.rename_in_progress()
+            || generation != self.viewer_generation
             || self.viewer().is_none_or(|viewer| {
                 viewer.edits_sent() != edits
                     || viewer.page_change_pending()

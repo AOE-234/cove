@@ -7,6 +7,8 @@ use prev::pdf::export::Format;
 use std::path::PathBuf;
 use std::process::Command;
 
+mod pasting;
+
 fn run(program: &str, args: &[&std::ffi::OsStr]) {
     let out = Command::new(program).args(args).output().unwrap();
     assert!(
@@ -265,6 +267,7 @@ fn image_export_refuses_an_alias_of_the_open_pdf() {
         let before = std::fs::read(&path).unwrap();
         let (mut d, window) = Driver::new().with_file(&path);
         d.export(window, &[pdf_window::ExportMessage::Format(format)], &alias);
+        assert!(!d.pdf(window).unwrap().has_exports_running(), "{format:?}");
         assert!(d.run_until(LIMIT, |d| d.prev.save_state(d.prev.doc(window))
             == SaveState::Saved));
         assert!(std::fs::read(&alias).unwrap() == before, "{format:?}");
@@ -294,4 +297,141 @@ fn numbered_image_export_refuses_a_collision_before_writing_any_page() {
     }));
     assert!(!dir.path().join("grades-1.pdf").exists());
     assert!(std::fs::read(&source).unwrap() == bytes);
+}
+
+#[test]
+fn a_drawing_that_names_the_svg_standard_opens_previews_and_combines() {
+    let dir = test_folder();
+    let path = dir.path().join("figure.svg");
+    let standard = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [
+        <!ENTITY ns_svg "http://www.w3.org/2000/svg">
+    ]>"#;
+    let square = r#"<svg xmlns="&ns_svg;" width="90" height="90"><rect width="90" height="90" fill="red"/></svg>"#;
+    std::fs::write(&path, format!("{standard}\n{square}")).unwrap();
+    assert!(super::start::preview::thumbnail(&path).is_some());
+    let size = prev_pdf::geometry::Size::new(612., 792.);
+    let packet = prev::pdf::combine::combine_paths(std::slice::from_ref(&path), size).unwrap();
+    assert_eq!(packet.total_pages, 1);
+    let (mut d, id) = Driver::new().with_file(&path);
+    assert!(d.run_until(LIMIT, |d| d.images(id).unwrap().shown_image().is_some()));
+}
+
+/// A sticky note is drawn where it was put in every copy with pictures of
+/// the pages, and Combine keeps it as a note.
+#[test]
+fn copies_show_a_sticky_note_in_its_place() {
+    let check = |what: &str, pages: &[RgbImage]| {
+        assert_eq!(pages.len(), 2, "{what}: pages");
+        let drawn = |page: &RgbImage| {
+            (page.enumerate_pixels())
+                .filter(|(_, _, pixel)| pixel.0.iter().any(|c| *c < 200))
+                .map(|(x, y, _)| (5..40).contains(&x) && (5..40).contains(&y))
+                .collect::<Vec<_>>()
+        };
+        let note = drawn(&pages[0]);
+        assert!(note.len() > 20, "{what}: no note");
+        assert!(note.iter().all(|inside| *inside), "{what}: out of place");
+        assert!(drawn(&pages[1]).is_empty(), "{what}: a note on page 2");
+    };
+    let png = [Export::Format(Format::Png), Export::Dpi(72.)];
+    for (name, choices) in [
+        ("flat.pdf", &[Export::Flatten(true)][..]),
+        ("pages.png", &png[..]),
+    ] {
+        let dir = prev_test_kit::test_folder();
+        let path = dir.path().join("essay.pdf");
+        blank_packet(&path, 2);
+        let (mut d, id) = Driver::new().with_file(&path);
+        d.edit(id, note("See me"));
+        let out = prev_test_kit::test_folder();
+        let copy = out.path().join(name);
+        d.export(id, choices, &copy);
+        d.quit_and_wait(id, LIMIT);
+        check(name, &drawn(&copy));
+        assert_eq!(notes_on_disk(&path), ["See me"]);
+        let packet = dir.path().join("combined.pdf");
+        combine(&[path], None, &packet);
+        check("combined", &drawn(&packet));
+        assert_eq!(notes_on_disk(&packet), ["See me"]);
+    }
+}
+
+/// Combines `files` through the sheet, the one at `up` moved up first.
+fn combine(files: &[PathBuf], up: Option<usize>, out: &Path) {
+    use crate::app::combine_ui::{CombineDialog, CombineMessage};
+    let (mut d, window) = Driver::new().with_file(&files[0]);
+    let entries = files.iter().cloned().map(prev::pdf::combine::probe_entry);
+    d.prev.combine_dialog = Some(CombineDialog {
+        window: Some(window),
+        entries: entries.collect(),
+        ..Default::default()
+    });
+    if let Some(up) = up {
+        d.send(Message::Combine(CombineMessage::MoveUp(up)));
+    }
+    let target = CombineMessage::SaveTarget(0, Ok(Some(out.to_owned())));
+    d.send(Message::Combine(target));
+    assert!(d.run_until(LIMIT, |d| d.prev.tab_showing(out).is_some()));
+}
+
+/// The pages come in the order the sheet lists, a drawing and a photo each
+/// upright on a page of its own between them.
+#[test]
+fn combine_follows_the_order_listed_with_pictures_between() {
+    let dir = prev_test_kit::test_folder();
+    let file = |name: &str| dir.path().join(name);
+    let files = ["a.pdf", "b.pdf", "drawing.svg", "photo.png"].map(file);
+    prev_test_kit::numbered::numbered_packet(&files[0], &[(300, 400), (310, 400)]);
+    prev_test_kit::numbered::numbered_packet(&files[1], &[(500, 600)]);
+    std::fs::write(
+        &files[2],
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="90" height="60"><rect width="90" height="60" fill="red"/><rect width="30" height="20" fill="blue"/></svg>"#,
+    )
+    .unwrap();
+    RgbImage::from_fn(90, 60, |x, y| {
+        ::image::Rgb(if x < 30 && y < 20 {
+            [0, 0, 255]
+        } else {
+            [255, 0, 0]
+        })
+    })
+    .save(&files[3])
+    .unwrap();
+    let out = file("combined.pdf");
+    combine(&files, Some(2), &out);
+
+    let pages = drawn(&out);
+    let sizes: Vec<_> = pages.iter().map(RgbImage::dimensions).collect();
+    assert_eq!(sizes.len(), 5);
+    assert_eq!(
+        (sizes[0], sizes[1], sizes[3]),
+        ((300, 400), (310, 400), (500, 600))
+    );
+    // Left, top, right and bottom of what `color` covers.
+    let place = |page: &RgbImage, color: [u8; 3]| {
+        (page.enumerate_pixels())
+            .filter(|(_, _, pixel)| pixel.0.iter().zip(color).all(|(a, b)| a.abs_diff(b) < 60))
+            .fold(None, |place: Option<[u32; 4]>, (x, y, _)| {
+                let [x0, y0, x1, y1] = place.unwrap_or([x, y, x, y]);
+                Some([x0.min(x), y0.min(y), x1.max(x), y1.max(y)])
+            })
+    };
+    let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+    for page in [0, 1, 3] {
+        assert_eq!(place(&pages[page], red), None, "red on page {}", page + 1);
+        assert_eq!(place(&pages[page], blue), None, "blue on page {}", page + 1);
+    }
+    for page in [2, 4] {
+        let whole = place(&pages[page], red).expect("the picture");
+        let corner = place(&pages[page], blue).expect("its corner");
+        let third = |from: usize, to: usize| {
+            let (all, part) = (whole[to] - whole[from], corner[to] - corner[from]);
+            corner[from].abs_diff(whole[from]) <= 2 && part.abs_diff(all / 3) <= 3
+        };
+        assert!(
+            third(0, 2) && third(1, 3),
+            "page {}: {corner:?} in {whole:?}",
+            page + 1
+        );
+    }
 }

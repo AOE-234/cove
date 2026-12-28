@@ -1,4 +1,4 @@
-//! Read the file or its rendered pixels after the real writer runs.
+//! Reopen exported grades.
 use super::*;
 use std::{fs, process::Command};
 
@@ -14,7 +14,7 @@ fn picture(
     let mut d = Driver::new();
     let w = if svg {
         p = dir.path().join("test.svg");
-        fs::write(&p,"<svg xmlns='http://www.w3.org/2000/svg' width='500' height='400'><rect width='500' height='400' fill='white'/></svg>").unwrap();
+        fs::write(&p, DRAWING).unwrap();
         let open = d
             .prev
             .open_images(vec![(p.clone(), prev::image::window::Source::Svg)]);
@@ -122,20 +122,6 @@ fn missing_pdf_folder_is_named() {
     d.send(prev::app::Message::CloseRequested(w));
     assert!(d.run_until(LIMIT, |d| d.pdf(w).is_some_and(|p| p.save_failed())));
     assert!(d.pdf(w).unwrap().notice().unwrap().contains("folder"));
-}
-#[test]
-fn pending_export_keeps_a_new_file_through_extension_confirmation() {
-    use prev::image::window::Message as I;
-    for svg in [false, true] {
-        let (dir, p, mut d, w) = picture(svg);
-        let target = dir.path().join("output.jpg");
-        d.export_photo_png(w, &target);
-        let incoming = fs::read(&p).unwrap();
-        replace_on_disk(&target, &incoming);
-        d.send_image(d.prev.doc(w), I::ExportAsIs);
-        d.quit_and_wait(w, LIMIT);
-        assert!(fs::read(&target).unwrap() == incoming);
-    }
 }
 #[test]
 fn missing_markdown_folder_is_named() {
@@ -281,22 +267,7 @@ fn scan_save_and_combine() {
     assert_eq!(image_size(&out), (440, 340));
     assert!(fs::read(scan).unwrap() == original);
 }
-#[test]
-fn export_keeps_new_arrival() {
-    use prev::pdf::{export::Format, window::ExportMessage as Export};
-    for f in [Format::Pdf, Format::Png, Format::Tiff] {
-        let (dir, p) = form_in_folder();
-        let out = dir.path().join(format!("out.{}", f.extension()));
-        let (mut d, w) = Driver::new().with_file(&p);
-        let release = d.block_pdf_worker(w, LIMIT);
-        d.export(w, &[Export::Format(f), Export::Dpi(40.)], &out);
-        let incoming = b"student B";
-        replace_on_disk(&out, incoming);
-        release();
-        d.quit_and_wait(w, LIMIT);
-        assert!(fs::read(out).unwrap() == incoming);
-    }
-}
+
 #[test]
 fn changed_source_does_not_supply_another_students_caption() {
     use prev_image::metadata::set_description_and_keywords;
@@ -510,3 +481,5 @@ fn applying_redactions_closes_the_markup_menu() {
     driver.send_pdf(doc, pdf_window::Message::ConfirmRedactions(true));
     assert!(!driver.pdf(id).unwrap().overflow_shown());
 }
+
+mod exports;

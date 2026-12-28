@@ -8,6 +8,7 @@ use crate::memory_budget::{self, Cache, Inventory, Priority};
 use iced::advanced::image::{Handle, Id};
 use iced::advanced::{Layout, Widget, layout, renderer, widget::Tree};
 use iced::{ContentFit, Element, Length, Rectangle, Renderer, Size, Theme, mouse};
+use prev_image::ImageFormat;
 use prev_image::decode::Frame;
 use prev_image::svg::Svg;
 use std::collections::HashSet;
@@ -15,13 +16,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Debug, Clone)]
 pub(super) enum Source {
-    Raster(Arc<Vec<u8>>, prev_image::ImageFormat),
+    Raster(Arc<Vec<u8>>, ImageFormat),
     Vector(Svg, f32),
 }
 
 impl Source {
     pub(super) fn render(&self) -> Option<Frame> {
         match self {
+            // A moving picture stands still on the page. The others of these
+            // have one frame, which is read the same way.
+            Self::Raster(
+                bytes,
+                format @ (ImageFormat::Gif | ImageFormat::Png | ImageFormat::WebP),
+            ) => prev_image::decode::first_frame(bytes, *format).ok(),
             Self::Raster(bytes, format) => prev_image::decode::decode_shared(bytes, *format)
                 .ok()?
                 .frames
@@ -337,6 +344,48 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_in_html_is_drawn_from_the_same_folder_and_never_from_the_internet() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("figure.png");
+        ::image::RgbImage::from_pixel(400, 100, ::image::Rgb::<u8>([240, 10, 30]))
+            .save(&png)
+            .unwrap();
+        let draw = |source: &str| {
+            let md = dir.path().join("notes.md");
+            std::fs::write(&md, source).unwrap();
+            let (mut window, _) = MarkdownWindow::open(md.clone());
+            let _ = window.update(Message::Loaded(Ok((
+                source.to_owned(),
+                file_signature(&md).unwrap(),
+            ))));
+            *window.theme.borrow_mut() = Some(Theme::Light);
+            let asked: Vec<_> = window.images_requested.iter().cloned().collect();
+            for url in &asked {
+                let path = crate::picture_path(&md, url).unwrap();
+                let image = load_image(path, false).unwrap();
+                window.images.insert(url.clone(), image);
+            }
+            assert_eq!(std::fs::read_to_string(&md).unwrap(), source);
+            (asked, window.draw_picture(1.).unwrap().pixels.to_vec())
+        };
+        let (asked, pixels) = draw("a <img src=\"figure.png\" alt=\"b\">");
+        assert_eq!(asked, ["figure.png"]);
+        assert!(pixels == draw("a ![b](figure.png)").1);
+        for source in [
+            "<img src=\"https://a.example/b.png\">",
+            "![](https://a.example/b.png)",
+        ] {
+            let (asked, pixels) = draw(source);
+            assert!(asked.is_empty(), "{source}: {asked:?}");
+            let page = &pixels[..4];
+            assert!(
+                pixels.as_chunks::<4>().0.iter().any(|p| p != page),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
     fn deferred_picture_keeps_the_original_pixels_and_layout_after_replacement() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("diagram.png");
@@ -353,6 +402,17 @@ mod tests {
         let frame = picture.source.render().unwrap();
         assert_eq!(&frame.pixels[..4], &[200, 19, 3, 255]);
         assert_eq!((frame.width, frame.height), (213, 100));
+    }
+
+    #[test]
+    fn a_drawing_that_names_the_svg_standard_shows_in_a_note() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("figure.svg");
+        let drawing = r#"<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "svg11.dtd">
+<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="red"/></svg>"#;
+        std::fs::write(&path, drawing).unwrap();
+        let frame = load_image(path, false).unwrap().source.render().unwrap();
+        assert_eq!(&frame.pixels[..4], &[255, 0, 0, 255]);
     }
 
     #[test]
@@ -402,5 +462,26 @@ mod tests {
             RichOutput::Failed("late".into()),
         ));
         assert!(window.rich.is_empty());
+    }
+
+    #[test]
+    fn a_formula_whose_drawing_ended_early_shows_its_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.md");
+        let source = "$$\nx^2\n$$\n";
+        std::fs::write(&path, source).unwrap();
+        let (mut window, _) = MarkdownWindow::open(path.clone());
+        let _ = window.update(Message::Loaded(Ok((
+            source.to_owned(),
+            file_signature(&path).unwrap(),
+        ))));
+        let earlier = Arc::downgrade(&window.rich_batch);
+        let _ = window.set_font(window.font_size + 1);
+        let _ = window.update(Message::RichEnded(earlier));
+        assert!(window.rich.is_empty() && window.rich_requested.len() == 1);
+        let _ = window.update(Message::RichEnded(Arc::downgrade(&window.rich_batch)));
+        assert!(window.rich_requested.is_empty());
+        let drawn: Vec<_> = window.rich.values().collect();
+        assert!(matches!(drawn[..], [RichOutput::Failed(_)]), "{drawn:?}");
     }
 }

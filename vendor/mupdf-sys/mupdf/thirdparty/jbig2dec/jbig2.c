@@ -143,6 +143,8 @@ jbig2_ctx_new_imp(Jbig2Allocator *allocator, Jbig2Options options, Jbig2GlobalCt
         return NULL;
     }
     result->segment_index = 0;
+    result->dots = 0;
+    result->searched = 0;
 
     result->current_page = 0;
     result->max_page_index = 4;
@@ -341,10 +343,12 @@ jbig2_data_in(Jbig2Ctx *ctx, const unsigned char *data, size_t size)
             if (ctx->n_segments >= ctx->n_segments_max) {
                 Jbig2Segment **segments;
 
+                uint32_t number = segment->number;
+
                 if (ctx->n_segments_max == UINT32_MAX) {
                     ctx->state = JBIG2_FILE_EOF;
                     jbig2_free_segment(ctx, segment);
-                    return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "too many segments in jbig2 image");
+                    return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, number, "too many segments in jbig2 image");
                 }
                 else if (ctx->n_segments_max > (UINT32_MAX >> 2)) {
                     ctx->n_segments_max = UINT32_MAX;
@@ -356,7 +360,7 @@ jbig2_data_in(Jbig2Ctx *ctx, const unsigned char *data, size_t size)
                 if (segments == NULL) {
                     ctx->state = JBIG2_FILE_EOF;
                     jbig2_free_segment(ctx, segment);
-                    return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "failed to allocate space for more segments");
+                    return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, number, "failed to allocate space for more segments");
                 }
                 ctx->segments = segments;
             }
@@ -387,7 +391,8 @@ jbig2_data_in(Jbig2Ctx *ctx, const unsigned char *data, size_t size)
                         return 0; /* need more data */
 
                 mmr = p[17] & 1;
-                p += 18;
+                /* Cove: go on where the search stopped for want of data */
+                p += ctx->searched ? ctx->searched : 18;
                 desired_marker = mmr ? mmr_marker : arith_marker;
 
                 /* look for two byte marker */
@@ -396,9 +401,12 @@ jbig2_data_in(Jbig2Ctx *ctx, const unsigned char *data, size_t size)
 
                 while (p[0] != desired_marker[0] || p[1] != desired_marker[1]) {
                     p++;
-                    if (e - p < 2)
+                    if (e - p < 2) {
+                        ctx->searched = (size_t) (p - s);
                         return 0; /* need more data */
+                    }
                 }
+                ctx->searched = (size_t) (p - s);
                 p += 2;
 
                 /* the marker is followed by a four byte row count */
@@ -408,6 +416,7 @@ jbig2_data_in(Jbig2Ctx *ctx, const unsigned char *data, size_t size)
                 p += 4;
 
                 segment->data_length = (size_t) (p - s);
+                ctx->searched = 0;
                 jbig2_error(ctx, JBIG2_SEVERITY_INFO, segment->number, "unknown length determined to be %lu", (long) segment->data_length);
             }
             else if (segment->data_length > ctx->buf_wr_ix - ctx->buf_rd_ix)

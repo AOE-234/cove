@@ -288,6 +288,10 @@ typedef struct opj_tcd {
     OPJ_BOOL   whole_tile_decoding;
     /* Array of size image->numcomps indicating if a component must be decoded. NULL if all components must be decoded */
     OPJ_BOOL* used_component;
+    /* Cove: how many precincts and code blocks the tiles so far have. */
+    OPJ_UINT64 parts;
+    /* Cove: how many packets of the tiles so far had no data. */
+    OPJ_UINT32 empty_packets;
 } opj_tcd_t;
 
 /**

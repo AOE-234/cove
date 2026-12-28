@@ -22,6 +22,8 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
+#include "pdf-cove.h"
+#include "../fitz/image-imp.h"
 
 #include <string.h>
 
@@ -202,6 +204,7 @@ build_filter(fz_context *ctx, fz_stream *chain, pdf_document *doc, pdf_obj *f, p
 	fz_compression_params local_params;
 
 	local_params.u.jbig2.globals = NULL;
+	local_params.stored = 0;
 	if (params == NULL)
 		params = &local_params;
 
@@ -311,6 +314,31 @@ build_filter_chain(fz_context *ctx, fz_stream *chain, pdf_document *doc, pdf_obj
 	return build_filter_chain_drop(ctx, fz_keep_stream(ctx, chain), doc, fs, ps, num, gen, params, might_be_image);
 }
 
+static int
+endstream_at(fz_context *ctx, fz_stream *file_stm, int64_t offset)
+{
+	unsigned char buf[11];
+	size_t i = 0, n;
+
+	fz_seek(ctx, file_stm, offset, SEEK_SET);
+	n = fz_read(ctx, file_stm, buf, sizeof buf);
+	if (i < n && buf[i] == '\r') i++;
+	if (i < n && buf[i] == '\n') i++;
+	return n - i >= 9 && !memcmp(buf + i, "endstream", 9);
+}
+
+/* Cove: some programs that protect a file with AES leave an empty stream empty,
+ * but give it the length that it would have had. The bytes there are other
+ * objects. Where the length is right, "endstream" at the start is data. In other
+ * files it may be the start of a text whose length is wrong. */
+static int
+is_empty_despite_length(fz_context *ctx, pdf_document *doc, fz_stream *file_stm, int64_t len, int64_t offset)
+{
+	return !strcmp(pdf_crypt_stream_method(ctx, doc->crypt), "AES") &&
+		endstream_at(ctx, file_stm, offset) &&
+		(len == 0 || len > INT64_MAX - offset || !endstream_at(ctx, file_stm, offset + len));
+}
+
 /*
  * Build a filter for reading raw stream data.
  * This is a null filter to constrain reading to the stream length (and to
@@ -350,6 +378,8 @@ pdf_open_raw_filter(fz_context *ctx, fz_stream *file_stm, pdf_document *doc, pdf
 	len = pdf_dict_get_int64(ctx, stmobj, PDF_NAME(Length));
 	if (len < 0)
 		len = 0;
+	if (doc->crypt && !hascrypt && is_empty_despite_length(ctx, doc, file_stm, len, offset))
+		return fz_open_memory(ctx, (unsigned char *)"", 0);
 	null_stm = fz_open_endstream_filter(ctx, file_stm, (uint64_t)len, offset);
 	if (doc->crypt && !hascrypt)
 	{
@@ -490,6 +520,14 @@ pdf_open_stream_with_offset(fz_context *ctx, pdf_document *doc, int num, pdf_obj
 	return pdf_open_filter(ctx, doc, doc->file, dict, num, stm_ofs, NULL, 1);
 }
 
+/* Cove: a length may be a wild number. What stands in the file is never longer than the file. */
+static int64_t
+length_in_file(fz_context *ctx, pdf_document *doc, int num, int64_t len)
+{
+	pdf_xref_entry *x = num > 0 && num < pdf_xref_len(ctx, doc) ? pdf_get_xref_entry(ctx, doc, num) : NULL;
+	return x && x->stm_buf ? len : fz_mini64(len, doc->file_size);
+}
+
 fz_buffer *
 pdf_load_raw_stream_number(fz_context *ctx, pdf_document *doc, int num)
 {
@@ -509,7 +547,7 @@ pdf_load_raw_stream_number(fz_context *ctx, pdf_document *doc, int num)
 	dict = pdf_load_object(ctx, doc, num);
 
 	fz_try(ctx)
-		len = pdf_dict_get_int64(ctx, dict, PDF_NAME(Length));
+		len = length_in_file(ctx, doc, num, pdf_dict_get_int64(ctx, dict, PDF_NAME(Length)));
 	fz_always(ctx)
 		pdf_drop_obj(ctx, dict);
 	fz_catch(ctx)
@@ -593,6 +631,7 @@ can_reuse_buffer(fz_context *ctx, pdf_xref_entry *entry, fz_compression_params *
 		/* 1 filter is the most we can hope to cope with - if more,*/
 		if (len != 1)
 			return 0;
+		f = pdf_array_get(ctx, f, 0);
 		p = pdf_array_get(ctx, p, 0);
 	}
 	if (pdf_is_null(ctx, f))
@@ -616,7 +655,7 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 	fz_stream *stm = NULL;
 	pdf_obj *dict, *obj;
 	int i, n;
-	size_t len;
+	size_t len, stored = 0;
 	fz_buffer *buf;
 
 	fz_var(buf);
@@ -627,13 +666,17 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 		/* Return ref to existing buffer, but only if uncompressed,
 		 * or shortstoppable */
 		if (can_reuse_buffer(ctx, entry, params))
+		{
+			if (params)
+				params->stored = entry->stm_buf->len;
 			return fz_keep_buffer(ctx, entry->stm_buf);
+		}
 	}
 
 	dict = pdf_load_object(ctx, doc, num);
 	fz_try(ctx)
 	{
-		int64_t ilen = pdf_dict_get_int64(ctx, dict, PDF_NAME(Length));
+		int64_t ilen = length_in_file(ctx, doc, num, pdf_dict_get_int64(ctx, dict, PDF_NAME(Length)));
 		if (ilen < 0)
 			ilen = 0;
 		len = (size_t)ilen;
@@ -641,6 +684,7 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 		 * large for a size_t. */
 		if ((int64_t)len != ilen)
 			fz_throw(ctx, FZ_ERROR_LIMIT, "Stream too large");
+		stored = fz_minz(len, doc->file_size);
 		obj = pdf_dict_get(ctx, dict, PDF_NAME(Filter));
 		len = pdf_guess_filter_length(len, pdf_to_name(ctx, obj));
 		n = pdf_array_len(ctx, obj);
@@ -650,7 +694,7 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 		{
 			int64_t w = pdf_dict_get_int64(ctx, dict, PDF_NAME(Width));
 			int64_t h = pdf_dict_get_int64(ctx, dict, PDF_NAME(Height));
-			int bpc = pdf_dict_get_int_default(ctx, dict, PDF_NAME(BitsPerComponent), 8);
+			int bpc = pdf_dict_get_int_default(ctx, dict, PDF_NAME(BitsPerComponent), pdf_cove_default_depth(ctx, dict));
 			int nc = pdf_guess_colorspace_components(ctx, pdf_dict_get(ctx, dict, PDF_NAME(ColorSpace)));
 			if (w > 0 && h > 0 && bpc > 0 && nc > 0)
 			{
@@ -669,11 +713,25 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 		fz_rethrow(ctx);
 	}
 
+	/* Cove: unpacked, the data of a picture is part of what the picture may take. */
+	if (params)
+	{
+		params->stored = stored;
+		len = fz_maxz(len, 1);
+		worst_case = fz_minz(worst_case ? worst_case : len * 200, fz_picture_budget(stored));
+	}
+
 	stm = pdf_open_image_stream(ctx, doc, num, params, 1);
 
 	fz_try(ctx)
 	{
-		buf = fz_read_best(ctx, stm, len, truncated, worst_case);
+		/* Cove: the compressed bytes of a picture, straight from the file. */
+		const unsigned char *raw = n < 2 && params && params->type != FZ_IMAGE_RAW && params->type != FZ_IMAGE_UNKNOWN ?
+			pdf_cove_raw_stream(ctx, doc, num, &len) : NULL;
+		if (raw)
+			buf = fz_new_buffer_from_shared_data(ctx, raw, len);
+		else
+			buf = fz_read_best(ctx, stm, len, truncated, worst_case);
 	}
 	fz_always(ctx)
 	{
@@ -681,6 +739,8 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 	}
 	fz_catch(ctx)
 	{
+		if (params) /* Leave out the picture, not the page. */
+			fz_morph_error(ctx, FZ_ERROR_FORMAT, FZ_ERROR_SYNTAX);
 		fz_rethrow(ctx);
 	}
 

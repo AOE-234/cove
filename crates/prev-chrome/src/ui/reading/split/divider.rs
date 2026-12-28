@@ -158,6 +158,10 @@ impl<M> Widget<M, Theme, iced::Renderer> for Divider<'_, M> {
         viewport: &Rectangle,
     ) {
         use mouse::Event as Mouse;
+        if self.pointed.ignores(event) {
+            shell.capture_event();
+            return;
+        }
         let axis = self.axis(layout);
         let mut places = layout.children().map(|place| place.bounds());
         if let (Some(first), Some(second)) = (places.next(), places.nth(1)) {

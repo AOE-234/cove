@@ -464,6 +464,8 @@ typedef struct opj_cp {
     /** whether different bit depth or sign per component is allowed. Decoder only for ow */
     OPJ_BITFIELD allow_different_bit_depth_sign : 1;
     /* <<UniPG */
+    /** Cove: how many places the tiles so far look for packets at. */
+    OPJ_UINT64 packet_places;
 } opj_cp_t;
 
 /** Entry of a TLM marker segment */

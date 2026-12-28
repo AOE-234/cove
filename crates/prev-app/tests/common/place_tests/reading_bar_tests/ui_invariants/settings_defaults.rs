@@ -3,17 +3,10 @@
 
 use super::*;
 
-fn settings_labels(app: &mut App) -> Vec<String> {
-    laid_out_labels(app)
-        .into_iter()
-        .map(|(text, _)| text)
-        .collect()
-}
-
 #[test]
 fn reading_shows_default_paper_and_tucks_the_pdf_layout_behind_more() {
     let mut app = open_settings_tab(start_app(960., false), settings_view::SettingsTab::Reading);
-    let shown = settings_labels(&mut app);
+    let shown = every_label(&mut app);
     for label in ["Default Paper", "Original", "Night", "Hearth", "More…"] {
         assert!(
             shown.iter().any(|t| t == label),
@@ -23,7 +16,7 @@ fn reading_shows_default_paper_and_tucks_the_pdf_layout_behind_more() {
     assert!(!shown.iter().any(|t| t == "PDF Page Layout"));
     app.send(Message::MoreReadingOptions(true));
     app.settle(vec![]);
-    let shown = settings_labels(&mut app);
+    let shown = every_label(&mut app);
     for label in ["PDF Page Layout", "One Page", "Two Pages", "Fewer Options"] {
         assert!(
             shown.iter().any(|t| t == label),
@@ -33,7 +26,7 @@ fn reading_shows_default_paper_and_tucks_the_pdf_layout_behind_more() {
     let mut storage =
         open_settings_tab(start_app(960., false), settings_view::SettingsTab::Storage);
     assert!(
-        settings_labels(&mut storage)
+        every_label(&mut storage)
             .iter()
             .any(|t| t == "Show in Finder")
     );
@@ -59,15 +52,21 @@ fn whats_new_opens_beside_updates_and_goes_back() {
     );
     app.send(Message::SettingsTab(settings_view::SettingsTab::WhatsNew));
     let words = include_str!("../../../../../../../WHATS_NEW.md");
-    let names: Vec<_> = words
-        .lines()
-        .filter_map(|l| l.strip_prefix("- **")?.split_once(".**"))
+    let plain = words.replace('`', "");
+    let names: Vec<_> = (plain.lines())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let line = line.trim_start_matches("- ");
+            let named = line.strip_prefix("**").and_then(|l| l.split_once("**"));
+            named.unwrap_or(("", line))
+        })
         .collect();
-    assert!(names.len() > 3);
+    assert!(names.iter().any(|(name, _)| !name.is_empty()));
     let shown = laid_out_labels(&mut app);
     for (name, rest) in &names {
-        for part in [*name, rest.trim()] {
-            assert!(shown.iter().any(|(t, _)| t == part), "missing: {part}");
+        for part in [name.trim_end_matches('.'), rest.trim()] {
+            let seen = part.is_empty() || shown.iter().any(|(t, _)| t == part);
+            assert!(seen, "missing: {part}");
         }
     }
     for heading in words.lines().filter_map(|l| l.strip_prefix("### ")) {
@@ -79,7 +78,7 @@ fn whats_new_opens_beside_updates_and_goes_back() {
     assert!(
         !shown
             .iter()
-            .any(|(t, _)| t.contains("**") || t.contains('#'))
+            .any(|(t, _)| t.contains("**") || t.contains(['#', '`']))
     );
     click(&mut app, "Back");
     assert!(label_bounds(&mut app, "Updates").is_some());

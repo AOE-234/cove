@@ -154,6 +154,7 @@ impl MarkdownWindow {
         // or show the previous document's content.
         self.source = Arc::default();
         self.items.clear();
+        self.front = Default::default();
         self.blocks.clear();
         self.counts = (0, 0);
         self.highlights.clear();
@@ -163,7 +164,9 @@ impl MarkdownWindow {
         self.rich_show_source.clear();
         self.images.clear();
         self.images_requested.clear();
+        self.images_failed.clear();
         self.pending_picture = None;
+        self.pending_print = None;
         self.export = None;
         self.error = None;
         self.edit.active = false;

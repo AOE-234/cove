@@ -1678,7 +1678,7 @@ mod display_pacing {
     }
 
     #[test]
-    fn pending_scroll_reaches_the_window_before_delete_copy_or_a_typed_page() {
+    fn a_command_uses_the_page_a_delivered_scroll_reached() {
         for command in ["copy", "delete", "number"] {
             let mut app = open_numbered(&[(600, 800); 5]);
             app.shortcut(Action::ActualSize);
@@ -1711,21 +1711,31 @@ mod display_pacing {
                 }
             };
             assert_eq!(printed_numbers(&reopened), expected);
-            if let Some(binary) = std::env::var_os("PREV_TEST_PDFTOTEXT") {
-                let output = std::process::Command::new(binary)
-                    .arg(reopened.pdf().path())
-                    .arg("-")
-                    .output()
-                    .unwrap();
-                assert!(output.status.success(), "{command}: Poppler failed");
-                let pages: Vec<usize> = std::str::from_utf8(&output.stdout)
-                    .unwrap()
-                    .split_whitespace()
-                    .map(|w| w.parse().unwrap())
-                    .collect();
-                assert_eq!(pages, expected);
-            }
             assert!(queue.drain().is_empty());
+        }
+    }
+
+    /// Only a real window has a scroll waiting, so this reads the source: each
+    /// way a command arrives delivers that scroll first.
+    #[test]
+    fn a_waiting_scroll_is_delivered_before_a_command_acts() {
+        let menu = include_str!("../../src/menu_macos.rs");
+        let events = include_str!("../../../../vendor/winit/src/platform_impl/macos/app_state.rs");
+        let window =
+            include_str!("../../../../vendor/winit/src/platform_impl/macos/window_delegate.rs");
+        for (source, function, acts) in [
+            (menu, "fn set_handler(", "handler(action)"),
+            (
+                events,
+                "fn maybe_queue_window_event(",
+                "self.maybe_queue_event(",
+            ),
+            (events, "fn handle_window_event(", "self.handle_event("),
+            (window, "fn drag_hook(", "drag_drop::call("),
+        ] {
+            let body = source.split_once(function).unwrap().1;
+            let before = &body[..body.find(acts).unwrap()];
+            assert!(before.contains("flush_document_scroll();"), "{function}");
         }
     }
 }

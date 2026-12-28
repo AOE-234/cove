@@ -17,6 +17,8 @@ pub mod shell;
 pub mod versions;
 pub use paper::PaperMode;
 pub mod cascade;
+mod choice_menu;
+pub use choice_menu::choice_menu;
 pub mod controls;
 pub mod document;
 pub mod split;
@@ -47,14 +49,25 @@ use iced::advanced::{Layout, Widget, layout, renderer, widget::Tree};
 use iced::widget::{button, container, image::Handle, text, text_input, tooltip};
 use iced::{Color, Element, Length, Rectangle, Size, Theme, mouse};
 
-/// Checks macOS hardware mouse button state so a missed release can never
-/// leave an eraser stroke stuck active while hovering. In headless/unit/bin
+/// Whether the left button is down at this moment, which can be ahead of the
+/// events: it already reads up at the move the Mac sends with a release. To end
+/// a stroke, ask `scroll_touch::button_down` instead. In headless/unit/bin
 /// tests no `NSApplication` event loop is running, so we return true to let
-/// synthetic press/drag sequences run cleanly.
+/// synthetic press/drag sequences run cleanly, or what [`BUTTON_DOWN`] says.
 pub fn left_mouse_button_down() -> bool {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(down) = BUTTON_DOWN.get() {
+        return down;
+    }
     let running = objc2::MainThreadMarker::new()
         .is_some_and(|mtm| objc2_app_kit::NSApplication::sharedApplication(mtm).isRunning());
     !running || (objc2_app_kit::NSEvent::pressedMouseButtons() & 1) != 0
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// The left button's state for this test's window, when set.
+    pub static BUTTON_DOWN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
 /// Roboto Flex at weight 600, cut from the bundled variable font, so the
@@ -82,8 +95,7 @@ const TIP_MARGIN: f32 = 5.0;
 /// How long the pointer rests on a control before its help appears.
 pub const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// The one hover-help card: the interface library's tooltip, with its 12 pt
-/// type, warm paper, corner radius and padding.
+/// Hover help with Cove’s standard type and padding.
 pub fn tip_card<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> Element<'a, M> {
     tip_body(label).style(crate::ui::style::tooltip).into()
 }
@@ -96,6 +108,7 @@ fn tip_body<'a, M: 'a>(label: impl text::IntoFragment<'a>) -> iced::widget::Cont
     .padding([4, 8])
 }
 
+#[allow(clippy::disallowed_methods, reason = "Cove's hover help")]
 fn build_tip<'a, M: 'a>(
     control: impl Into<Element<'a, M>>,
     card: impl Into<Element<'a, M>>,
@@ -124,7 +137,7 @@ pub fn tip_at<'a, M: 'a>(
 
 /// How strongly the quieter second line of a hover card shows: the card's
 /// own text colour at this opacity, which keeps it above 4.5:1 on the
-/// card in light and dark alike (see `tab_hint_line_is_quieter_but_readable`).
+/// card in light and dark alike.
 pub const TIP_HINT_ALPHA: f32 = 0.7;
 
 /// The colour of a hover card's quieter second line.

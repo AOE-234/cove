@@ -54,6 +54,11 @@ fz_bbox_add_rect(fz_context *ctx, fz_device *dev, fz_rect rect, int clip)
 	{
 		bdev->stack[bdev->top-1] = rect;
 	}
+	/* Cove: what is drawn inside of deeper clips is not looked at. */
+	else if (clip && bdev->top == STACK_SIZE + 1 && !bdev->ignore)
+	{
+		*bdev->result = fz_union_rect(*bdev->result, rect);
+	}
 }
 
 static void

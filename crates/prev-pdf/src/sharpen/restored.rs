@@ -290,8 +290,9 @@ pub(super) fn restore(parts: &[Part], stop: &AtomicBool) -> Result<Vec<(Image, u
         }
         let auto = detail::scale_for(part.id.size.0 as usize, part.id.size.1 as usize, part.id);
         let mut fine: Option<Samples> = None;
+        let page = key(&whole);
         for (slot, x, y) in slots {
-            let key = (&whole, (x, y), parts[slot].id.size, part.settings, auto);
+            let key = (page, (x, y), parts[slot].id.size, part.settings, auto);
             done[slot] = Some(cache::packed(key, || {
                 if fine.is_none() {
                     fine = Some(finer::<3>(&whole, part.settings, auto, stop)?);

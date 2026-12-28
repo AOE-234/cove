@@ -22,8 +22,6 @@
 
 #include "mupdf/fitz.h"
 
-#include <assert.h>
-
 /* TODO: error checking */
 
 #define LZW_CLEAR(lzw)	(1 << ((lzw)->min_bits - 1))
@@ -108,6 +106,14 @@ next_lzwd(fz_context *ctx, fz_stream *stm, size_t len)
 		else
 			code = fz_read_bits(ctx, lzw->chain, code_bits);
 
+		/* Cove: the data ended inside this code. */
+		if (code < 0)
+		{
+			fz_warn(ctx, "premature end in lzw decode");
+			lzw->eod = 1;
+			break;
+		}
+
 		if (code == LZW_EOD(lzw))
 		{
 			lzw->eod = 1;
@@ -174,10 +180,12 @@ next_lzwd(fz_context *ctx, fz_stream *stm, size_t len)
 		if (code >= LZW_CLEAR(lzw))
 		{
 			codelen = table[code].length;
+			/* Cove: no whole table has a string this long. */
+			if (codelen >= MAX_LENGTH)
+				fz_throw(ctx, FZ_ERROR_FORMAT, "string too long in lzw decode");
+
 			lzw->rp = lzw->bp;
 			lzw->wp = lzw->bp + codelen;
-
-			assert(codelen < MAX_LENGTH);
 
 			s = lzw->wp;
 			do {

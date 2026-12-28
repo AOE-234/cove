@@ -1,5 +1,6 @@
 //! The PDF viewer.
 
+pub mod arrivals;
 pub mod canvas;
 pub mod combine;
 pub(crate) mod context_macos;

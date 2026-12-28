@@ -43,6 +43,9 @@ struct Index {
 struct PendingCleanup {
     document: PathBuf,
     previous_paths: Vec<PathBuf>,
+    /// Earlier names of the document whose versions have yet to follow it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unmoved_paths: Vec<PathBuf>,
 }
 
 impl Index {
@@ -50,7 +53,7 @@ impl Index {
     /// from. Any other program's write makes that unknown, so it is not.
     fn holds(&self, found: &FileIdentity) -> bool {
         match (&self.holder, self.versions.last()) {
-            (Some(holder), _) => *holder == mark(found),
+            (Some(holder), _) => same_file(holder, &mark(found)),
             // Indexes from before the file was recorded: Cove wrote it in the
             // same moment as it kept its last version.
             (None, Some(last)) => u64::try_from(found.mtime_sec)
@@ -70,6 +73,14 @@ fn mark(file: &FileIdentity) -> String {
         mtime_nsec,
     } = file;
     format!("{dev}:{ino} {len} {mtime_sec}.{mtime_nsec}")
+}
+
+const UNKNOWN: &str = "unknown";
+
+/// macOS can renumber a drive on restart.
+fn same_file(kept: &str, found: &str) -> bool {
+    let on_drive = |mark: &'_ str| mark.split_once(':').map(|(_, file)| file.to_owned());
+    on_drive(kept).is_some_and(|kept| Some(kept) == on_drive(found))
 }
 
 pub struct VersionStore {
@@ -133,6 +144,27 @@ impl VersionStore {
         })
     }
 
+    /// Whether there is a list beside kept copies that could not be read, or
+    /// that names another document. A list that is not there is an empty one.
+    fn unread(&self, document: &Path) -> io::Result<bool> {
+        let folder = self.folder(document);
+        let read = || Self::read_index(&folder).is_some_and(|index| index.path == document);
+        // Once more, as trouble with a drive can pass.
+        Ok(!read() && folder.join(INDEX).try_exists()? && !read())
+    }
+
+    /// Keeps such a list beside the new one, which would take its name.
+    fn set_unread_aside(&self, document: &Path) -> io::Result<()> {
+        if !self.unread(document)? {
+            return Ok(());
+        }
+        let folder = self.folder(document);
+        let free = (now()..)
+            .map(|seconds| folder.join(format!("index-unreadable-{seconds}.toml")))
+            .find(|aside| !aside.exists());
+        std::fs::rename(folder.join(INDEX), free.expect("a free name"))
+    }
+
     fn save_index(&self, document: &Path, index: &Index) -> io::Result<()> {
         let text = toml::to_string(index).map_err(io::Error::other)?;
         atomic::write(&self.folder(document).join(INDEX), text.as_bytes())
@@ -152,9 +184,19 @@ impl VersionStore {
     /// The versions that came from the very file now at `document`, newest
     /// first. None while copies a redaction should have deleted remain.
     pub fn offered(&self, document: &Path) -> Vec<Version> {
+        let late = self
+            .pending(document)
+            .is_ok_and(|pending| !pending.unmoved_paths.is_empty());
+        if late && let Ok(_lock) = self.lock() {
+            let _ = self.move_late(document);
+        }
+        self.offered_now(document)
+    }
+
+    fn offered_now(&self, document: &Path) -> Vec<Version> {
         let cleared = self
-            .pending_cleanup(document)
-            .is_ok_and(|paths| paths.is_empty());
+            .pending(document)
+            .is_ok_and(|pending| pending.previous_paths.is_empty());
         let index = self.load_index(document);
         if !cleared || !FileIdentity::of_path(document).is_ok_and(|found| index.holds(&found)) {
             return Vec::new();
@@ -169,7 +211,7 @@ impl VersionStore {
     /// The contents of a version still offered for `document`, whole.
     pub fn offered_contents(&self, document: &Path, version: &Version) -> io::Result<Vec<u8>> {
         let _lock = self.lock()?;
-        if !self.offered(document).contains(version) {
+        if !self.offered_now(document).contains(version) {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 "this version is no longer kept for this file",
@@ -204,13 +246,18 @@ impl VersionStore {
 
     /// Stores the document's contents as a new version.
     pub fn keep(&self, document: &Path) -> io::Result<Version> {
-        let file = std::fs::File::open(document)?;
+        self.keep_open(document, std::fs::File::open(document)?)
+    }
+
+    fn keep_open(&self, document: &Path, file: std::fs::File) -> io::Result<Version> {
         // From the open file, so the record names the very bytes kept.
         let opened = FileIdentity::from_metadata(&file.metadata()?);
         let found = opened.require_at(document).is_ok().then_some(opened);
         let _lock = self.lock()?;
+        let _ = self.move_late(document);
         let folder = self.folder(document);
         std::fs::create_dir_all(&folder)?;
+        self.set_unread_aside(document)?;
         let mut index = self.load_index(document);
         let saved_at = now();
         let extension = document
@@ -235,8 +282,14 @@ impl VersionStore {
             line: line + u32::from(!same),
         };
         index.versions.push(version.clone());
-        index.holder = found.as_ref().map(mark);
-        self.save_index(document, &index)?;
+        index.holder = Some(found.as_ref().map_or_else(|| UNKNOWN.to_owned(), mark));
+        // A copy no list names could not be offered or found again.
+        let kept = folder.join(&version.file);
+        let copied = FileIdentity::of_path(&kept);
+        if let Err(error) = self.save_index(document, &index) {
+            let _ = copied.and_then(|copied| atomic::take_back(&kept, &copied));
+            return Err(error);
+        }
         Ok(version)
     }
 
@@ -253,10 +306,19 @@ impl VersionStore {
 
     /// Earlier paths whose versions may still exist after a rename.
     pub fn pending_cleanup(&self, document: &Path) -> io::Result<Vec<PathBuf>> {
+        let pending = self.pending(document)?;
+        Ok([pending.previous_paths, pending.unmoved_paths].concat())
+    }
+
+    fn pending(&self, document: &Path) -> io::Result<PendingCleanup> {
         let ledger = self.cleanup_ledger(document)?;
         let entry: PendingCleanup = match std::fs::read_to_string(ledger) {
             Ok(text) => toml::from_str(&text).map_err(io::Error::other)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => PendingCleanup {
+                document: document.to_path_buf(),
+                previous_paths: Vec::new(),
+                unmoved_paths: Vec::new(),
+            },
             Err(error) => return Err(error),
         };
         if entry.document != document {
@@ -264,7 +326,7 @@ impl VersionStore {
                 "the cleanup record names another document",
             ));
         }
-        Ok(entry.previous_paths)
+        Ok(entry)
     }
 
     /// Atomically records the unresolved paths, or removes the cleared entry.
@@ -273,29 +335,86 @@ impl VersionStore {
         document: &Path,
         previous_paths: &[PathBuf],
     ) -> io::Result<()> {
-        let ledger = self.cleanup_ledger(document)?;
+        self.set_pending(&PendingCleanup {
+            document: document.to_path_buf(),
+            previous_paths: previous_paths.to_vec(),
+            unmoved_paths: Vec::new(),
+        })
+    }
+
+    fn set_pending(&self, entry: &PendingCleanup) -> io::Result<()> {
+        let ledger = self.cleanup_ledger(&entry.document)?;
         paths::refuse_real_folder_in_tests(&ledger);
-        if previous_paths.is_empty() {
+        if entry.previous_paths.is_empty() && entry.unmoved_paths.is_empty() {
             return match std::fs::remove_file(ledger) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
                 result => result,
             };
         }
-        let entry = PendingCleanup {
-            document: document.to_path_buf(),
-            previous_paths: previous_paths.to_vec(),
-        };
-        crate::write_toml(&ledger, &entry)
+        crate::write_toml(&ledger, entry)
     }
 
     /// Moves every version of `old_path` to `new_path` after a rename,
     /// leaving nothing under `old_path` and clearing any stale leftover at
-    /// `new_path` so unrelated documents never merge.
+    /// `new_path` so unrelated documents never merge. What cannot move now
+    /// is put on record, and follows when the versions are next used. A store
+    /// busy with a large copy is no error, only a late move.
     pub fn relocate(&self, old_path: &Path, new_path: &Path) -> io::Result<()> {
         if old_path == new_path {
             return Ok(());
         }
-        let _lock = self.lock()?;
+        let moved = self
+            .lock_within(Duration::from_millis(250))
+            .and_then(|_lock| self.move_locked(old_path, new_path));
+        let mut pending = self.pending(old_path)?;
+        let known = !pending.previous_paths.is_empty() || !pending.unmoved_paths.is_empty();
+        if moved.is_err() {
+            pending.unmoved_paths.push(old_path.to_path_buf());
+        }
+        pending.document = new_path.to_path_buf();
+        self.set_pending(&pending)?;
+        if known {
+            self.set_pending_cleanup(old_path, &[])?;
+        }
+        match moved {
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
+            moved => moved,
+        }
+    }
+
+    fn lock_within(&self, wait: Duration) -> io::Result<crate::StoreLock> {
+        std::fs::create_dir_all(&self.root)?;
+        crate::lock_file_within(std::fs::File::open(&self.root)?, wait)
+    }
+
+    /// Tries again to bring the versions left under earlier names, unless
+    /// `document` has kept versions of its own since, which stay instead.
+    fn move_late(&self, document: &Path) -> io::Result<()> {
+        let mut pending = self.pending(document)?;
+        if pending.unmoved_paths.is_empty() || !pending.previous_paths.is_empty() {
+            return Ok(());
+        }
+        // Copies whose list cannot be read now would be deleted by the move.
+        if self.unread(document)? {
+            return Ok(());
+        }
+        let own = self.load_index(document);
+        if FileIdentity::of_path(document).is_ok_and(|found| own.holds(&found)) {
+            return Ok(());
+        }
+        // The last name first, as the newest versions are there.
+        while let Some(old_path) = pending.unmoved_paths.last() {
+            self.move_locked(old_path, document)?;
+            pending.unmoved_paths.pop();
+            self.set_pending(&pending)?;
+            if !self.load_index(document).versions.is_empty() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn move_locked(&self, old_path: &Path, new_path: &Path) -> io::Result<()> {
         let old_folder = self.folder(old_path);
         let new_folder = self.folder(new_path);
         let Some(mut index) = Self::read_index(&old_folder) else {
@@ -307,8 +426,14 @@ impl VersionStore {
                     "missing or unreadable version index",
                 ));
             }
-            if Self::read_index(&new_folder).is_some_and(|index| index.path == new_path) {
-                self.forget_locked(new_path, &[])?;
+            match Self::read_index(&new_folder) {
+                Some(index) if index.path == new_path => self.forget_locked(new_path, &[])?,
+                // An earlier try moved the folder, but not the name in it.
+                Some(mut index) if index.path == old_path => {
+                    index.path = new_path.to_path_buf();
+                    self.save_index(new_path, &index)?;
+                }
+                _ => {}
             }
             return Ok(());
         };
@@ -447,228 +572,4 @@ pub fn describe_age(saved_at: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn setup() -> (tempfile::TempDir, VersionStore, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = VersionStore::new(dir.path().join("versions"));
-        let document = dir.path().join("photo.jpg");
-        std::fs::write(&document, b"first").unwrap();
-        (dir, store, document)
-    }
-
-    #[test]
-    fn concurrent_keeps_remain_individually_recoverable() {
-        let (_dir, store, document) = setup();
-        let start = std::sync::Barrier::new(8);
-        let kept = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..8)
-                .map(|_| {
-                    scope.spawn(|| {
-                        start.wait();
-                        store.keep(&document).unwrap()
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .map(|w| w.join().unwrap())
-                .collect::<Vec<_>>()
-        });
-        let indexed = store.list(&document);
-        assert_eq!(indexed.len(), kept.len());
-        for version in kept {
-            assert!(indexed.contains(&version));
-            assert_eq!(store.contents(&document, &version).unwrap(), b"first");
-        }
-    }
-
-    #[test]
-    fn keeps_and_lists_versions() {
-        let (_dir, store, document) = setup();
-        let first = store.keep(&document).unwrap();
-        std::fs::write(&document, b"second").unwrap();
-        store.keep(&document).unwrap();
-        std::fs::write(&document, b"third").unwrap();
-
-        let versions = store.list(&document);
-        assert_eq!(versions.len(), 2);
-        assert_eq!(
-            store.contents(&document, &versions[0]).unwrap(),
-            b"second",
-            "newest first"
-        );
-        assert!(first.file.ends_with(".jpg"));
-
-        assert_eq!(store.contents(&document, &first).unwrap(), b"first");
-        store.keep(&document).unwrap();
-        let versions = store.list(&document);
-        assert_eq!(
-            store.contents(&document, &versions[0]).unwrap(),
-            b"third",
-            "what a revert replaces is kept too"
-        );
-    }
-
-    #[test]
-    fn forgetting_deletes_every_version() {
-        let (_dir, store, document) = setup();
-        let first = store.keep(&document).unwrap();
-        store.keep(&document).unwrap();
-        store.forget(&document).unwrap();
-        assert!(store.list(&document).is_empty());
-        assert!(store.contents(&document, &first).is_err());
-        assert!(!store.folder(&document).exists());
-        // Nothing to forget is fine too.
-        store.forget(&document).unwrap();
-    }
-
-    #[test]
-    fn prunes_by_size_oldest_first() {
-        let (_dir, store, document) = setup();
-        for contents in [&b"aaaa"[..], b"bbbb", b"cccc"] {
-            std::fs::write(&document, contents).unwrap();
-            store.keep(&document).unwrap();
-        }
-        store.prune(Duration::from_secs(3600), 8).unwrap();
-        let versions = store.list(&document);
-        assert_eq!(versions.len(), 2);
-        assert_eq!(
-            store.contents(&document, &versions[1]).unwrap(),
-            b"bbbb",
-            "oldest removed"
-        );
-        store.prune(Duration::from_secs(3600), 0).unwrap();
-        assert!(store.list(&document).is_empty());
-    }
-
-    #[test]
-    fn ages() {
-        assert_eq!(describe_age(now()), "just now");
-        assert_eq!(describe_age(now() - 120), "2 minutes ago");
-        assert_eq!(describe_age(now() - 3600), "1 hour ago");
-        assert_eq!(describe_age(now() - 3 * 86_400), "3 days ago");
-    }
-
-    /// Only the file Cove kept or wrote is offered its versions: not another
-    /// put at its path, nor one of the same name elsewhere.
-    #[test]
-    fn versions_are_offered_only_to_the_file_they_came_from() {
-        let (dir, store, document) = setup();
-        let before = FileIdentity::of_path(&document).unwrap();
-        let first = store.keep(&document).unwrap();
-        let after = atomic::write_if_unchanged(&document, b"second", Some(&before)).unwrap();
-        assert!(store.offered(&document).is_empty());
-        store.wrote(&document, &before, &after).unwrap();
-        assert_eq!(store.offered(&document), std::slice::from_ref(&first));
-
-        let renamed = dir.path().join("renamed.jpg");
-        std::fs::rename(&document, &renamed).unwrap();
-        store.relocate(&document, &renamed).unwrap();
-        assert_eq!(store.offered(&renamed), std::slice::from_ref(&first));
-        std::fs::create_dir(dir.path().join("other")).unwrap();
-        let twin = dir.path().join("other/renamed.jpg");
-        std::fs::write(&twin, b"second").unwrap();
-        assert!(store.offered(&twin).is_empty());
-
-        // Another program's file, even with the same contents.
-        std::fs::remove_file(&renamed).unwrap();
-        std::fs::write(&renamed, b"second").unwrap();
-        assert!(store.offered(&renamed).is_empty());
-        assert!(store.offered_contents(&renamed, &first).is_err());
-        // Cove edits that file: only what it kept from then on is offered.
-        let own = store.keep(&renamed).unwrap();
-        assert_eq!(store.offered(&renamed), std::slice::from_ref(&own));
-        assert_eq!(store.offered_contents(&renamed, &own).unwrap(), b"second");
-        assert!(store.offered_contents(&renamed, &first).is_err());
-        assert_eq!(store.list(&renamed).len(), 2);
-    }
-
-    #[test]
-    fn a_drive_with_very_large_file_numbers_still_records_its_file() {
-        let (_dir, store, document) = setup();
-        store.keep(&document).unwrap();
-        let found = FileIdentity::of_path(&document).unwrap();
-        let far = FileIdentity {
-            ino: u64::MAX,
-            ..found.clone()
-        };
-        store.wrote(&document, &found, &far).unwrap();
-        assert!(store.load_index(&document).holds(&far));
-    }
-
-    /// Lists kept before Cove recorded the file: offered when Cove wrote the
-    /// file in the moment it kept the last version, not when it changed later.
-    #[test]
-    fn older_lists_are_offered_only_beside_coves_own_save() {
-        let (_dir, store, document) = setup();
-        let kept = store.keep(&document).unwrap();
-        let mut index = store.load_index(&document);
-        index.holder = None;
-        store.save_index(&document, &index).unwrap();
-        let file = std::fs::File::options()
-            .write(true)
-            .open(&document)
-            .unwrap();
-        let at = |seconds| std::time::UNIX_EPOCH + Duration::from_secs(seconds);
-        file.set_modified(at(kept.saved_at + 1)).unwrap();
-        assert_eq!(store.offered(&document), std::slice::from_ref(&kept));
-        for later in [kept.saved_at + 3, kept.saved_at - 1] {
-            file.set_modified(at(later)).unwrap();
-            assert!(store.offered(&document).is_empty());
-        }
-    }
-
-    #[test]
-    fn relocate_moves_versions_clears_stale_target_and_allows_forget() {
-        let (dir, store, old) = setup();
-        let new = dir.path().join("renamed.jpg");
-        std::fs::write(&new, b"stale").unwrap();
-        store.keep(&new).unwrap();
-        std::fs::remove_file(&new).unwrap();
-
-        let kept = store.keep(&old).unwrap();
-        assert_eq!(store.list(&old).len(), 1);
-        let old_folder = store.folder(&old);
-        assert!(old_folder.exists());
-
-        store.relocate(&old, &new).unwrap();
-        assert!(!old_folder.exists(), "old version folder must be gone");
-        assert!(store.list(&old).is_empty());
-        let moved = store.list(&new);
-        assert_eq!(moved, vec![kept.clone()]);
-        assert_eq!(store.contents(&new, &kept).unwrap(), b"first");
-
-        // Forgetting after relocate removes every backup file from disk.
-        store.forget(&new).unwrap();
-        assert!(store.list(&new).is_empty());
-        assert_eq!(std::fs::read_dir(&store.root).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn relocate_reports_a_damaged_index_instead_of_forgetting_the_old_path() {
-        let (dir, store, old) = setup();
-        let new = dir.path().join("renamed.jpg");
-        store.keep(&old).unwrap();
-        let index = store.folder(&old).join(INDEX);
-        std::fs::write(&index, "broken = [").unwrap();
-        assert!(store.relocate(&old, &new).is_err());
-        std::fs::remove_file(&index).unwrap();
-        std::fs::create_dir(index).unwrap();
-        assert!(store.relocate(&old, &new).is_err());
-    }
-
-    #[test]
-    fn relocate_without_old_versions_clears_stale_target() {
-        let (dir, store, old) = setup();
-        let new = dir.path().join("renamed.jpg");
-        std::fs::write(&new, b"stale").unwrap();
-        store.keep(&new).unwrap();
-        assert_eq!(store.list(&new).len(), 1);
-
-        store.relocate(&old, &new).unwrap();
-        assert!(store.list(&old).is_empty());
-        assert!(store.list(&new).is_empty());
-    }
-}
+mod tests;

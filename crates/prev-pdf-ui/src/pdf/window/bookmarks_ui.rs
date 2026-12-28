@@ -7,6 +7,8 @@ use prev_pdf::text::TextLayout;
 #[derive(Default)]
 pub(super) struct Bookmarks {
     pub(super) rows: Vec<Bookmark>,
+    /// The file could not be read, so `rows` says nothing about it yet.
+    pub(super) unread: bool,
     /// Page numbers on disk must follow the write that commits the new order.
     pending_order: Option<u64>,
     /// At most one snapshot per distinct order actually sent for writing.
@@ -20,11 +22,23 @@ impl PdfWindow {
         std::cell::Ref::map(self.bookmarks.borrow(), |b| b.rows.as_slice())
     }
 
+    /// Takes over what the file says about this document.
+    pub(super) fn show_bookmarks(&self, store: &BookmarkStore, pages: usize) {
+        let mut state = self.bookmarks.borrow_mut();
+        state.unread = false;
+        state.rows = store.get(&self.path).to_vec();
+        state.rows.retain(|bookmark| bookmark.page < pages);
+    }
+
     pub(super) fn bookmark_store(
         &mut self,
         path: &Path,
     ) -> Option<(Option<prev_store::StoreLock>, BookmarkStore)> {
-        if self.bookmarks.borrow().pending_order.is_some() {
+        let (unread, pending) = {
+            let state = self.bookmarks.borrow();
+            (state.unread, state.pending_order.is_some())
+        };
+        if pending && !unread {
             let mut store = BookmarkStore::default();
             store.replace(&self.path, &self.bookmarks());
             return Some((None, store));
@@ -33,6 +47,10 @@ impl PdfWindow {
             .and_then(|lock| Ok((lock, BookmarkStore::read_for_update(path)?)))
         {
             Ok((lock, mut store)) => {
+                if unread {
+                    let pages = self.viewer().map_or(usize::MAX, PdfViewer::page_count);
+                    self.show_bookmarks(&store, pages);
+                }
                 store.replace(&self.path, &self.bookmarks());
                 Some((Some(lock), store))
             }
@@ -58,8 +76,22 @@ impl PdfWindow {
         let (Some(entry), Some(viewer)) = (entry, self.viewer()) else {
             return;
         };
+        if self.bookmarks.borrow().unread
+            && let Some(path) = bookmarks::default_path()
+            && let Ok(store) = BookmarkStore::read_for_update(&path)
+        {
+            // Its page numbers are still the ones from before this change.
+            self.show_bookmarks(&store, usize::MAX);
+        }
         let mut state = self.bookmarks.borrow_mut();
-        state.titles.clear();
+        // What is still being read for a title goes with its page.
+        state.titles = std::mem::take(&mut state.titles)
+            .into_iter()
+            .filter_map(|(old, request)| Some((*new_of.get(&old)?, request)))
+            .collect();
+        if state.unread {
+            return;
+        }
         viewer
             .edit
             .history
@@ -127,9 +159,15 @@ impl PdfWindow {
         if self.viewer().is_none_or(|v| page >= v.page_count()) {
             return Task::none();
         }
+        let unread = self.bookmarks.borrow().unread;
         let Some((_lock, mut store)) = self.bookmark_store(store_path) else {
             return Task::none();
         };
+        if unread && self.bookmarks().iter().any(|b| b.page == page) {
+            // Asked for while it was not shown: it is there already.
+            self.notice = None;
+            return Task::none();
+        }
         self.bookmarks.borrow_mut().titles.remove(&page);
         if self
             .editing_bookmark
@@ -152,23 +190,43 @@ impl PdfWindow {
                     .or_else(|| viewer.texts.get(&page).map(|text| text_title(text)))
             })
             .flatten();
-        let handle = (adding && title.is_none()).then(|| viewer.handle.clone());
         let outline_pending = adding && !self.outline_loaded;
-        let handle = if outline_pending {
-            Some(viewer.handle.clone())
-        } else {
-            handle
-        };
         let saved_title = if outline_pending {
             String::new()
         } else {
             title.clone().unwrap_or_default()
         };
         store.toggle(&self.path, page, saved_title);
-        if !self.save_bookmarks(store_path, &store) {
+        if !self.save_bookmarks(store_path, &store)
+            || !adding
+            || title.is_some() && !outline_pending
+        {
             return Task::none();
         }
-        let Some(handle) = handle else {
+        self.ask_bookmark_title(page, title, outline_pending)
+    }
+
+    /// Asks again for every title still being read. Its page may have had
+    /// another number when it was read.
+    pub(super) fn ask_waiting_titles(&self) -> Task<Message> {
+        let waiting: Vec<_> = self.bookmarks.borrow().titles.keys().copied().collect();
+        Task::batch(
+            waiting
+                .into_iter()
+                .map(|page| self.ask_bookmark_title(page, None, true)),
+        )
+    }
+
+    /// Reads the title of the bookmark on `page`: its heading in the
+    /// outline, when that is still to be asked for, then `title`, then the
+    /// first words on the page.
+    fn ask_bookmark_title(
+        &self,
+        page: usize,
+        title: Option<String>,
+        outline_pending: bool,
+    ) -> Task<Message> {
+        let Some(handle) = self.viewer().map(|viewer| viewer.handle.clone()) else {
             return Task::none();
         };
         let request = prev_pdf::worker::Ticket::new();
@@ -201,6 +259,31 @@ impl PdfWindow {
             },
             move |title| Message::BookmarkTitleLoaded(page, request.clone(), title),
         )
+    }
+
+    pub(super) fn bookmark_title_read(
+        &mut self,
+        page: usize,
+        request: &prev_pdf::worker::Ticket,
+        title: &str,
+    ) -> Task<Message> {
+        let awaited = |waiting: &prev_pdf::worker::Ticket| waiting.is(request);
+        if !self
+            .bookmarks
+            .borrow()
+            .titles
+            .get(&page)
+            .is_some_and(awaited)
+        {
+            return Task::none();
+        }
+        if self.viewer().is_some_and(PdfViewer::page_change_pending) {
+            // It may already have been read under the numbers to come.
+            return self.ask_bookmark_title(page, None, true);
+        }
+        self.bookmarks.borrow_mut().titles.remove(&page);
+        self.rename_bookmark(page, title, true);
+        Task::none()
     }
 
     pub(super) fn edit_bookmark(&mut self, page: usize) -> Task<Message> {

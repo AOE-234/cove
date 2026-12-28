@@ -801,6 +801,56 @@ pdf_out_k(fz_context *ctx, pdf_processor *proc_, float c, float m, float y, floa
 
 /* shadings, images, xobjects */
 
+static int
+is_plain_colorspace(fz_context *ctx, fz_colorspace *cs)
+{
+	return cs == fz_device_gray(ctx) || cs == fz_device_rgb(ctx) || cs == fz_device_cmyk(ctx);
+}
+
+/* Cove: the dots of a picture. The page's text can only name its colors if they
+ * are plain, or in a color space that the page's list has under a name. */
+static fz_pixmap *
+nameable_dots(fz_context *ctx, fz_image *img, const char *colorspace)
+{
+	fz_pixmap *dots = fz_get_pixmap_from_image(ctx, img, NULL, NULL, NULL, NULL);
+	fz_pixmap *plain = NULL;
+
+	if (!dots->colorspace || (!dots->alpha && (colorspace || is_plain_colorspace(ctx, dots->colorspace))))
+		return dots;
+	fz_try(ctx)
+		plain = fz_convert_pixmap(ctx, dots, fz_device_rgb(ctx), NULL, NULL, fz_default_color_params, 0);
+	fz_always(ctx)
+		fz_drop_pixmap(ctx, dots);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+	return plain;
+}
+
+/* Cove: a one-color picture has one bit a dot. */
+static fz_buffer *
+pack_stencil(fz_context *ctx, fz_pixmap *pix)
+{
+	fz_buffer *bits = fz_new_buffer(ctx, (size_t)pix->h * ((pix->w + 7) / 8));
+	int x, y;
+
+	fz_try(ctx)
+	{
+		for (y = 0; y < pix->h; y++)
+		{
+			unsigned char *row = pix->samples + y * pix->stride;
+			for (x = 0; x < pix->w; x++)
+				fz_append_bits(ctx, bits, row[x] > 0, 1);
+			fz_append_bits_pad(ctx, bits);
+		}
+	}
+	fz_catch(ctx)
+	{
+		fz_drop_buffer(ctx, bits);
+		fz_rethrow(ctx);
+	}
+	return bits;
+}
+
 static void
 pdf_out_BI(fz_context *ctx, pdf_processor *proc_, fz_image *img, const char *colorspace)
 {
@@ -813,16 +863,23 @@ pdf_out_BI(fz_context *ctx, pdf_processor *proc_, fz_image *img, const char *col
 	unsigned char *data;
 	size_t len;
 	fz_pixmap *pix = NULL;
+	fz_buffer *bits = NULL;
 	fz_colorspace *cs;
 	int type;
+
+	fz_var(bits);
 
 	if (img == NULL)
 		return;
 	cbuf = fz_compressed_image_buffer(ctx, img);
+	if (img->colorspace && !colorspace && !is_plain_colorspace(ctx, img->colorspace))
+		cbuf = NULL;
 	if (cbuf == NULL)
 	{
-		pix = fz_get_pixmap_from_image(ctx, img, NULL, NULL, &w, &h);
-		bpc = 8;
+		pix = nameable_dots(ctx, img, colorspace);
+		w = pix->w;
+		h = pix->h;
+		bpc = img->imagemask ? 1 : 8;
 		cs = pix->colorspace;
 		type = FZ_IMAGE_RAW;
 	}
@@ -859,15 +916,18 @@ pdf_out_BI(fz_context *ctx, pdf_processor *proc_, fz_image *img, const char *col
 			fz_throw(ctx, FZ_ERROR_ARGUMENT, "BI operator can only show ImageMask, Gray, RGB, or CMYK images");
 		if (img->interpolate)
 			fz_write_string(ctx, out, "/I true");
-		fz_write_string(ctx, out, "/D[");
-		for (i = 0; i < img->n * 2; ++i)
+		if (buf)
 		{
-			if (i > 0)
-				fz_write_byte(ctx, out, ' ');
-			fz_write_printf(ctx, out, "%g", img->decode[i]);
+			fz_write_string(ctx, out, "/D[");
+			for (i = 0; i < img->n * 2; ++i)
+			{
+				if (i > 0)
+					fz_write_byte(ctx, out, ' ');
+				fz_write_printf(ctx, out, "%g", img->decode[i]);
+			}
+			fz_write_string(ctx, out, "]");
 		}
-		fz_write_string(ctx, out, "]");
-		proc->sep = 0;
+		proc->sep = !buf;
 
 		switch (type)
 		{
@@ -880,7 +940,8 @@ pdf_out_BI(fz_context *ctx, pdf_processor *proc_, fz_image *img, const char *col
 			proc->sep = !ahx;
 			if (cbuf->params.u.jpeg.color_transform >= 0)
 			{
-				fz_write_printf(ctx, out, "/DP<</ColorTransform %d>>", cbuf->params.u.jpeg.color_transform);
+				fz_write_printf(ctx, out, ahx ? "/DP[null<</ColorTransform %d>>]" : "/DP<</ColorTransform %d>>",
+					cbuf->params.u.jpeg.color_transform);
 				proc->sep = 0;
 			}
 			if (cbuf->params.u.jpeg.invert_cmyk && img->n == 4)
@@ -984,6 +1045,11 @@ pdf_out_BI(fz_context *ctx, pdf_processor *proc_, fz_image *img, const char *col
 		fz_write_string(ctx, out, "ID ");
 		if (buf)
 			len = fz_buffer_storage(ctx, buf, &data);
+		else if (img->imagemask)
+		{
+			bits = pack_stencil(ctx, pix);
+			len = fz_buffer_storage(ctx, bits, &data);
+		}
 		else
 		{
 			data = pix->samples;
@@ -1010,7 +1076,10 @@ pdf_out_BI(fz_context *ctx, pdf_processor *proc_, fz_image *img, const char *col
 		proc->sep = 1;
 	}
 	fz_always(ctx)
+	{
+		fz_drop_buffer(ctx, bits);
 		fz_drop_pixmap(ctx, pix);
+	}
 	fz_catch(ctx)
 		fz_rethrow(ctx);
 }
@@ -1293,7 +1362,7 @@ pdf_new_output_processor(fz_context *ctx, fz_output *out, int ahxencode, int new
 	proc->ahxencode = ahxencode;
 	proc->newlines = newlines;
 
-	proc->super.requirements = PDF_PROCESSOR_REQUIRES_DECODED_IMAGES;
+	proc->super.requirements = PDF_PROCESSOR_REQUIRES_DECODED_IMAGES | PDF_PROCESSOR_REQUIRES_ALL_CONTENT;
 
 	proc->balance = 0;
 

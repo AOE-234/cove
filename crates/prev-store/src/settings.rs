@@ -636,7 +636,7 @@ impl Settings {
             let all = toml::Table::try_from(&settings)
                 .map_err(|error| LoadError::Io(io::Error::other(error)))?;
             if all.keys().any(|key| !present.contains_key(key)) {
-                settings.save_to(path).map_err(LoadError::Io)?;
+                settings.write_on_start(path);
             }
             return Ok(settings);
         }
@@ -645,8 +645,14 @@ impl Settings {
             None => Self::default(),
         };
         settings.import_preview_choice(path);
-        settings.save_to(path).map_err(LoadError::Io)?;
+        settings.write_on_start(path);
         Ok(settings)
+    }
+
+    /// Settings that were read stay in use when the disk refuses this write.
+    /// The next change writes them again, and says so if it cannot.
+    fn write_on_start(&self, path: &Path) {
+        let _ = self.save_to(path);
     }
 
     // The old Mac preference was a tiny regular file beside the settings.

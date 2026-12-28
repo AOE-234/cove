@@ -320,15 +320,13 @@ fn ui_invariant_delayed_menu_help_command_help_laser_and_reading_defaults() {
     toolbar_click_label(&mut app, "Add Bookmark");
     open(&mut app);
     assert!(label_bounds(&mut app, "Remove Bookmark").is_some());
-    {
-        toolbar_click_label(&mut app, "Open File");
-        toolbar_click_label(&mut app, "Open in New Window");
-        rest(
-            &mut app,
-            "Open from Finder…",
-            "Choose a file to open in a separate window.",
-        );
-    }
+    toolbar_click_label(&mut app, "Open File");
+    toolbar_click_label(&mut app, "Open in New Window");
+    rest(
+        &mut app,
+        "Open from Finder…",
+        "Choose a file to open in a separate window.",
+    );
 
     let mut laser = fixture(1000.);
     laser.shortcut(Action::LaserPointer);

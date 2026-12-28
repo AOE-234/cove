@@ -173,7 +173,9 @@ impl PdfViewer {
         &mut self,
         setting: ToolSetting,
         activate: bool,
+        preview: bool,
     ) -> Task<PdfMessage> {
+        self.edit.previewed = preview.then_some(setting);
         self.edit.pen_color_chosen |= matches!(setting, ToolSetting::PenColor(_));
         let mut tools = self.edit.tools;
         setting.apply(&mut tools);
@@ -186,6 +188,9 @@ impl PdfViewer {
             && let Some((_, selected)) = self.selected_annotation()
             && let Some(change) = setting.style(&selected.kind)
         {
+            if preview {
+                return Task::none();
+            }
             return self.restyle_selected(change);
         }
         let tool = setting.tool(&self.edit);

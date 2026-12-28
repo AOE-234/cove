@@ -6,17 +6,12 @@ fn fetch_key(
     model: AssistantModel,
     wrap: fn(u64, String, Result<Option<String>, String>) -> PanelMessage,
 ) -> Task<Message> {
-    Task::perform(
-        prev::bg::spawn(move || key_of(&model).map(|key| (model.id, key))),
-        move |result| {
-            let (model_id, key) = match result {
-                Ok(Ok((model_id, key))) => (model_id, Ok(key)),
-                Ok(Err(error)) => (String::new(), Err(error)),
-                Err(_) => (String::new(), Err("The keychain stopped.".to_owned())),
-            };
-            Message::Assistant(id, wrap(number, model_id, key))
-        },
-    )
+    let model_id = model.id.clone();
+    Task::perform(prev::bg::spawn(move || key_of(&model)), move |result| {
+        let key =
+            result.unwrap_or_else(|_| Err("Could not reach macOS Keychain. Try again.".to_owned()));
+        Message::Assistant(id, wrap(number, model_id, key))
+    })
 }
 
 impl Prev {
@@ -207,14 +202,26 @@ impl Prev {
             PanelMessage::Resized(drag) => panel.width.drag_left_edge(drag),
             PanelMessage::Send => {
                 let said = panel.input.clone();
-                if said.trim().is_empty() || panel.busy {
+                if said.trim().is_empty() || panel.busy || panel.switching.is_some() {
                     return Task::none();
                 }
-                if panel.chat.is_none() && self.panel_model(panel).is_none() {
-                    panel
-                        .entries
-                        .push(Entry::Problem(prev::fl!("assistant-no-model")));
-                    return Task::none();
+                // Its model was removed in Settings.
+                let removed = panel.chat.is_some()
+                    && panel
+                        .model
+                        .as_ref()
+                        .is_some_and(|id| self.assistant_models.iter().all(|m| m.id != *id));
+                match self.panel_model(panel).map(|m| m.id.clone()) {
+                    None if removed || panel.chat.is_none() => {
+                        panel
+                            .entries
+                            .push(Entry::Problem(prev::fl!("assistant-no-model")));
+                        return Task::none();
+                    }
+                    Some(shown) if removed => {
+                        return self.panel_message(id, panel, PanelMessage::Model(shown));
+                    }
+                    _ => {}
                 }
                 if !panel.attachments.is_empty()
                     && self
@@ -253,7 +260,11 @@ impl Prev {
                 panel.model = Some(model.id.clone());
                 return fetch_key(id, panel.chat_number, model, PanelMessage::Keyed);
             }
-            PanelMessage::Keyed(number, model_id, key) if number == panel.chat_number => {
+            PanelMessage::Keyed(number, model_id, key)
+                if number == panel.chat_number
+                    && panel.unsent.is_some()
+                    && panel.model.as_ref() == Some(&model_id) =>
+            {
                 let said = panel.unsent.take().unwrap_or_default();
                 let started = key.and_then(|key| {
                     let model = self
@@ -310,10 +321,16 @@ impl Prev {
                 }
             }
             PanelMessage::NewChat => {
-                let model = panel.model.take();
+                let model = panel.switching.take().or(panel.model.take());
                 *panel = Panel {
                     chat_number: panel.chat_number + 1,
                     input_id: panel.input_id.clone(),
+                    width: panel.width,
+                    // An attached picture is found by its label in the words.
+                    input: std::mem::take(&mut panel.input),
+                    editor: panel.editor.take(),
+                    attachments: std::mem::take(&mut panel.attachments),
+                    captured: panel.captured,
                     ..Panel::new(model)
                 };
                 return operation::focus(panel.input_id.clone());
@@ -329,31 +346,58 @@ impl Prev {
                 else {
                     return Task::none();
                 };
-                if self.panel_model(panel).map(|m| &m.id) == Some(&chosen) {
+                if panel.switching.as_ref() == Some(&chosen) {
+                    return Task::none();
+                }
+                let called_off = panel.switching.take().is_some();
+                let same = match &panel.model {
+                    Some(id) if panel.chat.is_some() => *id == chosen,
+                    _ => self.panel_model(panel).is_some_and(|m| m.id == chosen),
+                };
+                if same && !called_off {
                     panel.model = Some(chosen);
                     return Task::none();
                 }
-                panel.model = Some(chosen.clone());
-                self.settings.assistant_model = Some(chosen);
+                self.settings.assistant_model = Some(chosen.clone());
                 self.save_settings();
-                if panel.chat.is_none() {
+                if same {
                     return Task::none();
                 }
-                panel.entries.push(Entry::Note(prev::fl!(
-                    "assistant-switched",
-                    model = super::super::shown_name(&model)
-                )));
-                return fetch_key(id, panel.chat_number, model, PanelMessage::Switched);
+                if panel.chat.is_some() {
+                    panel.switching = Some(chosen);
+                    return fetch_key(id, panel.chat_number, model, PanelMessage::Switched);
+                }
+                panel.model = Some(chosen);
+                if panel.unsent.is_some() {
+                    return fetch_key(id, panel.chat_number, model, PanelMessage::Keyed);
+                }
             }
-            PanelMessage::Switched(number, model_id, key) if number == panel.chat_number => {
-                let choice = self
-                    .assistant_models
-                    .iter()
-                    .find(|m| m.id == model_id)
-                    .and_then(choice_of);
-                match (key, choice, &panel.chat) {
-                    (Ok(key), Some(choice), Some(chat)) => chat.set_model(choice, key),
-                    (Err(error), ..) => panel.entries.push(Entry::Problem(error)),
+            PanelMessage::Switched(number, model_id, key)
+                if number == panel.chat_number && panel.switching.as_ref() == Some(&model_id) =>
+            {
+                panel.switching = None;
+                let ready = key.and_then(|key| {
+                    let (model, choice) = self
+                        .assistant_models
+                        .iter()
+                        .find(|m| m.id == model_id)
+                        .and_then(|m| Some((m, choice_of(m)?)))
+                        .ok_or_else(|| prev::fl!("assistant-no-model"))?;
+                    let no_key = key.as_deref().is_none_or(|key| key.trim().is_empty());
+                    if choice.provider.needs_key() && no_key {
+                        return Err(prev::fl!("settings-assistant-key-needed"));
+                    }
+                    Ok((shown_name(model), choice, key))
+                });
+                match (ready, &panel.chat) {
+                    (Ok((name, choice, key)), Some(chat)) => {
+                        chat.set_model(choice, key);
+                        panel.model = Some(model_id);
+                        panel
+                            .entries
+                            .push(Entry::Note(prev::fl!("assistant-switched", model = name)));
+                    }
+                    (Err(error), _) => panel.entries.push(Entry::Problem(error)),
                     _ => {}
                 }
             }
@@ -374,7 +418,12 @@ impl Prev {
         Task::none()
     }
 
-    fn chat_event(&mut self, id: DocId, panel: &mut Panel, event: Event) -> Task<Message> {
+    pub(super) fn chat_event(
+        &mut self,
+        id: DocId,
+        panel: &mut Panel,
+        event: Event,
+    ) -> Task<Message> {
         if panel.pending_stops > 0 {
             if matches!(event, Event::Stopped) {
                 panel.pending_stops -= 1;
@@ -396,6 +445,13 @@ impl Prev {
         }
         if let Some(Entry::Reasoning { done, .. }) = panel.entries.last_mut() {
             *done = true;
+        }
+        // No summary came, and there was nothing to leave out instead.
+        if matches!(event, Event::Done | Event::Failed(_))
+            && let Some((state, _)) = panel.tool_entry_mut(COMPACTING)
+            && matches!(state, ToolState::Running)
+        {
+            *state = ToolState::Failed(prev::fl!("assistant-stopped"));
         }
         match event {
             Event::Reasoning(_) => {}

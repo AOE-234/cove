@@ -13,6 +13,8 @@ use prev::pdf::markup::Tool;
 use prev::pdf::viewer::PdfMessage;
 use prev::pdf::viewer::editing::{EditMessage, ToolSetting};
 use prev::pdf::window::{self as pdf_window, laser};
+use prev::saving::SaveState;
+use prev_pdf::annotation::{Annotation, Kind};
 use prev_pdf::engine::Engine;
 use prev_pdf::geometry::{Point, Size};
 use prev_pdf::mupdf_engine::MupdfEngine;
@@ -26,6 +28,8 @@ use super::{Content, Message, tabs};
 #[path = "../../../test_rng.rs"]
 pub(super) mod random;
 use random::Rng;
+
+mod random_hands;
 
 impl Rng {
     fn f32_range(&mut self, lo: f32, hi: f32) -> f32 {
@@ -82,6 +86,16 @@ fn drag_gesture(driver: &mut Driver, doc: super::DocId, start: (f32, f32), point
             y: last.1,
         },
     );
+}
+
+/// Where a mark stands: its box, then every point of its strokes.
+fn places(mark: &Annotation) -> Vec<f32> {
+    let rect = mark.rect;
+    let mut places = vec![rect.x0, rect.y0, rect.x1, rect.y1];
+    if let Kind::Ink(strokes) = &mark.kind {
+        places.extend(strokes.iter().flatten().flat_map(|at| [at.x, at.y]));
+    }
+    places
 }
 
 /// Property 1: Randomized Pen strokes, Circle/Object Eraser swipes, Sticky Notes,
@@ -174,13 +188,10 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
             viewer.edit.history.labels().undo.is_some(),
             "seed {seed:#x}: no edits"
         );
-        let contents = |marks: &[prev_pdf::annotation::Annotation]| {
-            let mut entries: Vec<_> = marks
-                .iter()
-                .map(|a| (a.id.clone(), a.contents.clone()))
-                .collect();
-            entries.sort();
-            entries
+        let sorted = |marks: &[Annotation]| {
+            let mut marks = marks.to_vec();
+            marks.sort_by(|a, b| a.id.cmp(&b.id));
+            marks
         };
         for page in 0..3 {
             let visible = viewer
@@ -190,11 +201,18 @@ fn property_markup_undo_redo_circle_eraser_and_save_reload() {
             if page == 0 {
                 assert!(!visible.is_empty(), "seed {seed:#x}: blank first page");
             }
-            assert_eq!(
-                contents(&reopened.annotations(page).unwrap()),
-                contents(visible),
-                "seed {seed:#x}: page {page}"
-            );
+            let read = sorted(&reopened.annotations(page).unwrap());
+            let shown = sorted(visible);
+            assert_eq!(read.len(), shown.len(), "seed {seed:#x}: page {page}");
+            for (read, shown) in read.iter().zip(&shown) {
+                assert_eq!((&read.id, &read.contents), (&shown.id, &shown.contents));
+                let (read, shown) = (places(read), places(shown));
+                assert!(
+                    read.len() == shown.len()
+                        && read.iter().zip(&shown).all(|(a, b)| (a - b).abs() < 0.01),
+                    "seed {seed:#x}: page {page}: {read:?}, shown {shown:?}"
+                );
+            }
         }
 
         let mut guard = 0;
@@ -328,7 +346,7 @@ fn property_external_file_replacement_never_overwritten() {
         let path = dir.path().join("student-work.pdf");
         blank_packet(&path, 2);
 
-        let (mut driver, id) = Driver::new().with_file(&path);
+        let (mut driver, id) = Driver::timed(600_000).with_file(&path);
         let doc = driver.prev.doc(id);
         let grade_text = format!("Verified grade seed={seed:#x}");
         for k in 0..(1 + rng.usize(3)) {
@@ -356,7 +374,10 @@ fn property_external_file_replacement_never_overwritten() {
         }
 
         driver.send(Message::CloseRequested(id));
-        driver.run_for(Duration::from_millis(250));
+        assert!(
+            driver.run_until(WAIT, |d| d.prev.save_state(doc) == SaveState::Failed),
+            "seed {seed:#x}: the save was never refused"
+        );
         assert_eq!(
             std::fs::read(&path).unwrap(),
             external_bytes,
@@ -421,7 +442,11 @@ fn property_laser_markup_autohide_tabbar_state_machine() {
             pdf(Pdf::Laser(Toggle)),
             pdf(Pdf::Laser(SetActive(false))),
         ] {
+            let moving = matches!(&message, Message::Pdf(_, Pdf::Laser(Move(_))));
             driver.send(message);
+            if moving {
+                assert!(driver.prev.pdf_mut(tab).unwrap().laser_active());
+            }
             for doc_id in [tab_a, tab_b] {
                 let Content::Document(d) = &driver.prev.tab(doc_id).unwrap().content else {
                     panic!("expected PDF tab");

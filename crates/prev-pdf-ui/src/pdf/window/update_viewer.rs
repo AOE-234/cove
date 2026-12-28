@@ -18,6 +18,29 @@ impl PdfWindow {
         }
     }
 
+    /// Lays the pages out for `change`, which chooses no other zoom, as
+    /// Lock Zoom would hold it back like a zoom.
+    pub(super) fn past_zoom_lock(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Task<Message>,
+    ) -> Task<Message> {
+        let locked = self.reading.locks.zoom;
+        // Not `sync_locks`: locking anew would fix the zoom of the moment.
+        let set = |window: &mut Self, zoom| {
+            window.reading.locks.zoom = zoom;
+            if let Some(viewer) = window.viewer_mut() {
+                viewer.locks.zoom = zoom;
+            }
+            if let Some(split) = window.split_viewer.as_mut() {
+                split.locks.zoom = zoom;
+            }
+        };
+        set(self, false);
+        let task = change(self);
+        set(self, locked);
+        task
+    }
+
     pub(super) fn route_input(
         &mut self,
         mut message: PdfMessage,
@@ -73,6 +96,7 @@ impl PdfWindow {
             }
             self.pages_focus = false;
             self.search_focused = false;
+            self.copy_from_split = false;
         }
         let inserted = match &message {
             PdfMessage::Restructured(_, Ok(change)) => match &change.outcome {
@@ -81,6 +105,13 @@ impl PdfWindow {
             },
             _ => None,
         };
+        let answered = match &message {
+            PdfMessage::Edited(_, Ok(edited)) => Some(edited.revision),
+            PdfMessage::Restructured(_, Ok(change)) => Some(change.revision),
+            _ => None,
+        };
+        let in_file = self.save_generation == self.saved_generation
+            && answered.is_some_and(|revision| viewer.handle.file_holds(revision));
         let page_before = viewer.current;
         let view_before = viewer.view;
         let text_before = viewer.edit.text.is_some();
@@ -159,6 +190,10 @@ impl PdfWindow {
         } else {
             task
         };
+        if figures_changed {
+            // Undo is the latest word about the pictures, not a choice before it.
+            self.next_sharpening = None;
+        }
         if figures_changed
             && matches!(
                 self.shell.notice.as_deref(),
@@ -223,6 +258,9 @@ impl PdfWindow {
             .into_iter()
             .map(|request| self.perform_request_with_page(request, changed_page))
             .collect();
+        if in_file && self.save_generation > self.saved_generation {
+            self.acknowledge_save(self.saved_generation + 1, self.edits_covered_by_save);
+        }
         let next_insert = self.after_viewer_update(inserted);
         let results = if open_results
             && self
@@ -306,18 +344,22 @@ impl PdfWindow {
             }
             Request::OpenUri(uri) => Task::perform(portal::open_uri(uri), Message::OpenUriFinished),
             Request::Changed => {
-                self.clear_redact_confirm();
                 let notes = self.notes_after_edit(changed_page);
                 if self.image_mode {
                     self.save_generation += 1;
                     return notes;
                 }
+                let notes = Task::batch([notes, self.recount_redactions()]);
                 let split_sync = self.sync_split_viewer();
                 self.save_generation += 1;
                 Task::batch([notes, split_sync, autosave_after_idle(self.save_generation)])
             }
             Request::Notice(notice) => {
                 self.notice = Some(notice);
+                Task::none()
+            }
+            Request::HalfRedacted => {
+                self.show_half_redacted();
                 Task::none()
             }
             Request::RedactionsApplied(count) if self.image_mode => {
@@ -349,12 +391,19 @@ impl PdfWindow {
                 follow_thumbnail,
                 reload_outline,
             } => {
+                self.end_outdated_drag();
+                let mut titles = Task::none();
                 if let Some((entry, new_of)) = reindex {
                     self.latest_note_color = std::mem::take(&mut self.latest_note_color)
                         .into_iter()
                         .filter_map(|((page, id), pick)| Some(((*new_of.get(&page)?, id), pick)))
                         .collect();
                     self.reorder_bookmarks(entry, &new_of);
+                    if entry.is_some() {
+                        titles = self.ask_waiting_titles();
+                    }
+                    self.renumber_notes(&new_of);
+                    self.renumber_exports(&new_of);
                 }
                 for (_, reread) in self.latest_note_color.values_mut() {
                     *reread = true;
@@ -379,6 +428,7 @@ impl PdfWindow {
                 let split_sync = self.sync_split_viewer();
                 Task::batch([
                     outline,
+                    titles,
                     split_sync,
                     self.thumbnails_for(offset, height),
                     if follow_thumbnail {

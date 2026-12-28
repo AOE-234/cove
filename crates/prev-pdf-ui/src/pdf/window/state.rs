@@ -48,8 +48,7 @@ impl PdfWindow {
         Some(shown.finish())
     }
 
-    /// The notice the window shows: a passing one, or else the one that
-    /// stays until dismissed.
+    /// The passing notice, or else the one that stays until dismissed.
     pub fn shown_notice(&self) -> Option<&str> {
         self.notice.as_deref().or(self.lasting_notice.as_deref())
     }
@@ -85,6 +84,9 @@ impl PdfWindow {
             || self.rename_in_progress()
             || self.menu.is_some()
             || self.overflow.is_some()
+            || self.sheet_open()
+            || self.tips
+            || self.slideshow.is_some()
         {
             return None;
         }
@@ -216,6 +218,7 @@ impl PdfWindow {
     /// Whether a sheet, or the rename box, asks for an answer first.
     pub(super) fn sheet_open(&self) -> bool {
         self.unsaved_prompt
+            || self.late.is_some()
             || self.signature_dialog.is_some()
             || self.redact_confirm.is_some()
             || self.revert.is_some()
@@ -296,6 +299,7 @@ impl PdfWindow {
         }
         if let Some(viewer) = self.viewer_mut() {
             viewer.set_tab_active(active);
+            viewer.edit.nothing_chosen = false;
         }
         if let Some(split) = self.split_viewer.as_mut() {
             split.set_tab_active(active);
@@ -378,6 +382,24 @@ impl PdfWindow {
         })
     }
 
+    /// Whether anything begun here is still on its way into the document.
+    /// Until it has arrived or was refused, the file lacks it.
+    pub fn arriving(&self) -> bool {
+        self.scans.is_some() || self.edits_arriving()
+    }
+
+    /// All of that but a run through the scanned pages. It is long, and a new
+    /// file or a new name need not wait for it.
+    pub(super) fn edits_arriving(&self) -> bool {
+        self.pending_note_colors > 0
+            || self.pages_leaving > 0
+            || self.active_insert.is_some()
+            || !self.pending_inserts.is_empty()
+            || self.viewer().is_some_and(|viewer| {
+                viewer.arriving() || (self.next_sharpening.is_some() && viewer.sharpening.is_some())
+            })
+    }
+
     pub fn share_status(&self) -> crate::share_macos::ShareStatus {
         // Text being typed and unacknowledged edits queued on the document
         // thread both wait for a write before Share hands the file over.
@@ -389,9 +411,9 @@ impl PdfWindow {
                 + u64::from(self.viewer().is_some_and(PdfViewer::figures_dirty))
                 + u64::from(typing)
                 + u64::from(in_flight)
-                + self.pending_note_colors as u64,
+                + u64::from(self.arriving()),
             saved: self.saved_generation,
-            draft: self.rename_in_progress() || self.has_sibling_draft(),
+            draft: self.rename_in_progress() || self.has_sibling_draft() || self.half_redacted(),
             stale: false,
         }
     }
@@ -511,21 +533,19 @@ impl PdfWindow {
         self.last_known_stamp
     }
 
+    /// The file the watch need not tell about again: the one shown, or a
+    /// replacement Cove looked at and could not open. Never a proof that the
+    /// file on disk is the one shown; `file_stamp` is.
+    pub fn watched_stamp(&self) -> Option<prev_pdf::worker::FileStamp> {
+        self.live_reload_refused.or(self.last_known_stamp)
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
 
-    /// Marks an export as running until the returned guard is dropped.
-    pub fn start_export(&self) -> ExportGuard {
-        self.exports_running
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        ExportGuard(Arc::clone(&self.exports_running))
-    }
-
     pub fn has_exports_running(&self) -> bool {
-        self.exports_running
-            .load(std::sync::atomic::Ordering::SeqCst)
-            > 0
+        self.exports_running > 0 || self.printing.any() || !self.leaving.is_empty()
     }
 
     pub fn save_failed(&self) -> bool {
@@ -608,6 +628,12 @@ impl PdfWindow {
         self.color_picker = None;
         self.close_overflow_tool();
         self.close_page_tools();
+    }
+
+    /// Closes a tool's menu with the color picker that stands in it.
+    pub(super) fn close_tool_menu(&mut self) {
+        self.menu = None;
+        self.color_picker = None;
     }
 
     // Laser and Add Note change the active tool, not the pinned Page
@@ -694,6 +720,7 @@ impl PdfWindow {
             || self.redact_confirm.is_some()
             || self.signature_dialog.is_some()
             || self.unsaved_prompt
+            || self.late.is_some()
     }
 
     pub fn menu_open(&self) -> bool {

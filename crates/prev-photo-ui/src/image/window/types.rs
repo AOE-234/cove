@@ -71,12 +71,30 @@ impl Pixels {
     }
 }
 
+/// A picture on its way to the clipboard.
+#[derive(Debug, Clone)]
+pub struct Copying {
+    /// The photo's file, while it holds just what is copied.
+    pub(super) path: Option<PathBuf>,
+    pub(super) turn: crate::paste::CopyTurn,
+    pub(super) _under_way: crate::pdf::arrivals::Arrival,
+}
+
 /// What to do about markup that would be lost by closing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseChoice {
     Cancel,
     Discard,
     Export,
+}
+
+/// The marks an export holds: whose, and how many edits were in the page
+/// and sent to it once those under way had landed.
+#[derive(Debug, Clone, Copy)]
+pub struct MarksExported {
+    pub(super) markup: u64,
+    pub(super) edits: u64,
+    pub(super) sent: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +146,10 @@ pub enum Message {
     OpenSettings,
     /// The More menu's Start Screen row; the app shows Start.
     StartScreen,
+    /// Paste with files copied in Finder; the app offers what to do.
+    PasteFiles(crate::paste::CopiedFiles),
+    /// A copied picture file, read, to paste onto the photo it was meant for.
+    PastePicture(super::DropPhoto, prev_pdf::engine::Bitmap),
     OpenReadingAssistant,
     /// A message from the app's panel in this window's side, which the
     /// app takes back.
@@ -220,7 +242,8 @@ pub enum Message {
     Named(bool),
     ImageNamed(String),
     ImageRename,
-    ImageRenamed(usize, u64, prev_pdf::worker::RenameMove),
+    /// With what to say when the kept versions could not go along.
+    ImageRenamed(usize, u64, prev_pdf::worker::RenameMove, Option<String>),
     RevealFile,
     Share,
     SharePrepared(chrome::ShareOrigin, Result<chrome::ShareCopy, String>),
@@ -228,7 +251,7 @@ pub enum Message {
     Tips(bool),
     MoreTips(bool),
     CopyImage,
-    Copied(Option<PathBuf>, Result<Frame, String>),
+    Copied(Copying, Result<Arc<[u8]>, String>),
     CopySvg,
     DragTitle,
     TrashCurrent,
@@ -271,8 +294,8 @@ pub enum Message {
     ExportCancel,
     ExportAsIs,
     ExportChooseAgain,
-    ExportTarget(Result<Option<dialog::SavedWithMenus>, String>),
-    ExportTargetFor(usize, u64, Result<Option<dialog::SavedWithMenus>, String>),
+    ExportTarget(Result<Option<PathBuf>, String>),
+    ExportTargetFor(usize, u64, Result<Option<PathBuf>, String>),
     Exported(usize, Option<u64>, Result<PathBuf, String>),
     /// Prints the image shown, as export would write it, and the result.
     Print,
@@ -292,7 +315,7 @@ pub enum Message {
     MarkupSlow(usize),
     MarkupShown(usize),
     Markup(usize, pdf_window::Message),
-    MarkupExported(usize, u64, Option<u64>, Result<PathBuf, String>),
+    MarkupExported(usize, MarksExported, Option<u64>, Result<PathBuf, String>),
     Close(CloseChoice),
     /// The answer to closing with edits prev could not write.
     Unsaved(pdf_window::UnsavedChoice),
@@ -327,4 +350,6 @@ pub enum Message {
     OpenMenu(crate::ui::reading::open_menu::OpenMenuEvent),
     /// Emitted when the user picks a recent file or Finder from `…` -> `Open File`.
     OpenFileRequest(crate::ui::reading::open_menu::OpenRequest),
+    /// As [`pdf_window::Message::OpenDropped`].
+    OpenDropped(Vec<PathBuf>, crate::pdf::arrivals::Arrival),
 }

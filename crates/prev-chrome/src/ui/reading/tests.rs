@@ -168,11 +168,7 @@ fn document_reading_text_controls_hints_and_muted_tones_meet_design_contrast() {
                 cta_fill(&theme, button::Status::Active),
             ),
             ("accent badge", scheme.on_primary, accent(&theme)),
-            (
-                "current match",
-                search_match_ink(&theme),
-                search_match(&theme, true),
-            ),
+            ("current match", body, search_match(&theme, true)),
             ("other matches", body, search_match(&theme, false)),
             ("table header", title(&theme), well),
             ("menu item", ink(&theme), menu),

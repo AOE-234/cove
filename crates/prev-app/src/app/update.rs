@@ -108,9 +108,35 @@ impl Prev {
             }
             self.folder_saved(path);
         }
+        let export_error = match &message {
+            Message::Pdf(
+                doc,
+                pdf_window::Message::Export(pdf_window::ExportMessage::Done(Err(_))),
+            )
+            | Message::Image(
+                doc,
+                image_window::Message::Exported(_, _, Err(_))
+                | image_window::Message::MarkupExported(_, _, _, Err(_)),
+            )
+            | Message::Markdown(
+                doc,
+                markdown::Message::Exported(Err(_))
+                | markdown::Message::SaveAsCopyFinished(markdown::edit::SaveCopyOutcome::Failed(_)),
+            ) if self.closing.contains_key(doc) || self.quit_wanted() => Some(*doc),
+            _ => None,
+        };
         let mut message = message;
         let view = self.check_session_load(&mut message);
         let task = self.update_inner(message);
+        let task = if let Some(doc) = export_error {
+            self.stop_closing(doc);
+            if self.quit_wanted() {
+                self.cancel_quit();
+            }
+            Task::batch([task, self.focus_doc(doc)])
+        } else {
+            task
+        };
         let task = if let Some((doc, view)) = view {
             Task::batch([task, self.restore_session_view(doc, view)])
         } else {
@@ -144,12 +170,15 @@ impl Prev {
         // Windows waiting to close, or prev to quit, look again now that
         // something may have been written.
         let sync = self.sync_duplicate_tabs();
-        let task = Task::batch([task, sync, self.settle_closing(confirm_system_quit)]);
+        let left = self.leave_once_arrived();
+        let task = Task::batch([task, sync, left, self.settle_closing(confirm_system_quit)]);
+        let task = Task::batch([task, self.open_held_probes()]);
         // Files waiting to go to the Trash, once their tabs have closed.
         let task = Task::batch([task, self.settle_trash()]);
         let task = Task::batch([task, self.settle_renames()]);
         let task = Task::batch([task, self.sync_folders()]);
         let task = self.wake_session_tabs(task);
+        self.close_paste_menus(true);
         for window in self
             .windows
             .values_mut()
@@ -365,5 +394,30 @@ impl Prev {
             }
             document.dismiss_notice(notice);
         }
+    }
+
+    pub(super) fn record_shortcut_event(&mut self, message: &Message) -> Option<Task<Message>> {
+        if let Some(owner) = self.shortcut_editor.active() {
+            match message {
+                Message::Key(id, key, modifiers) if *id == owner => {
+                    return Some(self.record_shortcut(key.clone(), *modifiers));
+                }
+                Message::EscapeCaptured(id) if *id == owner => {
+                    self.shortcut_editor.cancel();
+                    return Some(Task::none());
+                }
+                Message::External(External::Menu(_)) => return Some(Task::none()),
+                Message::WindowUnfocused(id)
+                | Message::WindowClosed(id)
+                | Message::CloseSettings(id)
+                    if *id == owner =>
+                {
+                    self.shortcut_editor.cancel()
+                }
+                Message::SettingsTab(_) => self.shortcut_editor.cancel(),
+                _ => {}
+            }
+        }
+        None
     }
 }

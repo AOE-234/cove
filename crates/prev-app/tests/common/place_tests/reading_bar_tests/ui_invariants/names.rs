@@ -91,3 +91,24 @@ fn stepping_to_another_photo_renames_its_tab_window_and_shared_file() {
         assert_eq!(d.prev.title(id), name);
     }
 }
+
+#[test]
+fn ask_in_a_photos_or_svgs_menu_names_the_app_chosen_in_settings() {
+    use prev_store::settings::AssistantMode::{ExternalApp, SidePanel};
+    let names = ["Ask AI App", "Ask Example", "Ask Assistant"];
+    for mut app in [photo_app(900.), svg_app(900.)] {
+        for (mode, path, name) in [
+            (ExternalApp, None, names[0]),
+            (ExternalApp, Some("/Applications/Example.app"), names[1]),
+            (SidePanel, None, names[2]),
+        ] {
+            app.prev.settings.assistant_mode = mode;
+            app.prev.settings.reading_assistant_app = path.map(Into::into);
+            app.send_image(I::Context(Some(iced::Point::new(420., 300.))));
+            for other in names {
+                let shown = label_bounds(&mut app, other).is_some();
+                assert_eq!(shown, other == name, "{name}: {other}");
+            }
+        }
+    }
+}

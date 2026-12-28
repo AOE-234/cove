@@ -143,17 +143,6 @@ void fz_reset_story(fz_context *ctx, fz_story *story);
 */
 void fz_drop_story(fz_context *ctx, fz_story *story);
 
-/*
-	Get a borrowed reference to the DOM document pointer for this
-	story. Do not destroy this reference, it will be destroyed
-	when the story is laid out.
-
-	This only makes sense before the first placement of the story
-	or retrieval of the warnings. Once either of those things happen
-	the DOM representation is destroyed.
-*/
-fz_xml *fz_story_document(fz_context *ctx, fz_story *story);
-
 
 typedef struct
 {

@@ -218,7 +218,6 @@ pages-paste = { $count ->
     [one] Klistra in sida
    *[other] Klistra in { $count } sidor
 }
-pages-crop = Beskär till markering
 pages-select-all = Markera alla sidor
 pages-delete = { $count ->
     [one] Radera sida
@@ -244,8 +243,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Det gick inte att radera tidigare versioner: { $error }
 pages-redact-title = Verkställa svärtningar?
 pages-redact-body = { $count ->
-    [one] Text, bilder och teckningar under svärtningen tas bort permanent från dokumentet, och svärtningen blir en svart ruta. Det går inte att ångra, och de tidigare versioner av filen som Cove sparar raderas.
-   *[other] Text, bilder och teckningar under de { $count } svärtningarna tas bort permanent från dokumentet, och svärtningarna blir svarta rutor. Det går inte att ångra, och de tidigare versioner av filen som Cove sparar raderas.
+    [one] Text, bilder, teckningar, annoteringar och formulärfält under svärtningen tas bort permanent från dokumentet, och svärtningen blir en svart ruta. Det går inte att ångra, och de tidigare versioner av filen som Cove sparar raderas.
+   *[other] Text, bilder, teckningar, annoteringar och formulärfält under de { $count } svärtningarna tas bort permanent från dokumentet, och svärtningarna blir svarta rutor. Det går inte att ångra, och de tidigare versioner av filen som Cove sparar raderas.
 }
 pages-redact-apply = Verkställ
 
@@ -618,6 +617,7 @@ menu-zoom-to-fit = Zooma till passande storlek
 menu-inspector = Visa inspektör
 menu-slideshow = Bildspel
 menu-full-screen = Använd helskärm
+menu-exit-full-screen = Avsluta helskärm
 menu-go = Gå
 menu-next-page = Nästa sida
 menu-previous-page = Föregående sida

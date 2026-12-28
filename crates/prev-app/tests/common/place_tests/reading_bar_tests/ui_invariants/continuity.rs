@@ -46,7 +46,7 @@ fn gaps(app: &mut App, ext: &str) -> [f32; 4] {
 #[test]
 fn ui_invariant_four_readers_center_scale_margins_and_share_cursor_and_search() {
     load_ui_fonts();
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = App::open_with(
             &format!("Short.{ext}"),
             |path| match ext {
@@ -232,7 +232,7 @@ pub(super) fn tall_reader(ext: &str) -> App {
 
 #[test]
 fn ui_invariant_fit_width_fills_the_reader_and_space_pages_both_ways() {
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = tall_reader(ext);
         if ext != "md" {
             // Markdown reflows.
@@ -375,7 +375,7 @@ fn ui_invariant_zoom_crosses_fit_as_if_it_stopped_at_the_edge() {
 fn ui_invariant_each_reader_stretches_and_springs_back() {
     use stretch_324::{lift, picture, push, shift};
     use winit::platform::scroll_touch::Touch;
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = tall_reader(ext);
         if ext != "md" {
             app.shortcut(Action::FitWidth);
@@ -672,6 +672,11 @@ fn ui_invariant_385_markdown_editor_and_compact_find() {
         finish(&mut app);
         assert!(label_bounds(&mut app, "2 of 2").is_some(), "{width}");
         app.shortcut(Action::Undo);
+        assert!(app.prev.markdown_mut(id).unwrap().has_unsaved_edits());
+        toolbar_click(&mut app, iced::Point::new(width - 60., 400.));
+        finish(&mut app);
+        assert!(app.prev.markdown_mut(id).unwrap().has_unsaved_edits());
+        app.shortcut(Action::Undo);
         assert!(!app.prev.markdown_mut(id).unwrap().has_unsaved_edits());
     }
 }
@@ -932,7 +937,7 @@ fn check_panel(app: &mut App, marker: &str, open: impl FnOnce(&mut App), escape:
     );
 }
 
-fn folder_reader(ext: &str) -> App {
+pub(super) fn folder_reader(ext: &str) -> App {
     let mut app = App::open_with(
         &format!("First.{ext}"),
         |path| {
@@ -985,7 +990,7 @@ fn words(app: &mut App) -> Vec<String> {
 
 #[test]
 fn ui_invariant_folder_options_match_right_click_and_view_folder_bar() {
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = folder_reader(ext);
         let [file, count] = ["File", "1 of 2"].map(|s| label_bounds(&mut app, s).unwrap());
         assert!((file.center_y() - count.center_y()).abs() < 0.6, "{ext}");
@@ -1015,8 +1020,7 @@ fn ui_invariant_folder_options_match_right_click_and_view_folder_bar() {
     }
 }
 
-// Subtract labels already on the page, one occurrence at a time. A selected
-// value on a closed button cannot stand in for a missing choice in its popup.
+// A closed button may already show the selected item.
 fn assert_choices(app: &mut App, expected: &[&str], open: impl FnOnce(&mut App)) {
     let before = words(app);
     open(app);
@@ -1035,7 +1039,7 @@ fn assert_choices(app: &mut App, expected: &[&str], open: impl FnOnce(&mut App))
 #[test]
 fn ui_invariant_bar_and_pill_panels_in_every_reader() {
     use prev::pdf::window::laser::Event as Laser;
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = folder_reader(ext);
         panel(&mut app, "Show in Finder", open_folder_options);
         panel(&mut app, "Auto-Hide", folder_context);
@@ -1165,7 +1169,7 @@ fn ui_invariant_markup_panels() {
 
 #[test]
 fn ui_invariant_bar_and_pill_more_flyouts() {
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = folder_reader(ext);
         let mut groups = vec![
             ("Reading Locks", "Lock Zoom"),
@@ -1330,7 +1334,7 @@ fn command_hand_reaches_the_window_on_the_input_that_changed_it() {
 fn reading_locks_show_the_same_filled_icon_as_the_active_choice() {
     let theme = cove_theme(false);
     let tint = rgb(ui::reading::active_ink(&theme));
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = folder_reader(ext);
         toolbar_click(&mut app, iced::Point::new(1259., 27.));
         toolbar_click_label(&mut app, "Reading Locks");
@@ -1357,7 +1361,7 @@ fn reading_locks_show_the_same_filled_icon_as_the_active_choice() {
 
 #[test]
 fn filename_popover_steps_to_the_selected_file_in_each_reader() {
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = folder_reader(ext);
         open_folder_options(&mut app);
         toolbar_click_label(&mut app, "Second.md");
@@ -1445,7 +1449,7 @@ fn generated_pointer_sequences_end_on_release_or_focus_loss() {
 #[test]
 fn generated_page_areas_center_fit_and_scale_margins() {
     let mut rng = crate::random::Rng::new(0x0001_6734_3376);
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         for turn in 0..4 {
             let (w, h) = (300 + rng.usize(350), 260 + rng.usize(360));
             let svg = format!(
@@ -1562,7 +1566,7 @@ fn generated_recognized_lines_start_at_the_view_and_wrap_in_order() {
 
 #[test]
 fn a_wheel_notch_moves_each_reader_fifteen_points_and_split_keeps_the_place() {
-    for ext in ["pdf", "png", "svg", "md"] {
+    for ext in prev_test_kit::EVERY_READER {
         let mut app = tall_reader(ext);
         if ext != "md" {
             app.shortcut(Action::FitWidth);

@@ -333,11 +333,6 @@ pub fn shown_at_pointer(surface: usize, dragged: Option<usize>) -> bool {
     false
 }
 
-/// Whether the left mouse button is down now.
-pub fn left_button_down() -> bool {
-    objc2_app_kit::NSEvent::pressedMouseButtons() & 1 == 1
-}
-
 /// Takes the picture away.
 pub fn close() {
     PREVIEW.with(|preview| {

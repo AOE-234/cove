@@ -76,17 +76,13 @@ mod tests {
         use super::super::{Document, MarkdownWindow, Size, Window};
         use std::path::PathBuf;
 
-        let mut app = Prev::with_settings(settings::Settings::default(), None, None);
+        let mut app = Prev::with_settings(prev_test_kit::settings(), None, None);
         let tab = |app: &mut Prev, name: &str| {
             let path = PathBuf::from(name);
             let (markdown, _) = MarkdownWindow::open(path.clone());
-            app.new_tab(Content::Document(Document {
-                path,
-                kind: Ok(Some(FileKind::Markdown)),
-                pdf: None,
-                images: None,
-                markdown: Some(Box::new(markdown)),
-            }))
+            let mut document = Document::new(path, Ok(Some(FileKind::Markdown)));
+            document.markdown = Some(Box::new(markdown));
+            app.new_tab(Content::Document(document))
         };
         let first = tab(&mut app, "/nested/private/active.md");
         let second = tab(&mut app, "/nested/other/background.md");

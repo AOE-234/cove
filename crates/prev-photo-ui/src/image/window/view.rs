@@ -56,7 +56,7 @@ impl ImageWindow {
         let split = !pane.primary || self.active_split().is_some();
         let scroll = pane
             .reading
-            .configure(scroll(canvas), Message::Reading)
+            .configure(reading_scroll::styled(canvas), Message::Reading)
             .grab_pan()
             .stretch(true)
             .split_page(split)
@@ -138,7 +138,8 @@ impl ImageWindow {
     ) -> Element<'a, Message> {
         let extra = self.chrome.name.is_some()
             || self.chrome.context.is_some()
-            || self.chrome.filmstrip_context.is_some();
+            || self.chrome.filmstrip_context.is_some()
+            || (self.markup()).is_some_and(|m| m.window.menu_open() || m.window.overflow_shown());
         self.shell.view_suppressed(extra, || {
             self.view_with_inner(side, strip, width, companion)
         })
@@ -231,14 +232,7 @@ impl ImageWindow {
             | u8::from(bottom) << 3
             | u8::from(self.folder.sidebar_shown()) << 4;
         let canvas = if self.filmstrip_shown() && filmstrip.is_none() {
-            iced::widget::stack![
-                mouse_area(canvas).on_press(Message::ToggleSidebar),
-                container(self.sidebar_view())
-                    .width(132)
-                    .height(Fill)
-                    .style(ui::reading::menu_surface),
-            ]
-            .into()
+            self.filmstrip_over(canvas)
         } else {
             canvas
         };
@@ -401,16 +395,14 @@ impl ImageWindow {
                 format: &choice.format,
                 quality: &choice.quality,
                 warning: {
-                    let image = self.shown().map(|shown| &shown.image);
-                    let replaced = image
-                        .and_then(|image| image.revision.as_ref())
-                        .is_some_and(|revision| !revision.matches(self.current_path()));
                     let warnings: Vec<_> = [
                         self.markup()
                             .is_some_and(Markup::may_have_notes)
                             .then(|| crate::fl!("image-export-notes")),
-                        image.and_then(LoadedImage::copy_warning),
-                        replaced.then(|| crate::fl!("image-export-no-details")),
+                        self.shown().and_then(|shown| shown.image.copy_warning()),
+                        choice
+                            .replaced
+                            .then(|| crate::fl!("image-export-no-details")),
                     ]
                     .into_iter()
                     .flatten()
@@ -468,23 +460,7 @@ impl ImageWindow {
         )
     }
 
-    /// Adjust Color, Adjust Size or the inspector, beside the picture.
-    pub(super) fn panel_view(&self, panel: Panel) -> Element<'_, Message> {
-        let (title, content) = match panel {
-            Panel::AdjustColor => (crate::fl!("image-adjust-color"), self.color_panel()),
-            Panel::AdjustSize => (crate::fl!("image-adjust-size"), self.size_panel()),
-            Panel::Inspector => (crate::fl!("image-inspector"), self.inspector_panel()),
-        };
-        reader::sheet(
-            title,
-            content,
-            self.panel_width.value,
-            Message::TogglePanel(panel),
-            Message::PanelResized,
-        )
-    }
-
-    fn color_panel(&self) -> Element<'_, Message> {
+    pub(super) fn color_panel(&self) -> Element<'_, Message> {
         let adjust = self.color;
         let control = |label: String,
                        range: std::ops::RangeInclusive<f32>,
@@ -604,7 +580,7 @@ impl ImageWindow {
         .into()
     }
 
-    fn size_panel(&self) -> Element<'_, Message> {
+    pub(super) fn size_panel(&self) -> Element<'_, Message> {
         let current = self.items[self.current].size.unwrap_or((0, 0));
         column![
             ui::styled(
@@ -629,10 +605,9 @@ impl ImageWindow {
                     crate::fl!("image-scale-proportionally"),
                     Type::BodyLarge
                 )),
-                toggler(self.keep_proportions)
+                crate::ui::toggle(self.keep_proportions)
                     .on_toggle(Message::KeepProportions)
-                    .size(28)
-                    .style(style::switch),
+                    .size(28),
             ]
             .align_y(Center),
             ui::button(Kind::Filled, crate::fl!("image-resize"))
@@ -642,7 +617,7 @@ impl ImageWindow {
         .into()
     }
 
-    fn inspector_panel(&self) -> Element<'_, Message> {
+    pub(super) fn inspector_panel(&self) -> Element<'_, Message> {
         let Some(inspector) = self
             .inspector
             .as_ref()
@@ -694,8 +669,17 @@ impl ImageWindow {
             );
         }
         content = content.push(component::section(crate::fl!("image-location")));
-        content = match inspector.details.location {
-            Some((latitude, longitude)) => content
+        let remove = || {
+            ui::with_icon(
+                Kind::Outlined,
+                Icon::LocationOff,
+                crate::fl!("image-remove-location"),
+            )
+            .on_press(Message::RemoveLocation)
+        };
+        let quiet = |text| ui::styled(text, Type::BodyMedium).style(style::on_surface_variant);
+        content = match (inspector.details.location, inspector.details.unsure) {
+            (Some((latitude, longitude)), _) => content
                 .push(
                     row![
                         icon::icon(Icon::LocationOn, 20).style(style::on_surface_variant),
@@ -704,32 +688,41 @@ impl ImageWindow {
                     .spacing(8)
                     .align_y(Center),
                 )
-                .push(
-                    ui::with_icon(
-                        Kind::Outlined,
-                        Icon::LocationOff,
-                        crate::fl!("image-remove-location"),
-                    )
-                    .on_press(Message::RemoveLocation),
-                ),
-            None => content.push(
-                ui::styled(crate::fl!("image-no-location"), Type::BodyMedium)
-                    .style(style::on_surface_variant),
-            ),
+                .push(remove()),
+            (None, Some(metadata::Unsure::Place)) => content
+                .push(quiet(crate::fl!("image-location-unread")))
+                .push(remove()),
+            (None, Some(metadata::Unsure::Unread)) => {
+                content.push(quiet(crate::fl!("image-location-unread")))
+            }
+            (None, None) => content.push(quiet(crate::fl!("image-no-location"))),
         };
+        let typing = self.details_take_typing();
         content = content
             .push(component::section(crate::fl!("image-keywords-description")))
             .push(component::text_field(
                 crate::fl!("image-keywords-hint"),
                 &inspector.keywords,
                 Backdrop::ContainerLow,
-                |input| input.on_input(Message::KeywordsChanged),
+                move |input| {
+                    if typing {
+                        input.on_input(Message::KeywordsChanged)
+                    } else {
+                        input
+                    }
+                },
             ))
             .push(component::text_field(
                 crate::fl!("image-description"),
                 &inspector.description,
                 Backdrop::ContainerLow,
-                |input| input.on_input(Message::DescriptionChanged),
+                move |input| {
+                    if typing {
+                        input.on_input(Message::DescriptionChanged)
+                    } else {
+                        input
+                    }
+                },
             ))
             .push(
                 container(

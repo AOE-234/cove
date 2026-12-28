@@ -182,9 +182,7 @@ impl Prev {
         let picked = start.picked_shown(recent);
         let files = match clicked {
             Some(path) if !picked.contains(&path) => {
-                let start = self.start_mut(window).unwrap();
-                start.picked = vec![path.clone()];
-                start.selected = Some(path.clone());
+                self.start_mut(window).unwrap().pick_one(path.clone());
                 vec![path]
             }
             _ => picked,
@@ -215,10 +213,12 @@ impl Prev {
         // Use the same snapshot for this check and the eventual move.
         // A password prompt (or a delayed file watcher) can still name
         // the old document after something else has taken its place.
+        let mut left = Batch::default();
         question.files.retain(|(path, observed)| {
             let changed = all_showing(&self.windows, path).into_iter().any(|doc| {
                 if let Some(md) = self.markdown_mut(doc) {
-                    return md.file_identity() != observed.as_ref();
+                    let opened = md.file_identity();
+                    return opened.is_some() && opened != observed.as_ref();
                 }
                 if let Some(images) = self.images_mut(doc) {
                     let opened = images.file_identity(path);
@@ -229,13 +229,14 @@ impl Prev {
                     .is_some_and(|stamp| Some(&pdf_file_identity(stamp)) != observed.as_ref())
             });
             if changed {
-                self.trash_batches.push(Batch {
-                    stayed: vec![(path.clone(), refusal_words(&Refusal::Replaced))],
-                    ..Batch::default()
-                });
+                let why = refusal_words(&Refusal::Replaced);
+                left.stayed.push((path.clone(), why));
             }
             !changed
         });
+        if !left.stayed.is_empty() {
+            self.trash_batches.push(left);
+        }
         if question.files.is_empty() {
             return Task::none();
         }
@@ -398,7 +399,7 @@ impl Prev {
                         batch
                             .stayed
                             .push((file.path, "Cove quit before its edits were saved.".into()));
-                    } else if docs.iter().all(|doc| self.tab_closing(*doc)) {
+                    } else if self.quit_wanted() || docs.iter().all(|doc| self.tab_closing(*doc)) {
                         still.push(file);
                     } else {
                         batch.stayed.push((

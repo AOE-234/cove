@@ -1,14 +1,15 @@
 //! The page number field reports when it stops being edited without
-//! Return: Esc, a click elsewhere, or the window losing focus. Iced's text
-//! input keeps no such callback, so this wrapper compares its focus before
-//! and after each event.
+//! Return: Esc, a click elsewhere, the window losing focus, or a command
+//! such as Find that gives the keyboard to another field. Iced's text input
+//! keeps no such callback, so this wrapper remembers the focus it saw last.
 
 use iced::advanced::layout::Layout;
-use iced::advanced::widget::{Operation, Tree, tree};
+use iced::advanced::widget::{Operation, Tree, operation, tree};
 use iced::advanced::{Clipboard, Shell, Widget, renderer};
 use iced::keyboard::{Event as KeyEvent, Key, Modifiers, key::Named};
 use iced::widget::text_input::TextInput;
 use iced::{Element, Event, Rectangle, Renderer, Theme, mouse, window};
+use std::cell::Cell;
 
 type FieldState =
     iced::widget::text_input::State<<Renderer as iced::advanced::text::Renderer>::Paragraph>;
@@ -37,11 +38,35 @@ fn focused(tree: &mut Tree) -> Option<&mut FieldState> {
     state.is_focused().then_some(state)
 }
 
+/// Whether the field had the keyboard when it was last looked at.
+#[derive(Default)]
+struct Held(bool);
+
 impl<Message: Clone> Widget<Message, Theme, Renderer> for Leaving<'_, Message> {
     crate::delegate_widget!(
         self.field,
-        Message => children, diff, size, size_hint, layout, draw, operate, mouse_interaction, overlay
+        Message => children, diff, size, size_hint, layout, draw, mouse_interaction, overlay
     );
+
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<Held>()
+    }
+
+    fn state(&self) -> tree::State {
+        tree::State::new(Held::default())
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        let field = &mut tree.children[0];
+        tree.state.downcast_mut::<Held>().0 |= focused(field).is_some();
+        (self.field.as_widget_mut()).operate(field, layout, renderer, operation);
+    }
 
     fn update(
         &mut self,
@@ -55,7 +80,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Leaving<'_, Message> {
         viewport: &Rectangle,
     ) {
         let field = &mut tree.children[0];
-        let was = focused(field).is_some();
+        let held = tree.state.downcast_mut::<Held>();
+        let was = held.0 || focused(field).is_some();
         // The text input stays focused behind an inactive window; an
         // abandoned number should not wait there.
         if let Event::Window(window::Event::Unfocused) = event
@@ -66,7 +92,8 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for Leaving<'_, Message> {
         self.field.as_widget_mut().update(
             field, event, layout, cursor, renderer, clipboard, shell, viewport,
         );
-        match (was, focused(field).is_some()) {
+        held.0 = focused(field).is_some();
+        match (was, held.0) {
             (true, false) => shell.publish(self.on_leave.clone()),
             (false, true) => {
                 if let Some(message) = self.on_enter.clone() {
@@ -252,6 +279,69 @@ impl<Message: Clone> Widget<Message, Theme, Renderer> for FocusWatch<'_, Message
         {
             shell.publish(on_change(now_shown));
         }
+    }
+}
+
+/// Keeps `typing` telling whether a field anywhere in `content` has the
+/// keyboard, so ⌘Z meant for its words never reaches the document. A press
+/// outside gives the keyboard back even where a layer hides it from the field.
+pub fn note_typing<'a, Message: 'a>(
+    content: impl Into<Element<'a, Message>>,
+    typing: &'a Cell<bool>,
+) -> Element<'a, Message> {
+    Element::new(Typing(content.into(), typing))
+}
+
+struct Typing<'a, Message>(Element<'a, Message>, &'a Cell<bool>);
+
+impl<Message> Widget<Message, Theme, Renderer> for Typing<'_, Message> {
+    crate::delegate_widget!(
+        self.0,
+        Message => children, diff, size, size_hint, layout, draw, operate, mouse_interaction, overlay
+    );
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, Message>,
+        viewport: &Rectangle,
+    ) {
+        let (content, tree) = (self.0.as_widget_mut(), &mut tree.children[0]);
+        content.update(
+            tree, event, layout, cursor, renderer, clipboard, shell, viewport,
+        );
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && !cursor.is_over(layout.bounds())
+        {
+            let mut leave = operation::focusable::unfocus::<()>();
+            content.operate(tree, layout, renderer, &mut leave);
+        }
+        let mut focus = Focus::default();
+        content.operate(tree, layout, renderer, &mut focus);
+        self.1.set(focus.0);
+    }
+}
+
+/// Whether anything it visits has the keyboard.
+#[derive(Default)]
+pub(super) struct Focus(pub(super) bool);
+
+impl Operation for Focus {
+    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+        visit(self);
+    }
+    fn focusable(
+        &mut self,
+        _: Option<&iced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn operation::Focusable,
+    ) {
+        self.0 |= state.is_focused();
     }
 }
 

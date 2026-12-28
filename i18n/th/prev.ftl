@@ -218,7 +218,6 @@ pages-copy = { $count ->
 pages-paste = { $count ->
    *[other] วาง { $count } หน้า
 }
-pages-crop = ครอบตัดตามส่วนที่เลือก
 pages-select-all = เลือกทุกหน้า
 pages-delete = { $count ->
    *[other] ลบหน้า
@@ -241,7 +240,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = ไม่สามารถลบเวอร์ชันก่อนหน้าได้: { $error }
 pages-redact-title = ใช้การปกปิดข้อมูลหรือไม่
 pages-redact-body = { $count ->
-   *[other] ข้อความ รูปภาพ และภาพวาดใต้เครื่องหมาย { $count } จุดจะถูกลบออกจากเอกสารอย่างถาวร และเครื่องหมายจะกลายเป็นกล่องสีดำ การดำเนินการนี้เลิกทำไม่ได้ และเวอร์ชันก่อนหน้าของไฟล์นี้ที่ Cove เก็บไว้จะถูกลบ
+   *[other] ข้อความ รูปภาพ ภาพวาด คำอธิบายประกอบ และช่องฟอร์มใต้เครื่องหมาย { $count } จุดจะถูกลบออกจากเอกสารอย่างถาวร และเครื่องหมายจะกลายเป็นกล่องสีดำ การดำเนินการนี้เลิกทำไม่ได้ และเวอร์ชันก่อนหน้าของไฟล์นี้ที่ Cove เก็บไว้จะถูกลบ
 }
 pages-redact-apply = นำไปใช้
 
@@ -612,6 +611,7 @@ menu-zoom-to-fit = ซูมให้พอดี
 menu-inspector = แสดงตัวตรวจสอบ
 menu-slideshow = สไลด์โชว์
 menu-full-screen = เข้าสู่โหมดเต็มหน้าจอ
+menu-exit-full-screen = ออกจากโหมดเต็มหน้าจอ
 menu-go = ไป
 menu-next-page = หน้าถัดไป
 menu-previous-page = หน้าก่อนหน้า

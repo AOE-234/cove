@@ -14,9 +14,8 @@ pub fn run(rounds: usize) {
     for _ in 0..rounds.max(1) {
         let home = tempfile::tempdir().expect("isolated HOME");
         let start = Instant::now();
-        let mut child = Command::new(&exe)
+        let mut child = crate::home::run_in(&mut Command::new(&exe), home.path())
             .arg("startup-sample")
-            .env("HOME", home.path())
             .stdout(Stdio::piped())
             .spawn()
             .expect("start sample");

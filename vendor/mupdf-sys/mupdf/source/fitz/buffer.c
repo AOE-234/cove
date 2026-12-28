@@ -51,6 +51,22 @@ fz_new_buffer(fz_context *ctx, size_t size)
 }
 
 fz_buffer *
+fz_new_whole_file_buffer(fz_context *ctx, size_t size)
+{
+	fz_buffer *b = fz_new_buffer(ctx, 0);
+
+	b->whole_file = 1;
+	fz_try(ctx)
+		fz_resize_buffer(ctx, b, fz_maxz(size, 16));
+	fz_catch(ctx)
+	{
+		fz_drop_buffer(ctx, b);
+		fz_rethrow(ctx);
+	}
+	return b;
+}
+
+fz_buffer *
 fz_new_buffer_from_data(fz_context *ctx, unsigned char *data, size_t size)
 {
 	fz_buffer *b = NULL;
@@ -229,9 +245,12 @@ fz_drop_buffer(fz_context *ctx, fz_buffer *buf)
 void
 fz_resize_buffer(fz_context *ctx, fz_buffer *buf, size_t size)
 {
-	if (buf->shared)
+	if (buf->shared || buf->fixed)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "cannot resize a buffer with shared storage");
-	buf->data = fz_realloc(ctx, buf->data, size);
+	if (buf->whole_file && size > 0)
+		buf->data = fz_realloc_whole_file(ctx, buf->data, size);
+	else
+		buf->data = fz_realloc(ctx, buf->data, size);
 	buf->cap = size;
 	if (buf->len > buf->cap)
 		buf->len = buf->cap;

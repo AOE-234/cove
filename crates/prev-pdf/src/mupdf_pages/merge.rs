@@ -9,7 +9,8 @@ use super::*;
 type Content = (Vec<u8>, Vec<i32>);
 
 /// Deduplicates equal indirect objects in `copy`, keeping streams, pages, and
-/// page annotations (with their owned sub-objects) separate.
+/// page annotations (with their owned sub-objects) separate, and layers: two
+/// of one name can differ in whether they show.
 pub(super) fn merge_equal_objects(copy: &PdfDocument) -> Result<()> {
     let mut apart = HashSet::new();
     for index in 0..page_count(copy)? {
@@ -23,6 +24,7 @@ pub(super) fn merge_equal_objects(copy: &PdfDocument) -> Result<()> {
     let found = walk_objects(copy, |number, object| {
         if !apart.contains(&number)
             && !is_page_node(object)?
+            && name(object, "Type").is_none_or(|kind| kind != b"OCG")
             && !copy.new_indirect(number, 0)?.is_stream()?
         {
             let mut content = Content::default();
@@ -75,10 +77,10 @@ pub(super) fn merge_equal_objects(copy: &PdfDocument) -> Result<()> {
     let to = |number| first(&merged, number);
     for number in found.into_iter().filter(|at| !merged.contains_key(at)) {
         if let Some(holder) = copy.new_indirect(number, 0)?.resolve()? {
-            redirect(copy, holder, &to, 0)?;
+            redirect(copy, holder, &to, 0, &mut Trail::default())?;
         }
     }
-    redirect(copy, copy.trailer()?, &to, 0)
+    redirect(copy, copy.trailer()?, &to, 0, &mut Trail::default())
 }
 
 fn keep_apart(value: &PdfObject, apart: &mut HashSet<i32>, depth: u32) -> Result<()> {

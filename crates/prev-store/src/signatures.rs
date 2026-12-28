@@ -90,14 +90,19 @@ impl SignatureStore {
             }
             sequence += 1;
         };
-        atomic::write(&self.folder.join(&file), png)?;
+        let picture = self.folder.join(&file);
+        atomic::write(&picture, png)?;
+        let written = atomic::FileIdentity::of_path(&picture)?;
         let signature = Signature {
             file,
             description: description.trim().to_owned(),
             created,
         };
         index.signatures.push(signature.clone());
-        self.save_index(&index)?;
+        if let Err(error) = self.save_index(&index) {
+            let _ = atomic::take_back(&picture, &written);
+            return Err(error);
+        }
         Ok(signature)
     }
 

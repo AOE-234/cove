@@ -3,7 +3,7 @@ require "tmpdir"
 Dir.chdir(File.expand_path("..", __dir__)) do
   Dir.mktmpdir("update-trial") do |dir|
     exe = File.join(dir,"tests")
-    abort unless system("swiftc","Update.swift","Swap.swift","tests/main.swift","-o",exe)
+    abort unless system("swiftc","Update.swift","Swap.swift","tests/main.swift","tests/steps.swift","-o",exe)
     server = TCPServer.new("127.0.0.1",0)
     requests = []
     worker = Thread.new do

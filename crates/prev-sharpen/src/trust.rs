@@ -15,27 +15,25 @@ pub(crate) fn trust(
 ) -> Plane {
     let fine = scale as f32;
     let r = ((sigma + 2.) * fine) as usize;
-    let [ground, side, print] = [ground, side, print].map(|p| p.enlarged(scale));
+    let ground = ground.enlarged(scale);
     let depth = |p: &Plane| p.with(&ground, |v, g| (v - g).abs());
     let away = depth(x);
     let ink = away.blur(0.3 * fine).lightest(r).mean(r / 2);
     // Clear strokes are either ink or paper. Muddy ones are in between.
     let part = away.with(&ink, |a, k| (a / k.max(0.02)).min(1.));
+    drop(away);
     let whole = part.mean(r);
-    let between = part.map(|p| 4. * p * (1. - p)).mean(r);
+    let mut between = part.map(|p| 4. * p * (1. - p));
+    drop(part);
+    between = between.mean(r);
     // Grain would only be sharpened too, and makes any guess worse. So does a
     // wide blur: a faint side of a letter would vanish beside a dark one.
     let grainy = step(255. * grain, 1., 4.);
     let far = step(sigma, 1.4, 2.2);
     let crisp = (3. - 1.5 * far) * (1. - grainy);
-    let around = first.blur(sigma.max(0.5) * fine);
-    let crisper = first.with(&around, |v, m| v + crisp * (v - m));
-    let deeper = ink.with(&depth(&crisper).lightest(r).mean(r / 2), |to, from| {
-        (to / from.max(0.02)).clamp(1., 2. - grainy)
-    });
     // Without finer pixels even a clear stroke has half-covered edges.
     let from = if scale == 1 { 1.2 } else { 0.8 } - 0.4 * grainy;
-    let guess = Plane::from_rows(x.w, x.h, |y, out| {
+    let mut guess = Plane::from_rows(x.w, x.h, |y, out| {
         for (k, o) in out.iter_mut().enumerate() {
             let i = y * x.w + k;
             let muddy = step(between.v[i] / (whole.v[i] + 0.01), from, from + 0.5);
@@ -46,13 +44,21 @@ pub(crate) fn trust(
             *o = muddy * crowded * drawn;
         }
     });
+    drop((whole, between));
     // The first letter of a word has paper beside it, but is no surer.
-    let guess = if far > 0. {
+    if far > 0. {
         let word = guess.lightest(2 * r).mean(r);
-        guess.with(&word, |g, w| g + (w - g).max(0.) * far)
-    } else {
-        guess
-    };
+        guess = guess.with(&word, |g, w| g + (w - g).max(0.) * far);
+    }
+    let around = first.blur(sigma.max(0.5) * fine);
+    let crisper = first.with(&around, |v, m| v + crisp * (v - m));
+    drop(around);
+    let near = depth(&crisper).lightest(r);
+    let deeper = ink.with(&near.mean(r / 2), |to, from| {
+        (to / from.max(0.02)).clamp(1., 2. - grainy)
+    });
+    drop((ink, near));
+    let (side, print) = (side.enlarged(scale), print.enlarged(scale));
     let slack = 0.3 * grain;
     Plane::from_rows(x.w, x.h, |y, out| {
         for (k, o) in out.iter_mut().enumerate() {

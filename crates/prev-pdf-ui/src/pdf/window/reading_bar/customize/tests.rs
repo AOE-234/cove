@@ -450,7 +450,6 @@ fn random_drags_narrow_hiding_full_layout_and_title_case_labels() {
     );
 
     // 4. Every Customize Toolbar tile label uses Title Case.
-    crate::i18n::set_language(Some("en"));
     let check = |label: &str| {
         assert!(
             !label.is_empty()

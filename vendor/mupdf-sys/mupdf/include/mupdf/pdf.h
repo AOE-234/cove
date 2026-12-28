@@ -46,10 +46,6 @@ extern "C" {
 #include "mupdf/pdf/event.h"
 #include "mupdf/pdf/javascript.h"
 
-#include "mupdf/pdf/clean.h"
-#include "mupdf/pdf/recolor.h"
-#include "mupdf/pdf/image-rewriter.h"
-#include "mupdf/pdf/zugferd.h"
 
 
 #ifdef __cplusplus

@@ -23,6 +23,7 @@
 #include "mupdf/fitz.h"
 
 #include "color-imp.h"
+#include "pixmap-imp.h"
 
 #include <assert.h>
 #include <math.h>
@@ -31,6 +32,8 @@
 #if FZ_ENABLE_ICC
 
 #include <CoreGraphics/CoreGraphics.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <dispatch/dispatch.h>
 #include <Accelerate/Accelerate.h>
 
 /* The viewer's Metal layer is untagged. Only embedded wide RGB needs a
@@ -62,6 +65,23 @@ static void init_display_transforms(fz_colorspace *cs, const unsigned char *data
 	if (bytes) CFRelease(bytes);
 }
 
+/* Asking macOS for the screen's profile takes a few milliseconds, and most
+ * drawing is not for the screen, so wait until something is. */
+static void *display_transform(fz_context *ctx, fz_colorspace *cs, int alpha)
+{
+	if (__atomic_load_n(&cs->u.icc.display_pending, __ATOMIC_ACQUIRE))
+	{
+		fz_lock(ctx, FZ_LOCK_ALLOC);
+		if (cs->u.icc.display_pending)
+		{
+			init_display_transforms(cs, cs->u.icc.buffer->data, cs->u.icc.buffer->len);
+			__atomic_store_n(&cs->u.icc.display_pending, 0, __ATOMIC_RELEASE);
+		}
+		fz_unlock(ctx, FZ_LOCK_ALLOC);
+	}
+	return cs->u.icc.display_transform[alpha];
+}
+
 static void display_color(fz_context *ctx, fz_color_converter *cc, const float *src, float *dst)
 {
 	unsigned char in[3], out[3];
@@ -75,13 +95,13 @@ static void display_color(fz_context *ctx, fz_color_converter *cc, const float *
 		fz_icc_transform_color(ctx, cc, src, dst);
 }
 
-static int display_pixels(fz_colorspace *ss, const fz_pixmap *src, fz_pixmap *dst)
+static int display_pixels(fz_context *ctx, fz_colorspace *ss, const fz_pixmap *src, fz_pixmap *dst)
 {
 	if (src->s || dst->s || src->alpha != dst->alpha ||
 		src->n != 3 + src->alpha || src->n != dst->n || src->w != dst->w || src->h != dst->h ||
 		src->stride <= 0 || dst->stride <= 0)
 		return 0;
-	vImageConverterRef transform = ss->u.icc.display_transform[!!src->alpha];
+	vImageConverterRef transform = display_transform(ctx, ss, !!src->alpha);
 	vImage_Buffer a = { src->samples, src->h, src->w, src->stride };
 	vImage_Buffer b = { dst->samples, dst->h, dst->w, dst->stride };
 	return transform && vImageConvert_AnyToAny(transform, &a, &b, NULL, kvImageNoFlags) == kvImageNoError;
@@ -484,6 +504,7 @@ fz_new_icc_colorspace(fz_context *ctx, enum fz_colorspace_type type, int flags, 
 	fz_icc_profile *profile = NULL;
 	fz_colorspace *cs = NULL;
 	unsigned char *data;
+	unsigned char digest[CC_SHA256_DIGEST_LENGTH];
 	char name_buf[100];
 	size_t size;
 	int n;
@@ -557,11 +578,13 @@ fz_new_icc_colorspace(fz_context *ctx, enum fz_colorspace_type type, int flags, 
 		}
 
 		cs = fz_new_colorspace(ctx, type, flags | FZ_COLORSPACE_IS_ICC, n, name);
-		if (embedded_rgb)
-			init_display_transforms(cs, data, size);
+		cs->u.icc.display_pending = embedded_rgb;
 		cs->u.icc.buffer = fz_keep_buffer(ctx, buf);
 		cs->u.icc.profile = profile;
-		fz_md5_buffer(ctx, buf, cs->u.icc.md5);
+		/* Cove: these are only compared with each other, and the processor has
+		 * instructions for this one. */
+		CC_SHA256(data, (CC_LONG)size, digest);
+		memcpy(cs->u.icc.md5, digest, sizeof cs->u.icc.md5);
 	}
 	fz_catch(ctx)
 	{
@@ -913,6 +936,55 @@ static fz_store_type fz_link_store_type =
 	NULL
 };
 
+static fz_icc_link *
+make_icc_link(fz_context *ctx, fz_link_key *key, fz_colorspace *src, fz_colorspace *dst, fz_colorspace *prf)
+{
+	fz_icc_link *link, *old_link, *wide = NULL;
+	fz_link_key *new_key;
+
+	link = fz_find_item(ctx, fz_drop_icc_link_imp, key, &fz_link_store_type);
+	if (link)
+		return link;
+
+	fz_var(link);
+	fz_var(wide);
+
+	new_key = fz_malloc_struct(ctx, fz_link_key);
+	memcpy(new_key, key, sizeof (fz_link_key));
+	fz_try(ctx)
+	{
+		/* Working out a conversion from inks takes milliseconds, and is the
+		 * same for 8 and 16 bits. Colors use the second, pictures the first. */
+		if (src->type == FZ_COLORSPACE_CMYK && !prf && !key->src_extras && !key->dst_extras && !key->format)
+		{
+			fz_link_key wide_key = *key;
+			wide_key.format = 1;
+			wide = make_icc_link(ctx, &wide_key, src, dst, prf);
+			link = fz_new_icc_link_with_8_bits(ctx, wide, src, dst);
+		}
+		else
+			link = fz_new_icc_link(ctx, src, key->src_extras, dst, key->dst_extras, prf, key->rend, key->format & 1, key->copy_spots, key->format >> 1);
+		old_link = fz_store_item(ctx, new_key, link, 1000, &fz_link_store_type);
+		if (old_link)
+		{
+			/* Found one while adding! Perhaps from another thread? */
+			fz_drop_icc_link(ctx, link);
+			link = old_link;
+		}
+	}
+	fz_always(ctx)
+	{
+		fz_drop_icc_link(ctx, wide);
+		fz_drop_link_key(ctx, new_key);
+	}
+	fz_catch(ctx)
+	{
+		fz_drop_icc_link(ctx, link);
+		fz_rethrow(ctx);
+	}
+	return link;
+}
+
 fz_icc_link *
 fz_find_icc_link(fz_context *ctx,
 	fz_colorspace *src, int src_extras,
@@ -923,53 +995,99 @@ fz_find_icc_link(fz_context *ctx,
 	int copy_spots,
 	int premult)
 {
-	fz_icc_link *link, *old_link;
-	fz_link_key key, *new_key;
-
-	fz_var(link);
+	fz_icc_link *link;
+	fz_link_key key;
 
 	/* Check the storable to see if we have a copy. */
+	memset(&key, 0, sizeof key);
 	key.refs = 1;
 	memcpy(&key.src_md5, src->u.icc.md5, 16);
 	memcpy(&key.dst_md5, dst->u.icc.md5, 16);
 	key.rend = rend;
 	key.src_extras = src_extras;
 	key.dst_extras = dst_extras;
-	key.copy_spots = copy_spots;
+	key.copy_spots = copy_spots && (src_extras || dst_extras);
 	key.format = (format & 1) | (premult*2);
 	key.proof = (prf != NULL);
 	key.bgr = (dst->type == FZ_COLORSPACE_BGR);
 
 	link = fz_find_item(ctx, fz_drop_icc_link_imp, &key, &fz_link_store_type);
-	if (!link)
-	{
-		new_key = fz_malloc_struct(ctx, fz_link_key);
-		memcpy(new_key, &key, sizeof (fz_link_key));
-		fz_try(ctx)
-		{
-			link = fz_new_icc_link(ctx, src, src_extras, dst, dst_extras, prf, rend, format, copy_spots, premult);
-			old_link = fz_store_item(ctx, new_key, link, 1000, &fz_link_store_type);
-			if (old_link)
-			{
-				/* Found one while adding! Perhaps from another thread? */
-				fz_drop_icc_link(ctx, link);
-				link = old_link;
-			}
-		}
-		fz_always(ctx)
-		{
-			fz_drop_link_key(ctx, new_key);
-		}
-		fz_catch(ctx)
-		{
-			fz_drop_icc_link(ctx, link);
-			fz_rethrow(ctx);
-		}
-	}
+	if (link)
+		return link;
+
+	/* One thread works it out, and the others wait rather than repeat it. */
+	fz_lock(ctx, FZ_LOCK_LINK);
+	fz_try(ctx)
+		link = make_icc_link(ctx, &key, src, dst, prf);
+	fz_always(ctx)
+		fz_unlock(ctx, FZ_LOCK_LINK);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
 	return link;
 }
 
 #endif
+
+typedef struct
+{
+	fz_context *ctx;
+	fz_colorspace *cs;
+	fz_color_params params;
+	int pictures;
+} ready_job;
+
+static void
+ready_colors(void *job_)
+{
+	ready_job *job = job_;
+	fz_context *ctx = job->ctx;
+	fz_icc_link *link = NULL;
+
+	fz_var(link);
+
+	fz_try(ctx)
+		link = fz_find_icc_link(ctx, job->cs, 0, fz_device_rgb(ctx), 0, NULL, job->params, !job->pictures, job->pictures, 0);
+	fz_always(ctx)
+	{
+		fz_drop_icc_link(ctx, link);
+		fz_drop_colorspace(ctx, job->cs);
+		fz_free(ctx, job);
+	}
+	fz_catch(ctx)
+		fz_ignore_error(ctx); /* It is tried again, and reported, when it is needed. */
+	fz_drop_context(ctx);
+}
+
+void
+fz_cove_ready_colors(fz_context *ctx, fz_colorspace *cs, fz_color_params params, int pictures)
+{
+	ready_job *job;
+
+	if (!ctx->cove_target || !ctx->cove_target->color_jobs)
+		return;
+	if (cs->type == FZ_COLORSPACE_INDEXED)
+		cs = cs->u.indexed.base;
+	if (cs->type == FZ_COLORSPACE_SEPARATION)
+		cs = cs->u.separation.base;
+	/* Nothing to do for the first, and very little for the second. */
+	if (!ctx->icc_enabled || (params.ri & FZ_RI_IN_SOFTMASK) || cs->type == FZ_COLORSPACE_INDEXED || cs->type == FZ_COLORSPACE_SEPARATION ||
+		!memcmp(cs->u.icc.md5, fz_device_rgb(ctx)->u.icc.md5, 16) || cs == fz_device_gray(ctx))
+		return;
+	job = fz_malloc_no_throw(ctx, sizeof *job);
+	if (!job)
+		return;
+	job->ctx = fz_clone_context(ctx);
+	if (!job->ctx)
+	{
+		fz_free(ctx, job);
+		return;
+	}
+	job->ctx->cove_target = NULL;
+	job->cs = fz_keep_colorspace(ctx, cs);
+	job->params = params;
+	job->pictures = pictures;
+	dispatch_group_async_f(ctx->cove_target->color_jobs, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), job, ready_colors);
+}
 
 /* Color conversions */
 
@@ -1061,7 +1179,7 @@ fz_init_process_color_converter(fz_context *ctx, fz_color_converter *cc, fz_colo
 		fz_try(ctx)
 		{
 			cc->link = fz_find_icc_link(ctx, ss, 0, ds, 0, is, params, 1, 0, 0);
-			cc->convert = ctx->cove_display && ds == fz_device_rgb(ctx) && !is && ss->u.icc.display_transform[0]
+			cc->convert = ctx->cove_display && ds == fz_device_rgb(ctx) && !is && display_transform(ctx, ss, 0)
 				? display_color : fz_icc_transform_color;
 		}
 		fz_catch(ctx)
@@ -1182,50 +1300,53 @@ fz_convert_color(fz_context *ctx, fz_colorspace *ss, const float *sv, fz_colorsp
 	fz_drop_color_converter(ctx, &cc);
 }
 
-/* Cached color converter using hash table. */
+/* Cached color converter.
+ * Cove: a table of fixed size, where a new color takes the place of an old
+ * one. The hash table here grew with every corner of a smooth mesh. */
+
+#define COLOR_SLOTS 4096 /* a power of two */
 
 typedef struct fz_cached_color_converter
 {
 	fz_color_converter base;
-	fz_hash_table *hash;
+	unsigned char *used; /* NULL when not caching */
+	float *slot; /* the color, then what it becomes */
 } fz_cached_color_converter;
 
 static void fz_cached_color_convert(fz_context *ctx, fz_color_converter *cc_, const float *ss, float *ds)
 {
 	fz_cached_color_converter *cc = cc_->opaque;
-	if (cc->hash)
-	{
-		float *val = fz_hash_find(ctx, cc->hash, ss);
-		int n = cc->base.dst_n * sizeof(float);
+	int k, n = cc_->ss->n, m = cc->base.dst_n;
+	uint32_t word, h = 0;
+	float *slot;
 
-		if (val)
-		{
-			memcpy(ds, val, n);
-			return;
-		}
-
-		cc->base.convert(ctx, &cc->base, ss, ds);
-
-		val = Memento_label(fz_malloc_array(ctx, cc->base.dst_n, float), "cached_color_convert");
-		memcpy(val, ds, n);
-		fz_try(ctx)
-			fz_hash_insert(ctx, cc->hash, ss, val);
-		fz_catch(ctx)
-		{
-			fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
-			fz_report_error(ctx);
-			fz_free(ctx, val);
-		}
-	}
-	else
+	if (cc->used == NULL)
 	{
 		cc->base.convert(ctx, &cc->base, ss, ds);
+		return;
 	}
+
+	for (k = 0; k < n; k++)
+	{
+		memcpy(&word, &ss[k], sizeof word);
+		h = (h ^ word) * 0x9E3779B1u;
+		h ^= h >> 15;
+	}
+	h %= COLOR_SLOTS;
+	slot = cc->slot + h * (size_t)(n + m);
+	if (!cc->used[h] || memcmp(slot, ss, n * sizeof(float)) != 0)
+	{
+		cc->base.convert(ctx, &cc->base, ss, ds);
+		memcpy(slot, ss, n * sizeof(float));
+		memcpy(slot + n, ds, m * sizeof(float));
+		cc->used[h] = 1;
+		return;
+	}
+	memcpy(ds, slot + n, m * sizeof(float));
 }
 
 void fz_init_cached_color_converter(fz_context *ctx, fz_color_converter *cc, fz_colorspace *ss, fz_colorspace *ds, fz_separations *dseps, fz_colorspace *is, fz_color_params params)
 {
-	int n = ss->n;
 	fz_cached_color_converter *cached = fz_malloc_struct(ctx, fz_cached_color_converter);
 
 	cc->opaque = cached;
@@ -1239,15 +1360,13 @@ void fz_init_cached_color_converter(fz_context *ctx, fz_color_converter *cc, fz_
 	fz_try(ctx)
 	{
 		fz_find_color_converter(ctx, &cached->base, ss, ds, dseps, is, params);
-		if (n * sizeof(float) <= FZ_HASH_TABLE_KEY_LENGTH)
-			cached->hash = fz_new_hash_table(ctx, 256, n * sizeof(float), -1, fz_free);
-		else
-			fz_warn(ctx, "colorspace has too many components to be cached");
+		cached->slot = fz_malloc_array(ctx, COLOR_SLOTS * (size_t)(ss->n + cached->base.dst_n), float);
+		cached->used = fz_calloc(ctx, COLOR_SLOTS, 1);
 	}
 	fz_catch(ctx)
 	{
 		fz_drop_color_converter(ctx, &cached->base);
-		fz_drop_hash_table(ctx, cached->hash);
+		fz_free(ctx, cached->slot);
 		fz_free(ctx, cached);
 		cc->opaque = NULL;
 		fz_rethrow(ctx);
@@ -1263,7 +1382,8 @@ void fz_fin_cached_color_converter(fz_context *ctx, fz_color_converter *cc_)
 	if (cc == NULL)
 		return;
 	cc_->opaque = NULL;
-	fz_drop_hash_table(ctx, cc->hash);
+	fz_free(ctx, cc->used);
+	fz_free(ctx, cc->slot);
 	fz_drop_color_converter(ctx, &cc->base);
 	fz_free(ctx, cc);
 }
@@ -1302,7 +1422,8 @@ template_convert_lab(fz_context *ctx, const fz_pixmap *src, fz_pixmap *dst, fz_c
 		{
 			if (sa)
 			{
-				alpha = s[4];
+				/* Cove: the last value of a pixel is its alpha. */
+				alpha = s[src_n - 1];
 				srcv[0] = fz_div255(s[0], alpha) / 255.0f * 100;
 				srcv[1] = fz_div255(s[1], alpha) - 128;
 				srcv[2] = fz_div255(s[2], alpha) - 128;
@@ -1415,7 +1536,7 @@ template_brute_force(fz_context *ctx, const fz_pixmap *src, fz_pixmap *dst, fz_c
 		{
 			if (sa)
 			{
-				alpha = s[src_n];
+				alpha = s[src_n - 1]; /* Cove: the same */
 				for (k = 0; k < src_c; k++)
 					srcv[k] = fz_div255(s[k], alpha) / 255.0f;
 			}
@@ -1568,6 +1689,59 @@ lookup_1d(fz_context *ctx, const fz_pixmap *src, fz_pixmap *dst, fz_colorspace *
 }
 
 static void
+memoize_directly(fz_context *ctx, fz_color_memo *memo, fz_color_converter *cc, const fz_pixmap *src, fz_pixmap *dst)
+{
+	float srcv[FZ_MAX_COLORS];
+	float dstv[FZ_MAX_COLORS];
+	int sa = src->alpha, da = dst->alpha;
+	int src_n = src->n, src_c = src_n - sa;
+	int dst_n = dst->n, dst_c = dst_n - da;
+	int x, y, k;
+
+	for (y = 0; y < src->h; y++)
+	{
+		const unsigned char *s = src->samples + y * src->stride;
+		unsigned char *d = dst->samples + y * dst->stride;
+		for (x = src->w; x > 0; x--, s += src_n)
+		{
+			unsigned char *color;
+			if (!fz_find_color_memo(memo, s, &color))
+			{
+				int alpha = 255;
+				if (sa)
+				{
+					alpha = s[src_c];
+					for (k = 0; k < src_c; k++)
+						srcv[k] = fz_div255(s[k], alpha) / 255.0f;
+				}
+				else
+				{
+					for (k = 0; k < src_c; k++)
+						srcv[k] = s[k] / 255.0f;
+				}
+
+				cc->convert(ctx, cc, srcv, dstv);
+
+				if (da)
+				{
+					for (k = 0; k < dst_c; k++)
+						color[k] = fz_mul255(dstv[k] * 255, alpha);
+					color[k] = alpha;
+				}
+				else
+				{
+					for (k = 0; k < dst_c; k++)
+						color[k] = dstv[k] * 255;
+				}
+				fz_keep_color_memo(memo, s);
+			}
+			for (k = 0; k < dst_n; k++)
+				*d++ = color[k];
+		}
+	}
+}
+
+static void
 memoize_nospots(fz_context *ctx, const fz_pixmap *src, fz_pixmap *dst, fz_colorspace *is, fz_color_params params)
 {
 	float srcv[FZ_MAX_COLORS];
@@ -1600,7 +1774,27 @@ memoize_nospots(fz_context *ctx, const fz_pixmap *src, fz_pixmap *dst, fz_colors
 	unsigned char *sold = &dummy;
 	unsigned char *dold;
 	fz_color_converter cc;
+	fz_color_memo memo = { 0 };
 	int alpha = 255;
+
+	/* Cove: most pictures fit the direct table, which costs a few
+	 * instructions a pixel where the hash table costs a hundred. */
+	if (src_n <= 4 && fz_new_color_memo(ctx, &memo, src_n, dst_n, w * h))
+	{
+		fz_try(ctx)
+		{
+			fz_find_color_converter(ctx, &cc, src_cs, dst_cs, NULL, is, params);
+			memoize_directly(ctx, &memo, &cc, src, dst);
+		}
+		fz_always(ctx)
+		{
+			fz_drop_color_converter(ctx, &cc);
+			fz_drop_color_memo(ctx, &memo);
+		}
+		fz_catch(ctx)
+			fz_rethrow(ctx);
+		return;
+	}
 
 	lookup = fz_new_hash_table(ctx, 509, src_n, -1, NULL);
 	fz_find_color_converter(ctx, &cc, src_cs, dst_cs, NULL, is, params);
@@ -2036,7 +2230,7 @@ fz_convert_pixmap_samples(fz_context *ctx, const fz_pixmap *src, fz_pixmap *dst,
 				 * we get lcms2 to do the premultiplication handling for us. If not,
 				 * fz_icc_transform_pixmap will have to do it by steam. */
 				int premult = src->alpha && (sx == dx) && effectively_copying_spots;
-				if (!ctx->cove_display || ds != fz_device_rgb(ctx) || prf || !display_pixels(ss, src, dst))
+				if (!ctx->cove_display || ds != fz_device_rgb(ctx) || prf || !display_pixels(ctx, ss, src, dst))
 				{
 					link = fz_find_icc_link(ctx, ss, sx, ds, dx, prf, params, 0, effectively_copying_spots, premult);
 					fz_icc_transform_pixmap(ctx, link, src, dst, effectively_copying_spots);

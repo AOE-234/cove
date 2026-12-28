@@ -1,7 +1,7 @@
 //! The Settings dialog: a fixed header with the title, close button and
 //! tabs, and below it the chosen tab's settings, which scroll.
 
-use iced::widget::{container, mouse_area, opaque, space, toggler};
+use iced::widget::{container, mouse_area, opaque, space};
 use iced::{Center, Element, Fill, Length};
 use prev::ui::button::Kind;
 use prev::ui::component::Backdrop;
@@ -64,7 +64,7 @@ fn switch_row<'a>(
         ]
         .spacing(2)
         .width(Fill),
-        toggler(on).on_toggle(toggled).size(28).style(style::switch),
+        crate::ui::toggle(on).on_toggle(toggled).size(28),
     ]
     .spacing(16)
     .align_y(Center)
@@ -382,6 +382,9 @@ pub fn field_edge(theme: &iced::Theme) -> iced::Color {
         mix(hint.b, card.b),
     )
 }
+
+/// The top of the window a menu leaves free, for the window's own buttons.
+pub(super) const MENU_ROOM: f32 = prev::title_bar_macos::PDF_BAR_HEIGHT;
 
 /// A Settings pop-up button with a visible 1-point edge.
 pub(super) fn edged_popup<'a>(popup: impl Into<Element<'a, Message>>) -> Element<'a, Message> {

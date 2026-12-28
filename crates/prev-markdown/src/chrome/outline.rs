@@ -5,12 +5,24 @@ use iced::widget::column;
 impl MarkdownWindow {
     pub(crate) fn reading_page_width(&self, window: f32) -> f32 {
         if window >= OUTLINE_MIN
-            && (self.results.open || (self.chrome.outline && self.headings().next().is_some()))
+            && (self.results.open
+                || (!self.edit.active && self.chrome.outline && self.headings().next().is_some()))
         {
             window - OUTLINE_WIDTH
         } else {
             window
         }
+    }
+
+    /// Whether the search results or the contents list shows: beside the
+    /// page, or over it in a narrow window.
+    pub fn sidebar_shown(&self) -> bool {
+        let contents = if self.chrome.narrow.get() {
+            self.chrome.outline_overlay
+        } else {
+            self.chrome.outline
+        };
+        self.results_open() || (contents && !self.edit.active && self.has_headings())
     }
 
     /// The page with the contents list beside it, or over it in a narrow
@@ -42,12 +54,13 @@ impl MarkdownWindow {
                 .backdrop(move |theme| crate::paper_style(paper, theme))
         ]
         .height(Fill);
-        let page = mouse_area(page);
+        let beside_list = mouse_area(bar::frame::full_layer());
         stack![
+            page,
             if over {
-                page.on_press(Message::Outline)
+                beside_list.on_press(Message::Outline)
             } else {
-                page
+                beside_list
             },
             slot(above, Look::FROM_LEFT).settled()
         ]

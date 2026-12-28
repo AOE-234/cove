@@ -185,7 +185,7 @@ static void
 png_deinterlace_passes(fz_context *ctx, struct info *info, unsigned int *w, unsigned int *h, unsigned int *ofs)
 {
 	int p, bpp = info->depth * info->n;
-	size_t total = 0;
+	uint64_t end = 0;
 	ofs[0] = 0;
 	for (p = 0; p < 7; p++)
 	{
@@ -194,10 +194,10 @@ png_deinterlace_passes(fz_context *ctx, struct info *info, unsigned int *w, unsi
 		if (w[p] == 0) h[p] = 0;
 		if (h[p] == 0) w[p] = 0;
 		if (w[p] && h[p])
-			total += h[p] * (1 + ((size_t)w[p] * bpp + 7) / 8);
-		if (total > UINT_MAX)
+			end += h[p] * (1 + ((uint64_t)w[p] * bpp + 7) / 8);
+		if (end > INT_MAX)
 			fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
-		ofs[p + 1] = (unsigned int)total;
+		ofs[p + 1] = (unsigned int)end;
 	}
 }
 
@@ -387,7 +387,8 @@ png_read_icc(fz_context *ctx, struct info *info, const unsigned char *p, unsigne
 	{
 		mstm = fz_open_memory(ctx, p + n + 2, size - n - 2);
 		zstm = fz_open_flated(ctx, mstm, 15);
-		buf = fz_read_all(ctx, zstm, 0);
+		/* Cove: ends at 100 MB, as a profile in a PDF does. */
+		buf = fz_read_best(ctx, zstm, 1024, NULL, 0);
 		cs = fz_new_icc_colorspace(ctx, info->type, 0, NULL, buf);
 		fz_drop_colorspace(ctx, info->cs);
 		info->cs = cs;
@@ -478,6 +479,9 @@ png_read_image(fz_context *ctx, struct info *info, const unsigned char *p, size_
 		if (!info->interlace)
 		{
 			info->size = info->height * (1 + ((size_t) info->width * info->n * info->depth + 7) / 8);
+			/* zlib counts in 32 bits. */
+			if (info->size > INT_MAX)
+				fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
 		}
 		else
 		{
@@ -630,7 +634,7 @@ png_mask_transparency(struct info *info, fz_pixmap *dst)
 	for (y = 0; y < info->height; y++)
 	{
 		unsigned char *sp = info->samples + y * stride;
-		unsigned char *dp = dst->samples + y * dst->stride;
+		unsigned char *dp = dst->samples + y * (size_t)dst->stride;
 		for (x = 0; x < info->width; x++)
 		{
 			t = 1;

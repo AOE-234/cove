@@ -170,16 +170,20 @@ impl Printout {
         let _ = self.pages.send(page);
     }
 
-    /// Shows the print dialog for the pages added, named `title` in the
-    /// print queue. The file is gone once the dialog is done with it.
-    pub async fn print(self, title: String) -> Result<(), String> {
+    /// The PDF with the pages added.
+    pub async fn pdf(self) -> Result<Vec<u8>, String> {
         let Self { pages, written } = self;
         // The PDF is finished once no more pages can come.
         drop(pages);
-        let bytes = written
+        written
             .await
-            .unwrap_or_else(|_| Err(crate::fl!("print-stopped")))?;
-        let file = temporary(bytes).await?;
+            .unwrap_or_else(|_| Err(crate::fl!("print-stopped")))
+    }
+
+    /// Shows the print dialog for the pages added, named `title` in the
+    /// print queue. The file is gone once the dialog is done with it.
+    pub async fn print(self, title: String) -> Result<(), String> {
+        let file = temporary(self.pdf().await?).await?;
         let result = crate::portal::print(file.path().to_owned(), title).await;
         drop(file);
         result

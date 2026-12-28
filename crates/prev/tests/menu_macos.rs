@@ -296,7 +296,9 @@ mod macos {
             ..add
         };
         steps::check(&go, pdf);
+        steps::check_full_screen(&view, [pdf, md, photo]);
         steps::check_formats(&view, &tools, [pdf, md, photo]);
+        steps::check_text_boxes(&view);
         let shortcut = equivalent(&go, "Add Bookmark");
         for (state, title) in [
             (add, "Add Bookmark"),
@@ -466,6 +468,18 @@ mod macos {
                     );
                 }
             }
+        }
+
+        for (target_pages, names) in [
+            (1, ["Copy Page", "Delete Page"]),
+            (3, ["Copy Pages", "Delete Pages"]),
+        ] {
+            sync_menu_state(MenuState {
+                target_pages,
+                ..pdf
+            });
+            let tools = group(tools.items(), "Page Tools");
+            assert!(names.iter().all(|name| has_item(&tools, name, None)));
         }
 
         // 3. Swap Panes, Link Scrolling, and per-pane speed submenus across split orientations.

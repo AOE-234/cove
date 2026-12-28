@@ -2,28 +2,8 @@ use super::*;
 
 impl Prev {
     pub fn update_inner(&mut self, message: Message) -> Task<Message> {
-        // Recording takes precedence over Tab traversal, Escape, the Start
-        // list and native menu commands, including events already queued.
-        if let Some(owner) = self.shortcut_editor.active() {
-            match &message {
-                Message::Key(id, key, modifiers) if *id == owner => {
-                    return self.record_shortcut(key.clone(), *modifiers);
-                }
-                Message::EscapeCaptured(id) if *id == owner => {
-                    self.shortcut_editor.cancel();
-                    return Task::none();
-                }
-                Message::External(External::Menu(_)) => return Task::none(),
-                Message::WindowUnfocused(id)
-                | Message::WindowClosed(id)
-                | Message::CloseSettings(id)
-                    if *id == owner =>
-                {
-                    self.shortcut_editor.cancel()
-                }
-                Message::SettingsTab(_) => self.shortcut_editor.cancel(),
-                _ => {}
-            }
+        if let Some(task) = self.record_shortcut_event(&message) {
+            return task;
         }
         // The worker can acknowledge a queued grade before the final
         // write fails. Keep the recovery copy's fields and undo up to date.
@@ -31,7 +11,10 @@ impl Prev {
         match message {
             Message::Pdf(
                 doc,
-                reply @ pdf_window::Message::Viewer(prev::pdf::viewer::PdfMessage::Edited(..)),
+                reply @ pdf_window::Message::Viewer(
+                    prev::pdf::viewer::PdfMessage::Edited(..)
+                    | prev::pdf::viewer::PdfMessage::Restructured(..),
+                ),
             ) if let Some(pdf) = self.pending_saves.get_mut(&doc).and_then(Tab::pdf_mut) => {
                 return pdf.update(reply).map(move |m| Message::Pdf(doc, m));
             }
@@ -63,7 +46,6 @@ impl Prev {
                 }
             }
             Message::Pdf(doc, pdf_window::Message::SetSplitOrientation(o))
-            | Message::Markdown(doc, markdown::Message::SetSplitOrientation(o))
             | Message::Image(doc, image_window::Message::SetSplitOrientation(o)) => {
                 if let Some(task) = self.show_split(*doc, Some(*o)) {
                     return task;
@@ -153,6 +135,15 @@ impl Prev {
             .discard(),
             Message::StartContext(id, target, at) => self.on_start_context(id, target, at),
             Message::WindowMenu(id, pick) => self.window_menu_pick(id, pick),
+            Message::Pdf(doc, pdf_window::Message::PasteFiles(files, spot, at)) => {
+                self.paste_files(doc, files, Some(paste_files::Spot::Page(spot)), at)
+            }
+            Message::Image(doc, image_window::Message::PasteFiles(files)) => {
+                let photo = self.images_mut(doc).map(|images| images.current_index());
+                self.paste_files(doc, files, photo.map(paste_files::Spot::Photo), None)
+            }
+            Message::FilesPasted(found) => self.files_pasted(found),
+            Message::PasteRefused(doc, why) => self.paste_refused(doc, why),
             Message::WindowMenuEscape(id) => {
                 if let Some(window) = self.windows.get_mut(&id) {
                     window.menu_escaped = true;
@@ -308,18 +299,7 @@ impl Prev {
                 Task::none()
             }
             Message::PickShareApps => Task::perform(
-                async {
-                    rfd::AsyncFileDialog::new()
-                        .set_title(prev::fl!("settings-share-picker"))
-                        .set_directory("/Applications")
-                        .add_filter("Applications", &["app"])
-                        .pick_files()
-                        .await
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|file| file.path().to_owned())
-                        .collect()
-                },
+                dialog::choose_apps(prev::fl!("settings-share-picker"), true),
                 Message::ShareAppsChosen,
             ),
             Message::ShareAppsChosen(chosen) => self.on_share_apps_chosen(chosen),
@@ -372,6 +352,12 @@ impl Prev {
             | Message::Image(id, image_window::Message::OpenFileRequest(request))
             | Message::Markdown(id, markdown::Message::OpenFileRequest(request)) => {
                 self.handle_open_file_request(id, request)
+            }
+            Message::Pdf(id, pdf_window::Message::OpenDropped(files, _held))
+            | Message::Image(id, image_window::Message::OpenDropped(files, _held)) => {
+                self.locate(id).map_or_else(Task::none, |(window, _)| {
+                    self.open_from(files, OpenFrom::Strip(window))
+                })
             }
             Message::Pdf(id, pdf_window::Message::CloseWindow) => self.begin_tab_close(id, false),
             Message::ToggleAssistant(id) => {
@@ -638,10 +624,16 @@ impl Prev {
                 self.on_image_renamed(id, message, index)
             }
             Message::Image(id, message) => self.on_image_message(id, message),
-            Message::Markdown(id, markdown::Message::Renamed(from, result)) => {
-                self.on_markdown_renamed(id, from, result)
+            Message::Markdown(id, markdown::Message::Renamed(from, result, problem)) => {
+                self.on_markdown_renamed(id, from, result, problem)
             }
             Message::Markdown(id, message) => self.on_markdown_message(id, message),
+            Message::MarkdownOutputFinished(id) => {
+                if let Some(doc) = self.document_mut(id) {
+                    doc.markdown_outputs = doc.markdown_outputs.saturating_sub(1);
+                }
+                Task::none()
+            }
             Message::SystemTheme(mode) => self.on_system_theme(mode),
             Message::SystemAccent(accent) => {
                 self.system_accent =
@@ -663,8 +655,11 @@ impl Prev {
             Message::ModeKnown(id, mode) => self.on_mode_known(id, mode),
             Message::PointerMoved(id, point) => self.on_pointer_moved(id, point),
             Message::FileDropped(id, path) => self.on_file_dropped(id, path),
-            Message::DropDecodedTargeted(id, x, y, action, dropped, to_panel, target) => {
-                self.drop_in_targeted(id, (x, y), action, dropped, to_panel, target)
+            Message::DropDecodedTargeted(id, place, action, dropped, to_panel, target) => {
+                self.drop_arrived(id, &place, action, dropped, to_panel, target)
+            }
+            Message::PagesArrived(from, pages, arrived) => {
+                self.with_pdf(from, |pdf| pdf.pages_arrived(pages, arrived))
             }
             Message::CloseRequested(id) => self.begin_close(id, None),
             Message::RetryDragCleanup => {

@@ -411,3 +411,51 @@ fn partial_session_failures_only_restrict_same_folder_photo_replacements() {
         }
     }
 }
+
+#[test]
+fn another_photo_of_a_sleeping_tab_is_refused_for_split_view() {
+    let root = crate::app::test_folder();
+    let folder = root.path().canonicalize().unwrap();
+    let [shown, other, front] =
+        ["shown.png", "other.png", "front.pdf"].map(|name| folder.join(name));
+    let mut photos = tab_for(&shown);
+    photos.files.extend(tab_for(&other).files);
+    let mut setup = Driver::new();
+    let store = enable(&mut setup, root.path());
+    let tabs = vec![photos, tab_for(&front)];
+    let group = saved::Window {
+        frame: None,
+        active: 1,
+        tabs,
+    };
+    setup.prev.session.store.finish(vec![group]).unwrap();
+    let mut d = launch(&store, vec![]);
+    loaded(&mut d);
+    let window = owner(&mut d, &front);
+    let asleep = d.prev.tab_showing(&shown).unwrap();
+    assert!(d.prev.session.sleeping.contains_key(&asleep));
+
+    assert!(d.run_until(LIMIT, |d| d.pdf(window).unwrap().viewer().is_some()));
+    let owner = d.prev.doc(window);
+    let split = d.prev.show_split(owner, None).expect("room for two panes");
+    d.add(split);
+    assert!(d.prev.windows[&window].choosing().is_some());
+    let choose = |d: &mut Driver, path: &PathBuf| {
+        let ticket = d.prev.windows[&window].choosing().unwrap().ticket;
+        let files = paired::Choice::Files(Ok(vec![path.clone()]));
+        d.send(Message::Choose(ticket, files));
+    };
+    choose(&mut d, &other);
+    let notice = |d: &Driver| d.prev.windows[&window].active_tab().notice.clone();
+    let paired = |d: &Driver| d.prev.windows[&window].pair().is_some();
+    assert!(d.run_until(LIMIT, |d| notice(d).is_some() || paired(d)));
+    assert!(!paired(&d), "another photo filled the pane");
+    assert!(notice(&d).unwrap().contains("belongs to an open group"));
+    assert!(d.prev.session.sleeping.contains_key(&asleep));
+
+    choose(&mut d, &shown);
+    assert!(d.run_until(LIMIT, |d| paired(d)));
+    assert!(d.run_until(LIMIT, |d| d.prev.session.opening.is_empty()));
+    let images = d.prev.images_mut(asleep).unwrap();
+    assert_eq!(images.current_path(), shown);
+}

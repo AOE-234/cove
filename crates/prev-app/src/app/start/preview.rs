@@ -264,6 +264,7 @@ fn worker<T: Default + Send + 'static>(
     let (tx, rx) = iced::futures::channel::oneshot::channel();
     let _ = std::thread::Builder::new()
         .name("prev-start-preview".into())
+        .stack_size(prev_pdf::worker::WORKER_STACK)
         .spawn(move || {
             let _ = tx.send(work());
         });
@@ -306,4 +307,15 @@ pub fn recheck(
             })
             .collect()
     })
+}
+
+#[test]
+#[allow(unsafe_code, reason = "Asks macOS how large a thread's stack is")]
+fn a_preview_has_as_much_stack_as_an_open_document() {
+    // SAFETY: asks macOS about the thread that runs it.
+    let stack = || unsafe { libc::pthread_get_stacksize_np(libc::pthread_self()) };
+    let preview = iced::futures::executor::block_on(worker(stack));
+    assert!(preview >= 16 << 20, "{preview}");
+    let folder = iced::futures::executor::block_on(prev::bg::spawn(stack)).unwrap();
+    assert!(folder >= 16 << 20, "{folder}");
 }

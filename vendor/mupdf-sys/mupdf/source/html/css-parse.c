@@ -42,7 +42,11 @@ struct lexbuf
 	char string[1024];
 };
 
-static fz_css_value *parse_expr(struct lexbuf *buf);
+/* Cove: brackets in brackets, selectors in a chain and conditions on one tag. Each
+ * is a call inside another here or in css-apply.c. Real styles use a few. */
+#define MAX_NESTING 32
+
+static fz_css_value *parse_expr(struct lexbuf *buf, int depth);
 static fz_css_selector *parse_selector(struct lexbuf *buf);
 
 FZ_NORETURN static void fz_css_error(struct lexbuf *buf, const char *msg)
@@ -604,7 +608,7 @@ static int iscond(int t)
 	return t == ':' || t == '.' || t == '[' || t == CSS_HASH;
 }
 
-static fz_css_value *parse_term(struct lexbuf *buf)
+static fz_css_value *parse_term(struct lexbuf *buf, int depth)
 {
 	fz_css_value *v;
 
@@ -638,7 +642,9 @@ static fz_css_value *parse_term(struct lexbuf *buf)
 		{
 			white(buf);
 			v->type = '(';
-			v->args = parse_expr(buf);
+			if (depth >= MAX_NESTING)
+				fz_css_error(buf, "too many brackets");
+			v->args = parse_expr(buf, depth + 1);
 			expect(buf, ')');
 		}
 		white(buf);
@@ -662,11 +668,11 @@ static fz_css_value *parse_term(struct lexbuf *buf)
 	fz_css_error(buf, "expected value");
 }
 
-static fz_css_value *parse_expr(struct lexbuf *buf)
+static fz_css_value *parse_expr(struct lexbuf *buf, int depth)
 {
 	fz_css_value *head, *tail;
 
-	head = tail = parse_term(buf);
+	head = tail = parse_term(buf, depth);
 
 	while (buf->lookahead != '}' && buf->lookahead != ';' && buf->lookahead != '!' &&
 			buf->lookahead != ')' && buf->lookahead != EOF)
@@ -677,18 +683,18 @@ static fz_css_value *parse_expr(struct lexbuf *buf)
 			if (buf->lookahead != ';')
 			{
 				tail = tail->next = fz_new_css_value(buf->ctx, buf->pool, ',', ",");
-				tail = tail->next = parse_term(buf);
+				tail = tail->next = parse_term(buf, depth);
 			}
 		}
 		else if (accept(buf, '/'))
 		{
 			white(buf);
 			tail = tail->next = fz_new_css_value(buf->ctx, buf->pool, '/', "/");
-			tail = tail->next = parse_term(buf);
+			tail = tail->next = parse_term(buf, depth);
 		}
 		else
 		{
-			tail = tail->next = parse_term(buf);
+			tail = tail->next = parse_term(buf, depth);
 		}
 	}
 
@@ -709,9 +715,9 @@ static fz_css_property *parse_declaration(struct lexbuf *buf)
 	white(buf);
 
 	if (p)
-		p->value = parse_expr(buf);
+		p->value = parse_expr(buf, 0);
 	else
-		(void) parse_expr(buf);
+		(void) parse_expr(buf, 0);
 
 	/* !important */
 	if (accept(buf, '!'))
@@ -872,10 +878,13 @@ static fz_css_condition *parse_condition(struct lexbuf *buf)
 static fz_css_condition *parse_condition_list(struct lexbuf *buf)
 {
 	fz_css_condition *head, *tail;
+	int n = 1;
 
 	head = tail = parse_condition(buf);
 	while (iscond(buf->lookahead))
 	{
+		if (++n > MAX_NESTING)
+			fz_css_error(buf, "too many conditions");
 		tail = tail->next = parse_condition(buf);
 	}
 	return head;
@@ -925,8 +934,11 @@ static fz_css_selector *parse_combinator(struct lexbuf *buf, int c, fz_css_selec
 static fz_css_selector *parse_selector(struct lexbuf *buf)
 {
 	fz_css_selector *sel = parse_simple_selector(buf);
-	for (;;)
+	int n;
+	for (n = 1; ; n++)
 	{
+		if (n > MAX_NESTING)
+			fz_css_error(buf, "too many selectors in a chain");
 		if (accept(buf, ' '))
 		{
 			white(buf);

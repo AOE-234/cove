@@ -50,7 +50,10 @@ pdf_obj *pdf_lookup_resource(fz_context *ctx, pdf_resource_stack *stack, pdf_obj
 
 typedef enum
 {
-	PDF_PROCESSOR_REQUIRES_DECODED_IMAGES = 1
+	PDF_PROCESSOR_REQUIRES_DECODED_IMAGES = 1,
+	/* Cove: the page is written anew. What cannot be read would be lost, so
+	 * it ends the run. When a page is drawn it is only left out. */
+	PDF_PROCESSOR_REQUIRES_ALL_CONTENT = 2
 } pdf_processor_requirements;
 
 struct pdf_processor
@@ -421,67 +424,11 @@ pdf_processor *pdf_new_sanitize_filter(fz_context *ctx, pdf_document *doc, pdf_p
 /* Cove: non-destructive image substitution only. Never use for redaction. */
 pdf_processor *pdf_new_image_instance_filter(fz_context *ctx, pdf_document *doc, pdf_processor *chain, int struct_parents, fz_matrix transform, pdf_filter_options *options, void *sopts);
 
-typedef struct
-{
-	void *opaque;
-	/* To be expanded */
-}
-pdf_vectorize_filter_options;
-
-pdf_processor *pdf_new_vectorize_filter(fz_context *ctx, pdf_document *doc, pdf_processor *chain, int structparents, fz_matrix transform, pdf_filter_options *options, void *vopts);
-
-pdf_obj *pdf_filter_xobject_instance(fz_context *ctx, pdf_obj *old_xobj, pdf_obj *page_res, fz_matrix ctm, pdf_filter_options *options, pdf_cycle_list *cycle_up);
+pdf_obj *pdf_filter_xobject_instance(fz_context *ctx, pdf_obj *old_xobj, pdf_processor *caller, fz_matrix ctm, pdf_filter_options *options, pdf_cycle_list *cycle_up);
 
 void pdf_processor_push_resources(fz_context *ctx, pdf_processor *proc, pdf_obj *res);
 
 pdf_obj *pdf_processor_pop_resources(fz_context *ctx, pdf_processor *proc);
-
-/*
-	opaque: Opaque value that is passed to all the filter functions.
-
-	color_rewrite: function pointer called to rewrite a color
-		On entry:
-			*cs = reference to a pdf object representing the colorspace.
-
-			*n = number of color components
-
-			color = *n color values.
-
-		On exit:
-			*cs either the same (for no change in colorspace) or
-			updated to be a new one. Reference must be dropped, and
-			a new kept reference returned!
-
-			*n = number of color components (maybe updated)
-
-			color = *n color values (maybe updated)
-
-	image_rewrite: function pointer called to rewrite an image
-		On entry:
-			*image = reference to an fz_image.
-
-		On exit:
-			*image either the same (for no change) or updated
-			to be a new one. Reference must be dropped, and a
-			new kept reference returned.
-
-	share_rewrite: function pointer called to rewrite a shade
-
-	repeated_image_rewrite: If 0, then each image is rewritten only once.
-		Otherwise, it is called for every instance (useful if gathering
-		information about the ctm).
-*/
-typedef struct
-{
-	void *opaque;
-	void (*color_rewrite)(fz_context *ctx, void *opaque, pdf_obj **cs, int *n, float color[FZ_MAX_COLORS]);
-	void (*image_rewrite)(fz_context *ctx, void *opaque, fz_image **image, fz_matrix ctm, pdf_obj *obj);
-	pdf_shade_recolorer *shade_rewrite;
-	int repeated_image_rewrite;
-} pdf_color_filter_options;
-
-pdf_processor *
-pdf_new_color_filter(fz_context *ctx, pdf_document *doc, pdf_processor *chain, int struct_parents, fz_matrix transform, pdf_filter_options *options, void *copts);
 
 /*
 	Functions to actually process annotations, glyphs and general stream objects.

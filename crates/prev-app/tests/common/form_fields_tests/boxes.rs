@@ -1138,7 +1138,7 @@ fn resizing_a_reopened_note_shows_its_words_once() {
     drag(&mut app, side, iced::Vector::new(120., 0.), |app, gone| {
         let now = ink(app);
         assert!(
-            now < opened + opened / 5,
+            now < opened + opened / 5 && now > opened - opened / 5,
             "{opened} dark pixels became {now} after {gone:?}"
         );
     });
@@ -1323,9 +1323,15 @@ fn drag_out_and_back(on: Sheet, words: &str, edge: (i8, i8), typed: bool, let_go
     assert!(text.contains(words.split(' ').next().unwrap()), "{case}");
     let (left, saved) = (left.snug_text(), saved.snug_text());
     assert!(
-        (saved.x0 - left.x0).abs() < 0.05 && (saved.y0 - left.y0).abs() < 0.05,
+        same_box(saved, left),
         "{case}: saved at {saved:?}, left at {left:?}"
     );
+}
+
+fn same_box(a: prev_pdf::geometry::Rect, b: prev_pdf::geometry::Rect) -> bool {
+    [a.x0 - b.x0, a.y0 - b.y0, a.x1 - b.x1, a.y1 - b.y1]
+        .iter()
+        .all(|by| by.abs() < 0.05)
 }
 
 const GRADE: &str = "9/10";
@@ -1481,12 +1487,17 @@ fn the_text_tool_types_in_and_moves_the_boxes_already_made() {
     let saved = saved_boxes(&path);
     let words: Vec<_> = saved.iter().map(|mark| mark.contents.as_str()).collect();
     assert_eq!(words, ["My First", "Second", "Third"]);
-    let at = |mark: &Annotation| (mark.rect.x0, mark.rect.y0);
-    let (x, y) = at(&saved[0]);
-    let kept = at(before.iter().find(|mark| mark.id != made).unwrap());
-    assert!((x - kept.0).abs() < 0.05 && (y - kept.1).abs() < 0.05);
-    let (x, y) = at(&saved[1]);
-    assert!((x - moved.x0).abs() < 0.05 && (y - moved.y0).abs() < 0.05);
+    let kept = before.iter().find(|mark| mark.id != made).unwrap().rect;
+    assert!(
+        same_box(saved[0].rect, kept),
+        "{:?}, {kept:?}",
+        saved[0].rect
+    );
+    assert!(
+        same_box(saved[1].rect, moved),
+        "{:?}, {moved:?}",
+        saved[1].rect
+    );
     let output = std::process::Command::new("pdftotext")
         .arg(&path)
         .arg("-")

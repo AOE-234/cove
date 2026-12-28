@@ -10,7 +10,7 @@ mod inserting;
 pub(super) use drop_indicator::drop_indicator_overlay;
 pub(super) use inserting::{ActiveInsert, PendingInsert};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::{column, row};
@@ -20,7 +20,7 @@ use iced::{Element, Fill, Point, Task};
 use prev_pdf::engine::{ExportOptions, Marks, PageDisplay, Reduce};
 use prev_pdf::worker::flatten;
 
-use super::drag_ui::{PageOrder, PagesDragFile, SidebarStamp};
+use super::drag_ui::{PAGES_NOT_MOVED, PageOrder, PagesDragFile, SidebarStamp};
 use super::{Message, PdfWindow, State, THUMBNAIL_SPACING, thumbnail_height};
 use crate::bg::spawn;
 use crate::dialog;
@@ -41,6 +41,27 @@ pub(super) fn clipboard() -> Option<(Arc<Vec<u8>>, usize)> {
     CLIPBOARD.lock().ok()?.clone()
 }
 
+/// Keeps copied pages to paste and marks the Mac's clipboard, so that they are
+/// the latest thing copied. Pages it could not mark are not kept.
+fn keep_copied(bytes: Vec<u8>, count: usize) -> Result<Arc<Vec<u8>>, String> {
+    let keep = |pages| {
+        let mut kept = CLIPBOARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::replace(&mut *kept, pages)
+    };
+    let bytes = Arc::new(bytes);
+    // First, so that the mark never stands for the pages copied before.
+    let before = keep(Some((bytes.clone(), count)));
+    if !prev_store::paths::ISOLATED_FOR_TESTS
+        && let Err(error) = crate::paste::mark_pages()
+    {
+        keep(before);
+        return Err(error);
+    }
+    Ok(bytes)
+}
+
 /// Whether pages were copied in this run of prev.
 pub(super) fn has_copied_pages() -> bool {
     clipboard().is_some()
@@ -54,6 +75,7 @@ const REORDER_THRESHOLD: f32 = 18.0;
 #[derive(Debug, Clone)]
 pub struct ThumbnailDrag {
     pages: Vec<usize>,
+    order: PageOrder,
     /// Pointer position in the fixed sidebar viewport where the press began,
     /// once known. Keeping this outside the scrolling list prevents automatic
     /// scrolling under a stationary cursor from looking like a drag.
@@ -71,10 +93,12 @@ pub struct ThumbnailDrag {
 
 #[derive(Debug, Clone)]
 pub struct ExportDialog {
+    /// The pages chosen when it opened, whatever is in view since.
+    pages: Vec<usize>,
     format: Format,
     dpi: f32,
     quality: u8,
-    /// Only the pages selected in the sidebar.
+    /// Only `pages`, not the whole document.
     pub(super) selected_only: bool,
     reduce: bool,
     marks: Marks,

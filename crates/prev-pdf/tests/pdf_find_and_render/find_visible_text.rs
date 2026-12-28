@@ -50,20 +50,20 @@ fn top_of(baseline: f32) -> f32 {
 fn hidden_covered_clipped_and_transparent_text_visibility() {
     // 1. Heading painted over with background is skipped; covering heading & visible body stay.
     let covered = page_pdf(
-        b"0 0 0 rg BT /F1 10 Tf 60 750 Td (Question 7 \\(cont.\\). Describe glycogenesis and glycogenolysis.) Tj ET\n\
+        b"0 0 0 rg BT /F1 10 Tf 60 750 Td (Stop 7 \\(cont.\\). Describe lowtide and lowtidemark.) Tj ET\n\
           1 1 1 rg 40 700 532 72 re f\n\
-          0 0 0 rg BT /F1 24 Tf 60 740 Td (Question 7) Tj ET\n\
-          BT /F1 12 Tf 60 650 Td (Describe the processes of glycogenesis and glycogenolysis.) Tj ET\n",
+          0 0 0 rg BT /F1 24 Tf 60 740 Td (Stop 7) Tj ET\n\
+          BT /F1 12 Tf 60 650 Td (Describe lowtide and lowtidemark.) Tj ET\n",
         "",
         vec![],
     );
-    let hits = found(&covered, "glycogen");
+    let hits = found(&covered, "lowtide");
     assert_eq!(hits.len(), 2, "{hits:?}");
     assert!(
         hits.iter()
             .all(|h| h.y0 > top_of(665.0) && h.y1 < top_of(640.0))
     );
-    assert_eq!(found(&covered, "Question 7").len(), 1);
+    assert_eq!(found(&covered, "Stop 7").len(), 1);
 
     // 2. Same-colour, clipped, curved-card-covered, and transparent/invisible-over-picture rules.
     let with_pic = |tail: &[u8]| [PICTURE, tail].concat();
@@ -345,4 +345,44 @@ fn text_hidden_after_a_figure_with_its_own_colors_stays_hidden() {
     let hits = found(pdf.as_bytes(), "enzyme");
     assert_eq!(hits.len(), 1, "{hits:?}");
     assert!(hits[0].y0 > top_of(665.));
+}
+
+/// `contents` with these words to be read in its place.
+fn tagged(words: &str, contents: &[u8]) -> Vec<u8> {
+    let mut hex = String::from("FEFF");
+    hex.extend(words.encode_utf16().map(|unit| format!("{unit:04X}")));
+    let open = format!("/Span << /ActualText <{hex}> >> BDC\n");
+    [open.as_bytes(), contents, b" EMC\n"].concat()
+}
+
+fn text_of(content: &[u8]) -> String {
+    let pdf = page_pdf(content, "", vec![]);
+    let (_dir, document) = crate::harness::open_doc(&pdf);
+    crate::harness::page_text(&*document.display(0).unwrap())
+}
+
+#[test]
+fn words_around_other_tagged_words_are_read_once() {
+    let inner = tagged("inside", b"BT /F1 12 Tf 200 650 Td (y) Tj ET");
+    let outer = [b"BT /F1 12 Tf 60 650 Td (x) Tj ET\n", &inner[..]].concat();
+    let text = text_of(&tagged("around", &outer));
+    assert_eq!(text.matches("around").count(), 1, "{text}");
+    assert_eq!(text.matches("inside").count(), 1, "{text}");
+}
+
+#[test]
+fn tagged_words_that_differ_inside_are_read_as_tagged() {
+    for (drawn, words) in [
+        ("a?z", "a\u{e9}\u{e9}z"),
+        ("ab?", "abc"),
+        ("ab??yz", "ab\u{17d2}\u{1780}yz"),
+        ("?bc", "\u{e9}bc"),
+        ("a???z", "aqz"),
+        ("same", "same"),
+        ("a?", "a"),
+        ("?????", "\u{1f600}\u{1f601}"),
+    ] {
+        let line = format!("BT /F1 12 Tf 60 650 Td ({drawn}) Tj ET");
+        assert_eq!(text_of(&tagged(words, line.as_bytes())), words, "{drawn}");
+    }
 }

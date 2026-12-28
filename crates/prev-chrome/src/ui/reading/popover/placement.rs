@@ -122,3 +122,38 @@ pub(super) fn stacked_bridge(anchor: Rectangle, child: Rectangle) -> Option<Rect
         height: bottom - top,
     })
 }
+
+pub(super) fn below_or_above(anchor: Rectangle, height: &mut f32, window: f32) -> f32 {
+    let top = super::super::document::HEIGHT;
+    let below = (anchor.y + anchor.height + POPOVER_BAR_GAP).max(top);
+    let above = anchor.y - POPOVER_BAR_GAP;
+    let room_below = (window - below).max(0.);
+    let room_above = (above - top).max(0.);
+    if *height <= room_below || room_below >= room_above {
+        *height = height.min(room_below);
+        below
+    } else {
+        *height = height.min(room_above);
+        above - *height
+    }
+}
+
+#[test]
+fn folder_context_clears_the_reading_bar_and_keeps_fitting_menus_in_place() {
+    let anchor = |y| Rectangle {
+        x: 8.,
+        y,
+        width: 30.,
+        height: 120.,
+    };
+    for window in [700., 320.] {
+        let mut height = 300.;
+        let y = below_or_above(anchor(window / 2. - 60.), &mut height, window);
+        assert!(height > 0. && y + height <= window);
+        assert!(y >= 54., "{window}: {y}");
+    }
+    let mut height = 200.;
+    assert_eq!(below_or_above(anchor(80.), &mut height, 700.), 206.);
+    assert_eq!(below_or_above(anchor(530.), &mut height, 700.), 324.);
+    assert_eq!(height, 200.);
+}

@@ -1,7 +1,14 @@
 use super::*;
 
-fn caption(description: &str, keywords: &str) -> (Option<String>, Vec<String>) {
+fn caption(
+    description: &str,
+    keywords: &str,
+    original: &[String],
+) -> (Option<String>, Vec<String>) {
     let description = Some(description.trim().to_owned()).filter(|text| !text.is_empty());
+    if keywords == original.join(", ") {
+        return (description, original.to_vec());
+    }
     let keywords = keywords
         .split(',')
         .map(str::trim)
@@ -87,12 +94,15 @@ impl ImageWindow {
             Message::OpenReadingAssistant
             | Message::OpenSettings
             | Message::StartScreen
+            | Message::PasteFiles(_)
             | Message::Side(_)
             | Message::AskTrash
             | Message::OpenFileRequest(_)
+            | Message::OpenDropped(..)
             | Message::SharePrepared(..)
             | Message::BarPressed
             | Message::ExportTarget(Ok(None)) => Task::none(),
+            Message::PastePicture(photo, picture) => self.paste_picture(&photo, picture),
             Message::Loaded(index, load, result) => self.on_loaded(index, load, result),
             Message::EarlyAllocated(index, load, allocation) => {
                 if let Some(item) = self.items.get_mut(index)
@@ -368,38 +378,11 @@ impl ImageWindow {
             Message::MarkupSlow(index) => self.markup_is_slow(index),
             Message::MarkupShown(index) => self.show_markup(index),
             Message::Markup(index, message) => self.markup_message(index, message),
-            Message::MarkupExported(index, edits, generation, result) => {
-                self.markup_exported(index, edits, generation, result)
+            Message::MarkupExported(index, marks, generation, result) => {
+                self.markup_exported(index, marks, generation, result)
             }
             Message::Close(choice) => self.close_choice(choice),
-            Message::Unsaved(choice) => {
-                self.unsaved_prompt = false;
-                match choice {
-                    pdf_window::UnsavedChoice::Cancel => Task::none(),
-                    pdf_window::UnsavedChoice::Discard => {
-                        self.discarded = true;
-                        self.closing = true;
-                        Task::none()
-                    }
-                    pdf_window::UnsavedChoice::Export => {
-                        let first = self
-                            .unsaved()
-                            .next()
-                            .map(|(index, _, _)| index)
-                            .or_else(|| self.unwritable_edits());
-                        match first {
-                            Some(index) => {
-                                let select = self.select(index);
-                                if self.current != index {
-                                    return select;
-                                }
-                                Task::batch([select, self.export()])
-                            }
-                            None => Task::none(),
-                        }
-                    }
-                }
-            }
+            Message::Unsaved(choice) => self.unsaved_choice(choice),
             Message::SidebarPressed(index) => self.sidebar_pressed(index),
             Message::SidebarMoved(point) => {
                 self.sidebar_moved(point);
@@ -566,7 +549,7 @@ impl ImageWindow {
             | Message::CancelRevert => self.update_chrome(message),
             Message::ImageNamed(_)
             | Message::ImageRename
-            | Message::ImageRenamed(_, _, _)
+            | Message::ImageRenamed(..)
             | Message::RevealFile
             | Message::FilmstripReveal(_) => self.update_name(message),
             Message::Share => {
@@ -598,10 +581,17 @@ impl ImageWindow {
                 Task::none()
             }
             Message::InspectorLoaded(index, details, writable_xmp, versions) => {
-                if index == self.current
-                    && !self.has_unsaved_metadata()
-                    && self.metadata_running == 0
-                {
+                if index == self.current && self.metadata_running == 0 {
+                    if self.has_unsaved_metadata()
+                        && let Some(inspector) = &mut self.inspector
+                    {
+                        inspector.details.fields = details.fields;
+                        inspector.details.location = details.location;
+                        inspector.details.unsure = details.unsure;
+                        inspector.versions = versions;
+                        inspector.writable_xmp = writable_xmp;
+                        return Task::none();
+                    }
                     self.inspector = Some(Inspector {
                         saving: None,
                         save_failed: false,
@@ -616,7 +606,8 @@ impl ImageWindow {
                 Task::none()
             }
             msg @ (Message::KeywordsChanged(_) | Message::DescriptionChanged(_)) => {
-                if self.take_edit_access(self.current)
+                if self.details_take_typing()
+                    && self.take_edit_access(self.current)
                     && let Some(inspector) = &mut self.inspector
                 {
                     inspector.save_failed = false;
@@ -637,7 +628,11 @@ impl ImageWindow {
                 else {
                     return Task::none();
                 };
-                let (description, keywords) = caption(&inspector.description, &inspector.keywords);
+                let (description, keywords) = caption(
+                    &inspector.description,
+                    &inspector.keywords,
+                    &inspector.details.keywords,
+                );
                 let submitted = (inspector.description.clone(), inspector.keywords.clone());
                 let task = self.metadata_edit(move |bytes| {
                     metadata::set_description_and_keywords(bytes, description.as_deref(), &keywords)
@@ -666,7 +661,7 @@ impl ImageWindow {
                     if result.is_ok() {
                         // Acknowledge only what was submitted, preserving later typing.
                         (i.details.description, i.details.keywords) =
-                            caption(&description, &keywords);
+                            caption(&description, &keywords, &i.details.keywords);
                         if i.description == description {
                             i.description = i.details.description.clone().unwrap_or_default();
                         }
@@ -761,11 +756,14 @@ impl ImageWindow {
             Message::ExportTargetFor(index, load, result) => {
                 self.export_picker_open = self.export_picker_open.saturating_sub(1);
                 if index != self.current || self.items[index].load != load {
+                    if matches!(result, Ok(Some(_))) {
+                        self.notice = Some(crate::fl!("image-export-missed"));
+                    }
                     return Task::none();
                 }
                 self.update(Message::ExportTarget(result))
             }
-            Message::ExportTarget(Ok(Some((chosen, _)))) => self.on_export_target(chosen),
+            Message::ExportTarget(Ok(Some(chosen))) => self.on_export_target(chosen),
             Message::ExportFormat(format) => self.on_export_format(format),
             Message::ExportChoose => {
                 if let Some(choice) = &mut self.export_choice {

@@ -114,10 +114,6 @@ fn scroll_thumb_and_page_jumps_keep_visible_images_in_each_layout() {
                 let submitted = viewer
                     .page_preview(page)
                     .is_some_and(|image| viewer.drawn_pictures.borrow().contains(&image.id()));
-                println!(
-                    "layout={name} frame={index} dy={dy} page={} content={submitted}",
-                    page + 1
-                );
                 if !submitted {
                     missing.push((name, index, page + 1));
                 }

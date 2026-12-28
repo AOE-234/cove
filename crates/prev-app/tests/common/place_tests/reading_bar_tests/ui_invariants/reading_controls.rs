@@ -487,7 +487,7 @@ fn ui_invariant_more_groups_short_menus_and_markdown_paper_link() {
                 "Copy Page",
                 "Select All Pages",
                 "Delete Page",
-                "Crop to Selection",
+                "Crop",
                 "Recognize Text",
                 "Apply Redactions…",
             ],

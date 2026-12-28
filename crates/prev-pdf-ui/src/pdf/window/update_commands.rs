@@ -8,10 +8,10 @@ impl PdfWindow {
             Some(redraw) => Task::batch([task, redraw]),
             None => task,
         };
-        let task = if self.revert.is_some() {
-            Task::batch([task, self.list_versions()])
-        } else {
-            task
+        let task = self.once_saved(task);
+        let task = match self.leave_once_arrived() {
+            Some(left) => Task::batch([task, left]),
+            None => task,
         };
         let task = match reference {
             Some(input) => Task::batch([task, self.follow_reference(input)]),
@@ -48,7 +48,7 @@ impl PdfWindow {
         self.pill_copied = false;
     }
 
-    fn acknowledge_save(&mut self, generation: u64, covered: u64) {
+    pub(super) fn acknowledge_save(&mut self, generation: u64, covered: u64) {
         self.saved_bookmark_order(generation);
         self.saved_generation = self.saved_generation.max(generation);
         self.edits_covered_by_save = self.edits_covered_by_save.max(covered);
@@ -91,10 +91,12 @@ impl PdfWindow {
             | Message::Renamed(_)
             | Message::LaserPrefsChanged(_, _, _, _, _)
             | Message::OpenFileRequest(_)
+            | Message::OpenDropped(..)
             | Message::WindowAction(_)
             | Message::WidthMarginsChosen(_)
             | Message::OpenSettings
             | Message::StartScreen
+            | Message::PasteFiles(..)
             | Message::CloseWindow
             | Message::Side(_) => Task::none(),
 
@@ -171,8 +173,7 @@ impl PdfWindow {
                     || (event == Button && (!was_on || !self.laser.options_open))
                 {
                     self.close_overflow();
-                    self.menu = None;
-                    self.color_picker = None;
+                    self.close_tool_menu();
                 }
                 if self
                     .shell
@@ -573,8 +574,10 @@ impl PdfWindow {
                 self.note_actions_open = false;
                 self.clear_notes()
             }
-            Message::ConfirmClearNotes(edits, Ok(notes)) => self.confirm_clear_notes(edits, notes),
-            Message::ConfirmClearNotes(_, Err(error)) => {
+            Message::ConfirmClearNotes(generation, edits, Ok(notes)) => {
+                self.confirm_clear_notes(generation, edits, notes)
+            }
+            Message::ConfirmClearNotes(_, _, Err(error)) => {
                 self.notice = Some(error);
                 Task::none()
             }
@@ -610,21 +613,11 @@ impl PdfWindow {
                 Task::none()
             }
             Message::BookmarkTitleLoaded(page, request, title) => {
-                if self
-                    .bookmarks
-                    .borrow()
-                    .titles
-                    .get(&page)
-                    .is_some_and(|t| t.is(&request))
-                {
-                    self.bookmarks.borrow_mut().titles.remove(&page);
-                    self.rename_bookmark(page, &title, true);
-                }
-                Task::none()
+                self.bookmark_title_read(page, &request, &title)
             }
             Message::Print if !self.print_available() => Task::none(),
             Message::Print => self.print(),
-            Message::PrintReady(Ok(file)) => {
+            Message::PrintReady(Ok(file), _printing) => {
                 let title = self
                     .path
                     .file_name()
@@ -640,18 +633,20 @@ impl PdfWindow {
                 )
             }
             Message::AutosaveDue(generation) => self.autosave(generation),
-            Message::PastedOnPage(page, point, edits, result) => {
+            Message::PastedOnPage(at, edits, result) => {
                 if self.rename_in_progress()
                     || !self.viewer().is_some_and(|v| {
-                        v.edits_sent() == edits
+                        at.order.still_in(v)
+                            && v.edits_sent() == edits
                             && !v.page_change_pending()
-                            && page < v.page_count()
                             && v.edit.text.is_none()
                             && v.edit.field.is_none()
                     })
                 {
+                    self.notice = Some(crate::fl!("pdf-paste-refused"));
                     return Task::none();
                 }
+                let drag_ui::ImageDrop { page, point, .. } = at;
                 match result {
                     Ok(clip @ (crate::paste::Clip::Image(_) | crate::paste::Clip::Text(_))) => self
                         .viewer_update(PdfMessage::Editing(EditMessage::PasteOnPage {
@@ -665,35 +660,32 @@ impl PdfWindow {
                     }
                 }
             }
-            Message::ImageStamp(page, edits, result) => {
+            Message::ImageStamp(at, edits, result) => {
                 if self.blocks_shortcut_input()
                     || self.page_commands_wait()
                     || !self.viewer().is_some_and(|v| {
-                        v.current == page && v.edits_sent() == edits && !v.page_change_pending()
+                        at.order.still_in(v) && v.current == at.page && v.edits_sent() == edits
                     })
                 {
+                    self.notice = Some(crate::fl!("pdf-paste-refused"));
                     return Task::none();
                 }
-                if let Ok(crate::paste::Clip::Image(image)) = result {
-                    self.pasted(Ok(crate::paste::Clip::Image(image)))
+                if let Ok(crate::paste::Clip::Image(image)) = result
+                    && let Some(place) = self.paste_place()
+                {
+                    self.pasted(place, Ok(crate::paste::Clip::Image(image)))
                 } else {
                     self.notice = Some("Copy an image first to paste it as a stamp.".into());
                     Task::none()
                 }
             }
-            Message::Pasted(result) => self.pasted(result),
-            Message::AreaDragReady(result) => self.area_drag_ready(result),
+            Message::Pasted(place, result) => self.pasted(place, result),
+            Message::AreaDragReady(ticket, result) => self.area_drag_ready(ticket, result),
             Message::PagesDragReady(pages, result) => {
                 self.pages_drag_ready(pages, result, &iced::Theme::Light)
             }
             Message::DroppedImage(image, at) => self.dropped_image(image, at),
-            Message::PastedText(Some(text)) if !text.trim().is_empty() => {
-                self.viewer_update(PdfMessage::Editing(EditMessage::PasteText(text, None)))
-            }
-            Message::PastedText(_) => {
-                self.notice = Some(crate::fl!("pdf-nothing-to-paste"));
-                Task::none()
-            }
+            Message::PastedText(place, text) => self.text_pasted(&place, text),
             Message::Saved(generation, covered, result) => {
                 self.saves_running = self.saves_running.saturating_sub(1);
                 match result {
@@ -705,6 +697,7 @@ impl PdfWindow {
                             self.last_known_stamp = handle.last_stamp();
                         }
                     }
+                    Err(_) if self.half_redacted() => {}
                     Err(notice) => {
                         self.pending_redaction_notice = None;
                         if !self.save_failed || self.notice.is_none() {
@@ -802,14 +795,7 @@ impl PdfWindow {
                 }
                 Task::none()
             }
-            Message::Edit(_)
-                if self.rename_in_progress()
-                    || self.redact_confirm.is_some()
-                    || self.redact_confirm_pending.is_some()
-                    || self.revert.is_some() =>
-            {
-                Task::none()
-            }
+            Message::Edit(_) if self.refuses_edits() => Task::none(),
             Message::OpenColorPicker(..)
             | Message::ColorPickerAction(_)
             | Message::ColorEyedropperPicked(_)
@@ -853,8 +839,11 @@ impl PdfWindow {
             | Message::SaveSignature
             | Message::SignatureSaved(_)
             | Message::CancelSignature => self.markup_update(message),
+            Message::InsertChosen(_) if self.rename_in_progress() => {
+                self.notice = Some(crate::fl!("pages-insert-busy"));
+                Task::none()
+            }
             Message::PageAction(_)
-            | Message::InsertChosen(_)
             | Message::ApplyRedactions
             | Message::ApplyConfirmedRedactions(_)
                 if self.rename_in_progress() =>
@@ -873,10 +862,17 @@ impl PdfWindow {
             }
             Message::InsertRead(id, _) if self.rename_in_progress() => {
                 self.cancel_pending_insert(id);
-                self.notice = Some(crate::fl!("pages-insert-cancelled"));
+                self.notice = Some(crate::fl!("pages-insert-busy"));
                 Task::none()
             }
             Message::InsertRead(id, result) => self.insert_read(id, result),
+            Message::NothingToInsert(kept) => {
+                match kept {
+                    Some(id) => self.cancel_pending_insert(id),
+                    None => self.notice = Some(crate::fl!("pages-insert-busy")),
+                }
+                Task::none()
+            }
             Message::ThumbnailPressed(page) => self.thumbnail_pressed(page),
             Message::ThumbnailsMoved(point) => {
                 self.thumbnails_moved(point);
@@ -921,20 +917,25 @@ impl PdfWindow {
             Message::ApplyConfirmedRedactions(ticket) => self.apply_confirmed_redactions(ticket),
             Message::Revert(message) => self.revert_update(message),
             Message::Unsaved(choice) => self.unsaved_choice(choice),
-            Message::AnnotationRendered(result, gap, source, moving) => {
+            Message::ArrivalLate => self.arrival_late(),
+            Message::AnswerLate(go_on) => self.answer_late(go_on),
+            Message::AnnotationRendered(result, gap, source, moving, _arrival) => {
                 self.annotation_rendered(result, gap, source, moving)
             }
             Message::SidebarSaved(source) => self.finish_sidebar_move(&source),
             Message::ToggleInspector => self.toggle_inspector(),
-            Message::MetadataLoaded(metadata) => {
-                if let Some(inspector) = self.inspector.as_mut() {
+            Message::MetadataLoaded(generation, metadata) => {
+                if generation == self.viewer_generation
+                    && let Some(inspector) = self.inspector.as_mut()
+                {
                     *inspector = Some(metadata);
                 }
                 Task::none()
             }
-            Message::PrintReady(Err(error))
-            | Message::PrintFinished(Err(error))
-            | Message::OpenUriFinished(Err(error)) => {
+            Message::PrintReady(Err(error), _printing) => {
+                self.update(Message::PrintFinished(Err(error)))
+            }
+            Message::PrintFinished(Err(error)) | Message::OpenUriFinished(Err(error)) => {
                 if !self.save_failed && !self.insert_failed && self.lasting_notice.is_none() {
                     self.notice = Some(error);
                 }

@@ -122,7 +122,7 @@ fz_load_html_font(fz_context *ctx, fz_html_font_set *set,
 	{
 		font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
 		fz_try(ctx)
-			fz_add_html_font_face(ctx, set, family, is_bold, is_italic, 0, "<builtin>", font);
+			fz_add_html_font_face(ctx, set, family, is_bold, is_italic, is_small_caps, "<builtin>", font);
 		fz_always(ctx)
 			fz_drop_font(ctx, font);
 		fz_catch(ctx)
@@ -135,7 +135,7 @@ fz_load_html_font(fz_context *ctx, fz_html_font_set *set,
 		if (font)
 		{
 			fz_try(ctx)
-				fz_add_html_font_face(ctx, set, family, is_bold, is_italic, 0, "<system>", font);
+				fz_add_html_font_face(ctx, set, family, is_bold, is_italic, is_small_caps, "<system>", font);
 			fz_always(ctx)
 				fz_drop_font(ctx, font);
 			fz_catch(ctx)

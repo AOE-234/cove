@@ -39,13 +39,18 @@ fn image_block(encoded: &str) -> Value {
     json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":encoded}})
 }
 
+/// This provider refuses a whole conversation over one text that is empty or blank.
+fn text_block(text: &str) -> Option<Value> {
+    (!text.trim().is_empty()).then(|| json!({"type":"text","text":text}))
+}
+
 fn result(block: &ResultBlock) -> Value {
     let content: Vec<_> = block
         .content
         .iter()
-        .map(|p| match p {
-            Content::Text(text) => json!({"type":"text","text":text}),
-            Content::Png(bytes) => image_block(bytes),
+        .filter_map(|p| match p {
+            Content::Text(text) => text_block(text),
+            Content::Png(bytes) => Some(image_block(bytes)),
         })
         .collect();
     json!({"type":"tool_result","tool_use_id":block.call.id,"is_error":block.failed,"content":content})
@@ -54,23 +59,23 @@ fn result(block: &ResultBlock) -> Value {
 pub(super) fn request(chat: &Conversation, history: &[Message]) -> (String, Value) {
     let messages: Vec<_> = history
         .iter()
-        .map(|message| match message {
+        .filter_map(|message| match message {
             Message::User(text, images) if images.is_empty() => {
-                json!({"role":"user","content":text})
+                Some(json!({"role":"user","content":text}))
             }
             Message::User(text, images) => {
                 let mut content = vec![json!({"type":"text","text":text})];
                 content.extend(images.iter().map(|png| image_block(png)));
-                json!({"role":"user","content":content})
+                Some(json!({"role":"user","content":content}))
             }
-            Message::Results(results) => {
-                json!({"role":"user","content":results.iter().map(result).collect::<Vec<_>>()})
-            }
+            Message::Results(results) => Some(
+                json!({"role":"user","content":results.iter().map(result).collect::<Vec<_>>()}),
+            ),
             Message::Assistant(parts) => {
                 let content: Vec<_> = parts
                     .iter()
                     .filter_map(|p| match p {
-                        Part::Text(text) => Some(json!({"type":"text","text":text})),
+                        Part::Text(text) => text_block(text),
                         Part::Signed(v) => Some(v.clone()),
                         Part::Call(c) => {
                             Some(json!({"type":"tool_use","id":c.id,"name":c.name,"input":c.args}))
@@ -78,7 +83,7 @@ pub(super) fn request(chat: &Conversation, history: &[Message]) -> (String, Valu
                         Part::Reasoning(_) => None,
                     })
                     .collect();
-                json!({"role":"assistant","content":content})
+                (!content.is_empty()).then(|| json!({"role":"assistant","content":content}))
             }
         })
         .collect();

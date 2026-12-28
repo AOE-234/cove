@@ -3,7 +3,8 @@
 use crate::common::{assemble_pdf, stream_object};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use futures::executor::block_on;
 use prev_pdf::annotation::{Annotation, Kind, Removed, new_id};
@@ -238,6 +239,75 @@ pub fn export_handle(handle: &DocumentHandle, options: ExportOptions, target: &P
         Box::new(move |bytes| std::fs::write(&dest, bytes).map_err(|e| e.to_string())),
     )))
     .unwrap();
+}
+
+pub fn in_time<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || done.send(work()));
+    wait.recv_timeout(Duration::from_secs(30))
+        .expect("ends in time")
+}
+
+#[allow(unsafe_code, reason = "Asks macOS how much memory was in use")]
+pub fn most_memory_so_far() -> i64 {
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32;
+    }
+    let mut usage = [0; 18];
+    // SAFETY: macOS writes 18 numbers of 64 bits. The fifth is the most memory.
+    assert_eq!(unsafe { getrusage(0, &raw mut usage) }, 0);
+    usage[4]
+}
+
+/// How many MB `show` takes for each file, in a process of its own: macOS takes its
+/// time to free what the one before held. `test` is the test that calls this.
+pub fn megabytes_for(
+    test: &str,
+    files: impl FnOnce() -> Vec<Vec<u8>>,
+    show: fn(usize, &[u8]),
+) -> Vec<i64> {
+    if let Ok(file) = std::env::var("SHOW_FILE") {
+        let bytes = std::fs::read(&file).unwrap();
+        let which = std::env::var("SHOW_WHICH").unwrap().parse().unwrap();
+        // As much stack as Cove's own threads have, for deeply nested files.
+        let show = move || {
+            let before = most_memory_so_far();
+            show(which, &bytes);
+            println!("\nMB {}", (most_memory_so_far() - before) >> 20);
+        };
+        let thread = std::thread::Builder::new().stack_size(16 << 20);
+        thread.spawn(show).unwrap().join().unwrap();
+        return vec![];
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let run = |(which, bytes): (usize, Vec<u8>)| {
+        let file = dir.path().join(which.to_string());
+        std::fs::write(&file, bytes).unwrap();
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("SHOW_FILE", &file)
+            .env("SHOW_WHICH", which.to_string())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        let error = String::from_utf8_lossy(&run.stderr);
+        assert!(run.status.success(), "file {which}: {said}{error}");
+        let taken = said.lines().find_map(|line| line.strip_prefix("MB "));
+        taken.unwrap().parse().unwrap()
+    };
+    files().into_iter().enumerate().map(run).collect()
+}
+
+pub fn render_page(bytes: &[u8], width: u32, height: u32) -> Vec<[u8; 4]> {
+    let (_dir, document) = open_doc(bytes);
+    let area = PixelRect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let drawn = document.display(0).unwrap().render(1.0, area).unwrap();
+    drawn.pixels.as_chunks().0.to_vec()
 }
 
 pub fn render_pixel(display: &dyn PageDisplay, x: i32, y: i32) -> [u8; 4] {

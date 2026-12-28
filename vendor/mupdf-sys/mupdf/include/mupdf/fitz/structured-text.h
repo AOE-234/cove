@@ -845,56 +845,6 @@ fz_new_stext_device_for_page(fz_context *ctx, fz_stext_page *stext_page, const f
 
 
 /**
-	Create a device to OCR the text on the page.
-
-	Renders the page internally to a bitmap that is then OCRd. Text
-	is then forwarded onto the target device.
-
-	target: The target device to receive the OCRd text.
-
-	ctm: The transform to apply to the mediabox to get the size for
-	the rendered page image. Also used to calculate the resolution
-	for the page image. In general, this will be the same as the CTM
-	that you pass to fz_run_page (or fz_run_display_list) to feed
-	this device.
-
-	mediabox: The mediabox (in points). Combined with the CTM to get
-	the bounds of the pixmap used internally for the rendered page
-	image.
-
-	with_list: If with_list is false, then all non-text operations
-	are forwarded instantly to the target device. This results in
-	the target device seeing all NON-text operations, followed by
-	all the text operations (derived from OCR).
-
-	If with_list is true, then all the marking operations are
-	collated into a display list which is then replayed to the
-	target device at the end.
-
-	language: NULL (for "eng"), or a pointer to a string to describe
-	the languages/scripts that should be used for OCR (e.g.
-	"eng,ara").
-
-	datadir: NULL (for ""), or a pointer to a path string otherwise
-	provided to Tesseract in the TESSDATA_PREFIX environment variable.
-
-	progress: NULL, or function to be called periodically to indicate
-	progress. Return 0 to continue, or 1 to cancel. progress_arg is
-	returned as the void *. The int is a value between 0 and 100 to
-	indicate progress.
-
-	progress_arg: A void * value to be parrotted back to the progress
-	function.
-*/
-fz_device *fz_new_ocr_device(fz_context *ctx, fz_device *target, fz_matrix ctm, fz_rect mediabox, int with_list, const char *language,
-			const char *datadir, int (*progress)(fz_context *, void *, int), void *progress_arg);
-
-fz_device *fz_new_ocr_device_with_options(fz_context *ctx, fz_device *target, fz_matrix ctm, fz_rect mediabox, int with_list, const char *language,
-			const char *datadir, int (*progress)(fz_context *, void *, int), void *progress_arg, const char *options);
-
-fz_document *fz_open_reflowed_document(fz_context *ctx, fz_document *underdoc, const fz_stext_options *opts);
-
-/**
 	Simple function to return if a given unicode char is equivalent to a space.
 */
 int fz_is_unicode_space_equivalent(int c);
@@ -1161,20 +1111,6 @@ int fz_stext_page_block_iterator_eod(fz_stext_page_block_iterator pos);
 	of the stext page.
 */
 int fz_stext_page_block_iterator_eod_dfs(fz_stext_page_block_iterator pos);
-
-/*
-	Update a given stext page so that the contents within it that fall
-	within the given rectangle are contained within a structure tag of the
-	given classification.
-
-	The code tries not to change the ordering of content as seen from
-	a depth first traversal as it does this.
-
-	This is an experimental interface. It may be updated or removed in
-	future with no warning!
-*/
-void
-fz_classify_stext_rect(fz_context *ctx, fz_stext_page *page, fz_structure classification, fz_rect rect);
 
 /*
 	Remove any prefix of large white rectangular vectors that (almost)

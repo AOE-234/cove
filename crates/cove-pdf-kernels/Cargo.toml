@@ -1,0 +1,19 @@
+[package]
+name = "cove-pdf-kernels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Draws the parts of a PDF page (ISO 32000) that cost an ordinary renderer the most: calculator functions, shadings, recursive forms and patterns, analytic vectors, streamed images."
+
+# Not the workspace's lints, which allow no unsafe code: the compiled calculator
+# functions and the edge sweep need a little.
+[lints.clippy]
+# `!(a < b)` is meant: it also refuses numbers that are not numbers.
+neg_cmp_op_on_partial_ord = "allow"
+needless_range_loop = "allow"
+result_unit_err = "allow"
+should_implement_trait = "allow"
+type_complexity = "allow"

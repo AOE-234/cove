@@ -41,6 +41,33 @@ impl PdfWindow {
         self.notes_current_at = Some(edits);
     }
 
+    /// Each card keeps naming its own note until the list is read again.
+    pub(in crate::pdf::window) fn renumber_notes(
+        &mut self,
+        new_of: &std::collections::HashMap<usize, usize>,
+    ) {
+        for (page, notes) in std::mem::take(&mut self.notes) {
+            match new_of.get(&page) {
+                Some(&page) => self.notes.push((page, notes)),
+                None => self.redaction_marks -= redactions(&notes),
+            }
+        }
+        self.notes.sort_unstable_by_key(|(page, _)| *page);
+        self.expanded_notes = std::mem::take(&mut self.expanded_notes)
+            .into_iter()
+            .filter_map(|(page, id)| Some((*new_of.get(&page)?, id)))
+            .collect();
+        self.note_color_strip = self
+            .note_color_strip
+            .take()
+            .and_then(|(page, id)| Some((*new_of.get(&page)?, id)));
+        self.note_custom_picker = self
+            .note_custom_picker
+            .take()
+            .and_then(|(page, id, state)| Some((*new_of.get(&page)?, id, state)));
+        self.results.note_heights.take();
+    }
+
     /// Patch a complete, consecutive snapshot. With a gap, a page command
     /// or a shared history, ask the worker for the complete list as usual.
     pub(in crate::pdf::window) fn notes_after_edit(
@@ -88,9 +115,7 @@ impl PdfWindow {
         let State::Ready(viewer) = &self.state else {
             return Task::none();
         };
-        // Listing every page's annotations can be slow, so only while
-        // something shows them: the notes sidebar, the markup bar with
-        // its count of redaction marks, or the Page Tools submenu.
+        // Scan all pages only for visible notes or redaction counts.
         if self.sidebar != Some(Sidebar::Notes)
             && !self.markup_bar
             && self.export_dialog.is_none()
@@ -532,7 +557,15 @@ pub(in crate::pdf::window) fn note_entry<'a>(
     let title = crate::pdf::viewer::editing::note_title(annotation);
     let titled = !title.is_empty();
     let marker: Element<'a, Message> = if annotation.kind == Kind::Note {
-        let pin_rgb = note_pin_color(annotation);
+        let picker_state = window
+            .note_custom_picker
+            .as_ref()
+            .filter(|(p, nid, _)| *p == page && nid == &id)
+            .map(|(_, _, s)| s);
+        let pin_rgb = picker_state.map_or_else(
+            || note_pin_color(annotation),
+            |picker| Rgb::from_channels(picker.rgb()),
+        );
         let pin = crate::pdf::overlay::note_glyph(pin_rgb);
         if mode == NoteCardMode::Ghost {
             pin
@@ -541,11 +574,6 @@ pub(in crate::pdf::window) fn note_entry<'a>(
                 .note_color_strip
                 .as_ref()
                 .is_some_and(|(p, nid)| *p == page && nid == &id);
-            let picker_state = window
-                .note_custom_picker
-                .as_ref()
-                .filter(|(p, nid, _)| *p == page && nid == &id)
-                .map(|(_, _, s)| s);
             let dot_btn = bar::hover(
                 iced::widget::button(container(pin).center_x(20).center_y(20))
                     .width(20)

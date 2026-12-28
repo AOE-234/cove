@@ -68,6 +68,13 @@ opt-level = 3
 [profile.test.package.prev-sharpen]
 opt-level = 3
 
+# The same goes for the drawing kernels.
+[profile.dev.package.cove-pdf-kernels]
+opt-level = 3
+
+[profile.test.package.cove-pdf-kernels]
+opt-level = 3
+
 [profile.release]
 # The whole program at once: 11% smaller than "thin", and no slower at anything
 # measured (22 Dec 2026).
@@ -175,5 +182,11 @@ iced_wgpu = { path = "vendor/iced_wgpu" }
 # its vendor/PATCHES.md.
 iced_graphics = { path = "vendor/scramble-ui/vendor/iced_graphics" }
 iced_widget = { path = "vendor/scramble-ui/vendor/iced_widget" }
+# Drawings and their styles, with limits on what one may ask for.
+usvg = { path = "vendor/usvg" }
+resvg = { path = "vendor/resvg" }
+simplecss = { path = "vendor/simplecss" }
+# Text that changes direction at a hidden separator, and endless syllables.
+cosmic-text = { path = "vendor/cosmic-text" }
 # AppKit event and input patches. See vendor/PATCHES.md.
 winit = { path = "vendor/winit" }

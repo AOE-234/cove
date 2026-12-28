@@ -4,12 +4,38 @@ use prev_chrome::page_area::{margin_scale, markdown as margins};
 
 /// Give the scroller a full pane as its minimum height so short pages
 /// center inside it and the scroll and pointer coordinates stay pane-relative.
-struct Pane<'a>(Element<'a, Message>);
+struct Pane<'a>(Element<'a, Message>, &'a laser::InsideBars);
 
 impl iced::advanced::Widget<Message, Theme, iced::Renderer> for Pane<'_> {
     prev_chrome::delegate_widget!(self.0, Message =>
-        children, diff, size, size_hint, operate, update, mouse_interaction, draw, overlay
+        children, diff, size, size_hint, operate, update, mouse_interaction, overlay
     );
+
+    fn draw(
+        &self,
+        tree: &iced::advanced::widget::Tree,
+        renderer: &mut iced::Renderer,
+        theme: &Theme,
+        style: &iced::advanced::renderer::Style,
+        layout: iced::advanced::Layout<'_>,
+        cursor: iced::mouse::Cursor,
+        viewport: &iced::Rectangle,
+    ) {
+        let Some(shown) = layout.bounds().intersection(viewport) else {
+            return;
+        };
+        laser::place_inside(self.1, shown.position(), || {
+            self.0.as_widget().draw(
+                &tree.children[0],
+                renderer,
+                theme,
+                style,
+                layout,
+                cursor,
+                viewport,
+            );
+        });
+    }
 
     fn layout(
         &mut self,
@@ -304,6 +330,7 @@ impl MarkdownWindow {
         centered: bool,
     ) -> Element<'a, Message> {
         let scale = margin_scale(self.zoom());
+        let document = self.with_front(document);
         let mut page =
             container(container(document).max_width(width).width(Fill)).padding(Padding {
                 top: margins::TOP * scale,
@@ -362,7 +389,7 @@ impl MarkdownWindow {
             reading_scroll::decorate(scroll_view, reading_scroll::Kind::Page)
         };
         let scroll_view = laser::note_bars(
-            Element::new(Pane(scroll_view)),
+            Element::new(Pane(scroll_view, &self.laser.inside)),
             laser::READING,
             &self.main_bars,
         );
@@ -413,7 +440,7 @@ impl MarkdownWindow {
             .width(Fill)
             .height(Fill)
             .into();
-        container(Element::new(Pane(split_scroll)))
+        container(Element::new(Pane(split_scroll, &self.laser.inside)))
             .width(Fill)
             .height(Fill)
             .style(move |t| self.page_style(t))

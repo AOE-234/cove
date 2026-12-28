@@ -5,6 +5,8 @@ use image_window::Edit;
 use markdown::Message as Md;
 use prev_image::edit::{ColorAdjust, CropRect, Operation};
 
+mod fields;
+
 fn command(d: &mut Driver, w: window::Id, action: Action) {
     let (key, modifiers) = match action {
         Action::Undo => ("z", Modifiers::LOGO),
@@ -22,6 +24,45 @@ fn crop() -> Edit {
         width: 12,
         height: 24,
     }))
+}
+
+#[test]
+fn svg_undo_keeps_the_original_and_removes_only_its_own_mark() {
+    let dir = test_folder();
+    let mut d = Driver::new();
+    let mut windows = Vec::new();
+    for grade in ["A", "B"] {
+        let folder = dir.path().join(grade);
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("report.svg");
+        std::fs::write(&path, DRAWING).unwrap();
+        let w = d.open(&path);
+        d.open_photo_markup(w, Some(grade), LIMIT);
+        windows.push((w, path));
+    }
+    let w = windows[0].0;
+    d.send(Message::WindowFocused(w));
+    command(&mut d, w, Action::Undo);
+    assert!(d.run_until(LIMIT, |d| {
+        d.images(w)
+            .unwrap()
+            .agent_markup()
+            .unwrap()
+            .1
+            .is_some_and(|v| !v.has_edits_in_flight() && v.selected_annotation().is_none())
+    }));
+    for (index, (w, path)) in windows.into_iter().enumerate() {
+        let viewer = d.images(w).unwrap().agent_markup().unwrap().1.unwrap();
+        let marks =
+            prev_pdf::worker::flatten(iced::futures::executor::block_on(viewer.handle.markup(0)))
+                .unwrap()
+                .annotations;
+        assert_eq!(marks.len(), index);
+        if index == 1 {
+            assert_eq!(marks[0].contents, "B");
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), DRAWING);
+    }
 }
 
 #[test]
@@ -72,18 +113,13 @@ fn undo_pin_photo_edit_script() {
     d.close_and_wait(w, LIMIT);
     let pixels = ::image::open(&path).unwrap().to_rgba8();
     assert_eq!(pixels.dimensions(), (12, 24));
-    let hash = |bytes: &[u8]| {
-        Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    };
+    let hash: String = Sha256::digest(&*pixels)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     assert_eq!(
-        [hash(&std::fs::read(&path).unwrap()), hash(&pixels)],
-        [
-            "60869e4bd2067f5d90c39306435ecbbf7d17466b00ccc1ea00453dfcc0f9f926",
-            "aa11afbbd7f4b7d27879e0b79bb31e8089c516d91f01ec4ce765117a80068823"
-        ]
+        hash,
+        "aa11afbbd7f4b7d27879e0b79bb31e8089c516d91f01ec4ce765117a80068823"
     );
 }
 

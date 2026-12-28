@@ -379,7 +379,7 @@ fn thumbnail_reorder_intent_escape_and_sidebar_photo_and_overlay_drops() {
             Action::Copy,
             control,
         );
-        assert!(acc && others.is_empty() && w.insert_at == Some(gap));
+        assert!(acc && others.is_empty() && w.pending_inserts.last().unwrap().gap == Some(gap));
         let read = test_output(task);
         assert!(matches!(read, Message::InsertRead(_, Ok(_))));
         let ins = w.update(read);
@@ -989,12 +989,21 @@ fn left_edge_auto_open_sidebar_scroll_acceleration_and_card_clearing() {
 }
 
 fn pending_image_drop() -> (tempfile::TempDir, PdfWindow, Message) {
+    dropped_on_page_one("grade.png", |image| {
+        ::image::RgbaImage::from_pixel(20, 20, ::image::Rgba([255, 0, 0, 255]))
+            .save(image)
+            .unwrap();
+    })
+}
+
+/// The file is written once the drop was taken, so nothing read it before.
+fn dropped_on_page_one(
+    name: &str,
+    write: fn(&std::path::Path),
+) -> (tempfile::TempDir, PdfWindow, Message) {
     use crate::pdf::viewer::Zoom;
     let (dir, mut w) = open_form(2);
-    let image = dir.path().join("grade.png");
-    ::image::RgbaImage::from_pixel(20, 20, ::image::Rgba([255, 0, 0, 255]))
-        .save(&image)
-        .unwrap();
+    let file = dir.path().join(name);
     w.markup_bar = true;
     w.sidebar = None;
     w.canvas_bounds.set(iced::Rectangle::new(
@@ -1010,12 +1019,26 @@ fn pending_image_drop() -> (tempfile::TempDir, PdfWindow, Message) {
     let (decode, others, accepted) = w.drop_in_checked(
         x - viewer.view.x,
         y - viewer.view.y,
-        Dropped::Files(vec![image]),
+        Dropped::Files(vec![file.clone()]),
         Action::Copy,
         false,
     );
-    assert!(accepted && others.is_empty());
+    assert!(accepted && others.is_empty() && w.arriving());
+    write(&file);
     (dir, w, test_output(decode))
+}
+
+#[test]
+fn a_file_let_go_on_a_page_that_is_no_picture_is_left_to_open() {
+    let (dir, w, read) =
+        dropped_on_page_one("Notes.md", |file| std::fs::write(file, "Notes").unwrap());
+    let Message::OpenDropped(files, held) = read else {
+        panic!("the app opens it");
+    };
+    assert_eq!(files, [dir.path().join("Notes.md")]);
+    assert!(w.arriving());
+    drop(held);
+    assert!(!w.arriving());
 }
 
 #[test]

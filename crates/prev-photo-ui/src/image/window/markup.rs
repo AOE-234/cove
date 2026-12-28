@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use iced::{Element, Task};
 use prev_image::decode::Frame;
@@ -10,9 +11,10 @@ use prev_pdf::engine::zoom_to_scale;
 use prev_pdf::geometry::PixelRect;
 use prev_pdf::worker::flatten;
 
-use super::dnd::OnOpen;
+use super::dnd::{OnOpen, Waiting};
 use super::{
-    CloseChoice, ImageWindow, ItemState, LatestFrame, Markup, Message, PendingExport, Source,
+    CloseChoice, ImageWindow, ItemState, LatestFrame, MarksExported, Markup, Message,
+    PendingExport, Source,
 };
 use crate::bg::spawn;
 use crate::i18n::Describe;
@@ -67,12 +69,82 @@ pub(super) fn preparing_bar<'a>() -> Element<'a, Message> {
 pub(super) fn wrap(index: usize) -> impl Fn(pdf_window::Message) -> Message + Clone {
     move |message| match message {
         pdf_window::Message::OpenSettings => Message::OpenSettings,
+        pdf_window::Message::PasteFiles(files, ..) => Message::PasteFiles(files),
+        pdf_window::Message::OpenDropped(files, held) => Message::OpenDropped(files, held),
         pdf_window::Message::Reading(control) => Message::Reading(control),
         message => Message::Markup(index, message),
     }
 }
 
+impl super::Item {
+    /// Whether something for this photo's markup is not a mark yet.
+    pub(super) fn arriving(&self) -> bool {
+        (!self.waiting.is_empty() && preparing(self))
+            || (self.markup.as_ref()).is_some_and(|markup| markup.window.arriving())
+    }
+}
+
 impl ImageWindow {
+    pub(super) fn arriving(&self) -> bool {
+        self.arrivals.any() || self.items.iter().any(super::Item::arriving)
+    }
+
+    pub(super) fn arrives_at(&self, index: usize) -> bool {
+        self.items[index].arriving() || (index == self.current && self.arrivals.any())
+    }
+
+    /// Whether a picture of photo `index` would lack something on its way to
+    /// it. A notice says so.
+    pub(super) fn refuses_picture(&mut self, index: usize) -> bool {
+        let refused = self.arrives_at(index);
+        if refused {
+            self.notice = Some(crate::fl!("image-mark-arriving"));
+        }
+        refused
+    }
+
+    /// The window has waited to close for as long as it may. Whether
+    /// something is still on its way, so that Cove asks: about marks that
+    /// closing would lose first.
+    pub fn ask_late_close(&mut self) -> bool {
+        let asks = self.ask_late();
+        if self.marks_at_risk() {
+            self.late_asked = None;
+        }
+        asks
+    }
+
+    fn marks_at_risk(&self) -> bool {
+        let mut markups = self.items.iter().flat_map(|item| &item.markup);
+        markups.any(Markup::at_risk)
+    }
+
+    fn ask_late(&mut self) -> bool {
+        let asks = self.arriving();
+        if asks {
+            self.dismiss_sheets();
+            self.close_prompt = true;
+            self.late_asked = Some(Instant::now());
+        }
+        asks
+    }
+
+    /// Whether the question about what has not arrived can be answered, or
+    /// `None` when it does not show.
+    fn late_question(&self) -> Option<bool> {
+        let asked = self.late_asked.filter(|_| self.close_prompt)?;
+        Some(asked.elapsed() >= component::STANDS)
+    }
+
+    /// Whether the question that shows names what has not arrived, not marks.
+    pub(super) fn names_late(&self) -> bool {
+        !self.marks_at_risk() || (self.late_asked.is_some() && self.arriving())
+    }
+
+    pub fn late_stands(&self) -> bool {
+        self.late_question() == Some(true)
+    }
+
     pub fn step_tool(&self) -> pdf_window::StepTool {
         if let Some(OnOpen::Carry(tool)) = self.items[self.current].on_open {
             return tool;
@@ -123,6 +195,14 @@ impl ImageWindow {
     pub fn agent_markup(&self) -> Option<(usize, Option<&crate::pdf::viewer::PdfViewer>, f32)> {
         let markup = self.markup()?;
         Some((self.current, markup.window.viewer(), markup.scale))
+    }
+
+    /// No key acts on a mark chosen before this page came into use.
+    pub fn choose_nothing(&mut self) {
+        let item = self.items.get_mut(self.current);
+        if let Some(markup) = item.and_then(|item| item.markup.as_mut()) {
+            markup.window.choose_nothing();
+        }
     }
 
     /// Whether the current image's markup bar shows, or will once open.
@@ -195,12 +275,13 @@ impl ImageWindow {
         if !self.decoded() {
             return Task::none();
         }
+        let waits = !self.items[index].waiting.is_empty();
         if let Some(markup) = self.items[index].markup.as_mut() {
             let task = markup
                 .window
                 .update(pdf_window::Message::ToggleMarkupBar)
                 .map(wrap(index));
-            if !markup.window.markup_bar_shown() && !markup.has_content() {
+            if !waits && !markup.window.markup_bar_shown() && !markup.has_content() {
                 // Back to the plain image, as large and at the same spot
                 // as the markup showed it.
                 let scale = markup.scale;
@@ -276,22 +357,22 @@ impl ImageWindow {
         ])
     }
 
-    /// Paste on an image without markup: starts the markup and pastes
-    /// into it once it is open.
-    pub(super) fn paste_into_new_markup(&mut self) -> Task<Message> {
+    /// A paste or a drop on an image whose markup is not open: starts the
+    /// markup unless it is on its way, and goes on it once it is open.
+    pub(super) fn mark_once_open(&mut self, mark: Waiting) -> Task<Message> {
         let index = self.current;
         // Not before prev's own decode of the photo is in.
         if !self.decoded() {
+            self.notice = Some(crate::fl!("image-mark-wait"));
             return Task::none();
         }
-        if self.items[index].markup_starting {
-            self.items[index].on_open = Some(OnOpen::Paste);
-            return Task::none();
-        }
-        let task = self.toggle_markup();
-        let item = &mut self.items[index];
-        if item.markup_starting {
-            item.on_open = Some(OnOpen::Paste);
+        let task = if preparing(&self.items[index]) {
+            Task::none()
+        } else {
+            self.toggle_markup()
+        };
+        if preparing(&self.items[index]) {
+            self.items[index].waiting.push(mark);
         }
         task
     }
@@ -318,11 +399,13 @@ impl ImageWindow {
             return Task::none();
         };
         item.markup_starting = false;
-        if matches!(item.on_open, Some(OnOpen::Carry(_)))
-            && (index != self.current || result.is_err())
-        {
+        if result.is_err() {
             item.on_open = None;
-            if index != self.current {
+            item.waiting.clear();
+        }
+        if index != self.current && matches!(item.on_open, Some(OnOpen::Carry(_))) {
+            item.on_open = None;
+            if item.waiting.is_empty() {
                 return Task::none();
             }
         }
@@ -359,6 +442,7 @@ impl ImageWindow {
         let device = window.set_device_scale(self.device_scale);
         window.set_pointer_inside(self.pointer_inside);
         item.markup = Some(Markup {
+            id: super::next_load(),
             window: Box::new(window),
             file: Some(file),
             scale,
@@ -396,22 +480,30 @@ impl ImageWindow {
         if opened {
             markup.file = None;
             let item = &mut self.items[index];
-            if let Some(on_open) = item.on_open.take()
-                && let Some(markup) = item.markup.as_mut()
-            {
-                let then = match on_open {
-                    OnOpen::Tool(action) => markup.window.shortcut(action),
-                    OnOpen::Carry(tool) => Some(markup.window.carry_tool(tool)),
-                    OnOpen::Paste => markup.window.shortcut(Action::Paste),
-                    OnOpen::Drop(x, y, dropped) => Some(
-                        markup
-                            .window
-                            .drop_in(x, y, dropped, crate::drag::Action::Copy, false)
-                            .0,
-                    ),
-                };
-                if let Some(then) = then {
-                    task = Task::batch([task, then]);
+            let (on_open, waiting) = (item.on_open.take(), std::mem::take(&mut item.waiting));
+            if let Some(markup) = item.markup.as_mut() {
+                let window = &mut markup.window;
+                let missed = window.viewer().is_none() && !waiting.is_empty();
+                let tool = on_open.and_then(|on_open| match on_open {
+                    OnOpen::Tool(action) => window.shortcut(action),
+                    OnOpen::Carry(tool) => Some(window.carry_tool(tool)),
+                });
+                let marks = waiting.into_iter().filter_map(|mark| match mark {
+                    Waiting::Paste => window.shortcut(Action::Paste),
+                    Waiting::Picture(picture) => Some(window.paste_picture(picture)),
+                    Waiting::Drop(x, y, dropped) => {
+                        let copy = crate::drag::Action::Copy;
+                        Some(window.drop_in(x, y, dropped, copy, false).0)
+                    }
+                });
+                task = Task::batch(
+                    [task]
+                        .into_iter()
+                        .chain(tool)
+                        .chain(marks.collect::<Vec<_>>()),
+                );
+                if missed {
+                    self.notice = Some(crate::fl!("image-mark-failed"));
                 }
             }
         }
@@ -514,7 +606,13 @@ impl ImageWindow {
         let commit = commit.map(wrap(index));
         let markup = self.items[index].markup.as_mut()?;
         markup.exporting += 1;
-        let edits = markup.window.edits() + queued;
+        let marks = MarksExported {
+            markup: markup.id,
+            edits: markup.window.edits() + queued,
+            sent: markup.edits_sent(),
+        };
+        // Waited for even if this markup is gone before the file is written.
+        self.exports_running += 1;
         let marked = self.marked_frame(index, frame, crate::fl!("export-stopped"));
         let original = self.items[index].path.clone();
         let revision = self.shown().and_then(|shown| shown.image.revision.clone());
@@ -552,7 +650,7 @@ impl ImageWindow {
                 .await
                 .unwrap_or_else(|_| Err(crate::fl!("export-stopped")))
             },
-            move |result| Message::MarkupExported(index, edits, generation, result),
+            move |result| Message::MarkupExported(index, marks, generation, result),
         );
         Some(Task::batch([commit, export]))
     }
@@ -620,18 +718,24 @@ impl ImageWindow {
     pub(super) fn markup_exported(
         &mut self,
         index: usize,
-        edits: u64,
+        marks: MarksExported,
         generation: Option<u64>,
         result: Result<PathBuf, String>,
     ) -> Task<Message> {
+        self.exports_running = self.exports_running.saturating_sub(1);
         if let Some(markup) = self
             .items
             .get_mut(index)
             .and_then(|item| item.markup.as_mut())
+            .filter(|markup| markup.id == marks.markup)
         {
             markup.exporting = markup.exporting.saturating_sub(1);
             if result.is_ok() {
-                markup.exported = markup.exported.max(edits);
+                // An edit that failed was promised but never counts, and a
+                // later mark must not fill its place.
+                let later = markup.edits_sent().saturating_sub(marks.sent);
+                let held = markup.window.edits().saturating_sub(later);
+                markup.exported = markup.exported.max(marks.edits.min(held));
             }
         }
         self.exported(index, generation, result);
@@ -639,14 +743,17 @@ impl ImageWindow {
     }
 
     pub fn confirm_quit_discard(&mut self) {
+        self.closes_without = self.arriving();
         for m in self.items.iter_mut().flat_map(|item| &mut item.markup) {
-            if m.unexported() && m.exporting == 0 {
+            if m.at_risk() {
                 m.discarded_for_quit = Some((m.window.edits(), m.window.is_typing()));
             }
         }
     }
 
     pub fn reset_quit_discard(&mut self) {
+        self.closes_without = false;
+        self.discarded.clear();
         for markup in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             markup.discarded_for_quit = None;
         }
@@ -656,9 +763,7 @@ impl ImageWindow {
     pub fn request_quit(&mut self) -> bool {
         let mut markups = self.items.iter().flat_map(|item| &item.markup);
         self.close_prompt = markups.any(|m| {
-            m.exporting == 0
-                && m.unexported()
-                && m.discarded_for_quit != Some((m.window.edits(), m.window.is_typing()))
+            m.at_risk() && m.discarded_for_quit != Some((m.window.edits(), m.window.is_typing()))
         });
         if self.close_prompt {
             self.dismiss_sheets();
@@ -672,17 +777,15 @@ impl ImageWindow {
     }
 
     pub fn folder_blocked(&self) -> bool {
-        self.chrome.rename_target.is_some()
-            || self.close_prompt
-            || self.unsaved_prompt
-            || self.export_dialog_open()
-            || self.cropping
+        self.chrome.rename_target.is_some() || self.sheet_open() || self.cropping
     }
 
     /// Whether the window can close now. If markup would be lost, it asks
     /// first and the answer comes as `Message::Close`.
     pub fn request_close(&mut self) -> bool {
-        if self.has_unexported_markup() {
+        self.closes_without = false;
+        self.late_asked = None;
+        if self.marks_at_risk() {
             self.dismiss_sheets();
             self.close_prompt = true;
             return false;
@@ -696,21 +799,25 @@ impl ImageWindow {
     }
 
     pub(super) fn close_choice(&mut self, choice: CloseChoice) -> Task<Message> {
-        if !self.close_prompt {
+        if !self.close_prompt
+            || (choice == CloseChoice::Discard && self.late_question() == Some(false))
+        {
             return Task::none();
         }
         self.close_prompt = false;
+        let late = self.late_asked.take().is_some();
         match choice {
             CloseChoice::Cancel => Task::none(),
             CloseChoice::Discard => {
-                self.closing = true;
+                // The question about marks did not name what is on its way.
+                self.closing = late || !self.ask_late();
                 Task::none()
             }
             CloseChoice::Export => {
                 let Some(index) = self
                     .items
                     .iter()
-                    .position(|item| item.markup.as_ref().is_some_and(Markup::unexported))
+                    .position(|item| item.markup.as_ref().is_some_and(Markup::at_risk))
                 else {
                     return Task::none();
                 };
@@ -733,7 +840,20 @@ impl ImageWindow {
         page: Element<'a, Message>,
     ) -> Element<'a, Message> {
         let markups = self.items.iter().flat_map(|item| &item.markup);
-        let marked = markups.filter(|markup| markup.unexported());
+        let marked = markups.filter(|markup| markup.at_risk());
+        let cancel = ui::button(Kind::Text, crate::fl!("common-cancel"))
+            .on_press(Message::Close(CloseChoice::Cancel));
+        let discard = ui::button(Kind::Text, crate::fl!("image-close-anyway"))
+            .on_press(Message::Close(CloseChoice::Discard));
+        if self.names_late() {
+            return component::late_question(page, crate::fl!("image-close-anyway"), |go_on| {
+                Message::Close(if go_on {
+                    CloseChoice::Discard
+                } else {
+                    CloseChoice::Cancel
+                })
+            });
+        }
         let notes = marked.clone().any(Markup::may_have_notes);
         let body = if notes {
             crate::fl!("image-export-notes")
@@ -742,7 +862,7 @@ impl ImageWindow {
         };
         let mut items = self.items.iter();
         let svg = items
-            .find(|item| item.markup.as_ref().is_some_and(Markup::unexported))
+            .find(|item| item.markup.as_ref().is_some_and(Markup::at_risk))
             .is_some_and(|item| item.source == Source::Svg);
         let (title, body) = if svg {
             (
@@ -762,12 +882,8 @@ impl ImageWindow {
             title,
             body,
             vec![
-                ui::button(Kind::Text, crate::fl!("common-cancel"))
-                    .on_press(Message::Close(CloseChoice::Cancel))
-                    .into(),
-                ui::button(Kind::Text, crate::fl!("image-close-anyway"))
-                    .on_press(Message::Close(CloseChoice::Discard))
-                    .into(),
+                cancel.into(),
+                discard.into(),
                 ui::button(
                     Kind::Filled,
                     if svg {

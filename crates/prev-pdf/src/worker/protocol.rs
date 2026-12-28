@@ -64,6 +64,7 @@ pub struct Edited {
     pub snapshot: Option<Result<EditedPage>>,
     /// Set when the edit removed an annotation, to undo it with.
     pub removed: Option<Removed>,
+    pub revision: u64,
 }
 
 /// The display and interaction data read together after an edit.
@@ -136,6 +137,7 @@ pub struct Restructured {
     pub info: DocumentInfo,
     pub outcome: PageOutcome,
     pub figures: Enhancements,
+    pub revision: u64,
 }
 
 /// The revision of the file used to open or last save a document.

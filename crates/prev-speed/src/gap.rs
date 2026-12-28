@@ -1,5 +1,10 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 use super::*;
 use prev::pdf::export::{Format, write_images};
+use prev::pdf::viewer::{PdfMessage, PdfViewer};
 use prev_pdf::geometry::Rect;
 use prev_pdf::text::{TextChar, TextLayout, TextLine};
 use prev_store::atomic::ExportTarget;

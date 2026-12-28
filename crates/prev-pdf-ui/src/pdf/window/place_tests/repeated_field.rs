@@ -97,7 +97,7 @@ fn repeated_field_reaches_both_exported_pictures_and_print_pages() {
         let task = h.pdf.update(message);
         prepare(&mut h, task);
     }
-    let Message::PrintReady(Ok(file)) = test_output(h.pdf.print()) else {
+    let Message::PrintReady(Ok(file), _) = test_output(h.pdf.print()) else {
         panic!("expected the private print copy");
     };
     let print = MupdfEngine.open(&file).unwrap();

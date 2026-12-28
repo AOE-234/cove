@@ -160,6 +160,11 @@ fn ui_invariant_pdf_laser_keeps_text_and_page_links_untouched() {
     app.shortcut(Action::LaserPointer);
     gesture(&mut app, &[end, start]);
     assert_eq!(app.viewer().selected_text(), Some(selected));
+    // Neither may a click there be dead: with Laser off it follows the link.
+    app.shortcut(Action::LaserPointer);
+    app.held = Some(Held::new());
+    gesture(&mut app, &[start + Vector::new(20., 0.)]);
+    prev_test_kit::reading::wait_for(&mut app, |a| a.viewer().current == 1);
 }
 
 fn picture(app: &mut App, dark: bool) -> ::image::RgbaImage {

@@ -10,6 +10,9 @@
 
 use prev_pdf::engine::PageDisplay;
 use prev_pdf::text::TextLayout;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::{Duration, Instant};
 
 /// Recognizes text on `display` and returns a page-space `TextLayout`.
 /// Returns an empty `TextLayout` on blank pages or platforms without Vision.
@@ -40,11 +43,51 @@ fn with_second_try<T>(
     })
 }
 
+/// Whose turn it is with Apple's reader, until Cove ends.
+struct Turns {
+    reading: Mutex<()>,
+    ending: AtomicBool,
+}
+
+static VISION: Turns = Turns {
+    reading: Mutex::new(()),
+    ending: AtomicBool::new(false),
+};
+
+impl Turns {
+    fn take(&self) -> std::io::Result<MutexGuard<'_, ()>> {
+        let here = self.reading.lock().unwrap_or_else(|e| e.into_inner());
+        if self.ending.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("Cove is ending"));
+        }
+        Ok(here)
+    }
+
+    /// Starts no more turns, and waits for the one running, if any, to `stop`.
+    fn finish(&self, longest: Duration, stop: impl Fn()) {
+        self.ending.store(true, Ordering::SeqCst);
+        let started = Instant::now();
+        while matches!(self.reading.try_lock(), Err(TryLockError::WouldBlock))
+            && started.elapsed() < longest
+        {
+            stop();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// Stops the reading of pictures for good, once all is saved. As a program
+/// ends, macOS clears what Apple's reader works with, and a reading still
+/// running then crashes. One that takes too long is not waited for: a rare
+/// crash is better than a Quit that hangs.
+pub fn finish_before_exit() {
+    VISION.finish(Duration::from_secs(2), macos::cancel_running);
+}
+
 /// Apple's reader fails if several uses start together, so threads take
 /// turns, and so do test runs.
 fn my_turn() -> std::io::Result<impl Sized> {
-    static VISION: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let here = VISION.lock().unwrap_or_else(|e| e.into_inner());
+    let here = VISION.take()?;
     #[cfg(any(test, feature = "test-support"))]
     let here = {
         let all = std::fs::File::open("/System/Library/Frameworks/Vision.framework")?;
@@ -140,6 +183,7 @@ pub fn unreadable_patch(native: &TextLayout, recognised: &TextLayout) -> TextLay
 mod macos {
     use std::ffi::c_void;
     use std::ptr::{self, NonNull};
+    use std::sync::{Mutex, MutexGuard};
 
     use objc2::rc::{Allocated, Retained, autoreleasepool};
     use objc2::runtime::{AnyClass, AnyObject, Bool};
@@ -207,6 +251,25 @@ mod macos {
     // SAFETY: `CGImageRef` is an opaque pointer to `struct CGImage` with ObjC encoding `^{CGImage=}`.
     unsafe impl RefEncode for CGImage {
         const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGImage", &[]));
+    }
+
+    /// The request being carried out.
+    struct Running(Retained<AnyObject>);
+
+    // SAFETY: a `VNRequest` may be cancelled from any thread, and nothing
+    // else is asked of it through this.
+    unsafe impl Send for Running {}
+
+    fn running() -> MutexGuard<'static, Option<Running>> {
+        static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+        RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(super) fn cancel_running() {
+        if let Some(Running(request)) = &*running() {
+            // SAFETY: `cancel` takes nothing and gives nothing back.
+            let () = unsafe { msg_send![&**request, cancel] };
+        }
     }
 
     pub(super) fn is_effectively_blank(rgba: &[u8]) -> bool {
@@ -367,9 +430,11 @@ mod macos {
                 let req_ref: &AnyObject = &req;
                 let requests: Retained<NSArray<AnyObject>> = NSArray::from_slice(&[req_ref]);
                 let mut err: *mut NSError = ptr::null_mut();
-                let turn = super::my_turn().map_err(|error| error.to_string())?;
+                // Held until the words are out of Apple's hands.
+                let _turn = super::my_turn().map_err(|error| error.to_string())?;
+                *running() = Some(Running(req.clone()));
                 let ok: Bool = msg_send![&*handler, performRequests: &*requests, error: &mut err];
-                drop(turn);
+                *running() = None;
                 if !ok.as_bool() {
                     let msg = NonNull::new(err)
                         .map(|ptr| ptr.as_ref().localizedDescription().to_string())
@@ -704,6 +769,59 @@ pub(super) mod tests {
 
 #[cfg(test)]
 mod blank_tests;
+
+#[cfg(test)]
+mod ending_tests {
+    use super::*;
+
+    /// Holds a turn for `held` while the program ends, and gives how long the
+    /// end waited, at most `longest`.
+    fn waited(held: Duration, longest: Duration) -> Duration {
+        let turns = Turns {
+            reading: Mutex::new(()),
+            ending: AtomicBool::new(false),
+        };
+        let stops = std::sync::atomic::AtomicUsize::new(0);
+        let (told, started) = std::sync::mpsc::channel();
+        std::thread::scope(|threads| {
+            let turns = &turns;
+            threads.spawn(move || {
+                let turn = turns.take().unwrap();
+                told.send(()).unwrap();
+                std::thread::sleep(held);
+                drop(turn);
+            });
+            started.recv().unwrap();
+            let start = Instant::now();
+            turns.finish(longest, || {
+                stops.fetch_add(1, Ordering::SeqCst);
+            });
+            let waited = start.elapsed();
+            assert!(stops.load(Ordering::SeqCst) > 0, "it was never stopped");
+            assert!(turns.take().is_err(), "a reading began while ending");
+            waited
+        })
+    }
+
+    #[test]
+    fn ending_waits_for_the_reading_under_way_but_not_for_ever() {
+        let ms = Duration::from_millis;
+        let short = waited(ms(300), ms(2000));
+        assert!(short >= ms(200) && short < ms(1500), "{short:?}");
+        let long = waited(ms(1500), ms(400));
+        assert!(long >= ms(400) && long < ms(1200), "{long:?}");
+    }
+
+    #[test]
+    fn ending_with_nothing_read_does_not_wait() {
+        let turns = Turns {
+            reading: Mutex::new(()),
+            ending: AtomicBool::new(false),
+        };
+        turns.finish(Duration::from_secs(30), || panic!("nothing to stop"));
+        assert!(turns.take().is_err());
+    }
+}
 
 #[cfg(test)]
 mod unreadable_tests {

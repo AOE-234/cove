@@ -1,16 +1,5 @@
 use super::*;
 
-fn is_window_action(action: Action) -> bool {
-    matches!(
-        action,
-        Action::Open
-            | Action::CloseWindow
-            | Action::Quit
-            | Action::Settings
-            | Action::ToggleFullscreen
-    )
-}
-
 impl PdfWindow {
     pub fn step_tool(&self) -> StepTool {
         self.viewer().map_or_else(
@@ -72,7 +61,7 @@ impl PdfWindow {
                 Action::FirstPage => return self.tips_key(&Key::Named(Named::Home)),
                 Action::LastPage => return self.tips_key(&Key::Named(Named::End)),
                 Action::Escape => {}
-                _ if is_window_action(action) => {}
+                _ if action.is_window_action() => {}
                 _ => return Some(Task::none()),
             }
         }
@@ -95,7 +84,7 @@ impl PdfWindow {
             {
                 return Some(task);
             }
-            return (!is_window_action(action)).then(Task::none);
+            return (!action.is_window_action()).then(Task::none);
         }
         if self.redact_confirm.is_some() || self.redact_confirm_pending.is_some() {
             return match action {
@@ -103,14 +92,14 @@ impl PdfWindow {
                     self.clear_redact_confirm();
                     Some(Task::none())
                 }
-                _ if is_window_action(action) => None,
+                _ if action.is_window_action() => None,
                 _ => Some(Task::none()),
             };
         }
         if self.revert.is_some() {
             return match action {
                 Action::Escape => Some(self.update(Message::Revert(RevertMessage::Cancel))),
-                _ if is_window_action(action) => None,
+                _ if action.is_window_action() => None,
                 _ => Some(Task::none()),
             };
         }
@@ -131,7 +120,7 @@ impl PdfWindow {
             return Some(Task::none());
         }
         if self.sheet_open() && action != Action::Escape && (edit || self.name_popover.is_none()) {
-            return (!is_window_action(action)).then(Task::none);
+            return (!action.is_window_action()).then(Task::none);
         }
         self.dispatch_shortcut(action)
     }
@@ -192,11 +181,21 @@ impl PdfWindow {
             }
             Action::Tips if !self.image_mode => self.update(Message::Tips(true)),
             Action::Inspector => self.toggle_inspector(),
-            Action::Copy => match viewer.copy_area() {
-                Some(task) => task.map(Message::Viewer),
-                None => viewer.copy_selection().map(Message::Viewer),
-            },
+            Action::Copy => {
+                let split = self
+                    .split_viewer
+                    .as_deref_mut()
+                    .filter(|split| self.copy_from_split && split.selection().is_some());
+                match split {
+                    Some(split) => split.copy_selection().map(Message::SplitViewer),
+                    None => match viewer.copy_area() {
+                        Some(task) => task.map(Message::Viewer),
+                        None => viewer.copy_selection().map(Message::Viewer),
+                    },
+                }
+            }
             Action::SelectAll => {
+                self.copy_from_split = false;
                 viewer.select_all();
                 Task::none()
             }
@@ -282,6 +281,9 @@ impl PdfWindow {
         pill_visible: bool,
         search_dropdown_shown: bool,
     ) -> Option<Task<Message>> {
+        if self.late.is_some() {
+            return Some(self.answer_late(false));
+        }
         if self.canvas_drop_hover.is_some() || self.drop_hover.is_some() {
             self.drag_over(None);
             return Some(Task::none());
@@ -427,7 +429,7 @@ impl PdfWindow {
                 return Task::none();
             }
             self.close_overflow();
-            self.menu = None;
+            self.close_tool_menu();
             self.name_popover = None;
             self.search_open.set(true);
             self.focus_search()
@@ -445,57 +447,140 @@ impl PdfWindow {
         self.pages_focus && self.sidebar == Some(Sidebar::Thumbnails)
     }
 
-    /// Pastes what the clipboard holds, whatever tool is chosen: an image
-    /// or text onto the current page, or pages copied in prev after the
-    /// selected page. Pages go first once their thumbnails were clicked.
+    /// Pastes the latest thing copied, whatever tool is chosen: an image
+    /// or text onto the current page, or pages copied in Cove after the
+    /// selected page. Pages copied before something else are Paste Pages'
+    /// alone, so they never end up in another student's file by surprise.
     pub(super) fn paste(&mut self) -> Task<Message> {
-        if self.page_commands_wait() {
+        if self.paste_waits() {
             return Task::none();
         }
-        if self.thumbnail_focus() && !self.image_mode && pages_ui::has_copied_pages() {
-            return self.page_action(PageAction::Paste);
+        if let Some(files) = crate::paste::copied_files()
+            && let Some(viewer) = self.viewer()
+            && let Some((page, point)) = viewer.middle_shown()
+        {
+            let place = drag_ui::MenuPlace::on(viewer, page, point);
+            return Task::done(Message::PasteFiles(files, place, None));
         }
-        self.read_markup_clipboard().map(Message::Pasted)
+        let Some(place) = self.paste_place() else {
+            return Task::none();
+        };
+        self.read_markup_clipboard(|clip| Message::Pasted(place, clip))
     }
 
-    pub(super) fn read_markup_clipboard(&mut self) -> Task<Result<crate::paste::Clip, String>> {
-        if let Some(viewer) = self.viewer_mut() {
-            viewer.search.cancel_pending_jump();
+    fn paste_waits(&mut self) -> bool {
+        let waits = self.page_commands_wait();
+        if waits {
+            self.notice = Some(crate::pdf::viewer::editing::PAGES_CHANGING.into());
         }
-        Task::perform(spawn(crate::paste::read), |result| {
-            result.unwrap_or_else(|_| Err(crate::fl!("pdf-pasting-stopped")))
+        waits
+    }
+
+    /// Where something pasted now would go.
+    pub fn paste_place(&self) -> Option<PastePlace> {
+        let viewer = self.viewer()?;
+        let (page, point) = viewer.middle_shown()?;
+        Some(PastePlace {
+            mark: drag_ui::ImageDrop::on(viewer, page, point),
+            gap: viewer.insertion_point(),
         })
     }
 
-    pub(super) fn pasted(&mut self, result: Result<crate::paste::Clip, String>) -> Task<Message> {
-        if self.page_commands_wait() {
+    /// Pastes a picture already read, in the middle of what shows.
+    pub fn paste_picture(&mut self, picture: prev_pdf::engine::Bitmap) -> Task<Message> {
+        let Some(place) = self.paste_place() else {
             return Task::none();
+        };
+        self.pasted(place, Ok(crate::paste::Clip::Image(picture)))
+    }
+
+    /// `then` takes along what the paste belongs to, so that nothing of it is
+    /// left behind to count as still arriving.
+    pub(super) fn read_markup_clipboard(
+        &mut self,
+        then: impl FnOnce(Result<crate::paste::Clip, String>) -> Message + Send + 'static,
+    ) -> Task<Message> {
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.search.cancel_pending_jump();
         }
+        Task::perform(spawn(crate::paste::read), move |result| {
+            then(result.unwrap_or_else(|_| Err(crate::fl!("pdf-pasting-stopped"))))
+        })
+    }
+
+    /// The page a paste begun at `place` belongs on, or a notice that it can
+    /// no longer be told.
+    fn paste_spot(&mut self, place: &PastePlace) -> Option<(usize, prev_pdf::geometry::Point)> {
+        if self.paste_waits() {
+            return None;
+        }
+        let holds = self
+            .viewer()
+            .is_some_and(|viewer| place.mark.order.still_in(viewer));
+        if !holds {
+            self.notice = Some(crate::fl!("pdf-paste-refused"));
+        }
+        holds.then_some((place.mark.page, place.mark.point))
+    }
+
+    pub(super) fn pasted(
+        &mut self,
+        place: PastePlace,
+        result: Result<crate::paste::Clip, String>,
+    ) -> Task<Message> {
+        let Some(spot) = self.paste_spot(&place) else {
+            return Task::none();
+        };
         use crate::paste::Clip;
         match result {
             Ok(Clip::Image(image)) => self.viewer_update(PdfMessage::Editing(
-                EditMessage::PasteImage(Arc::new(image), None),
+                EditMessage::PasteImage(Arc::new(image), Some(spot)),
             )),
-            Ok(Clip::Text(text)) => {
-                self.viewer_update(PdfMessage::Editing(EditMessage::PasteText(text, None)))
-            }
-            Ok(Clip::Pages | Clip::Nothing) if !self.image_mode && pages_ui::has_copied_pages() => {
-                self.page_action(PageAction::Paste)
+            Ok(Clip::Text(text)) => self.viewer_update(PdfMessage::Editing(
+                EditMessage::PasteText(text, Some(spot)),
+            )),
+            Ok(Clip::Pages) if !self.image_mode && pages_ui::has_copied_pages() => {
+                self.page_action_at(PageAction::Paste, Some(place.gap))
             }
             Ok(_) => {
                 self.notice = Some(crate::fl!("pdf-nothing-to-paste"));
                 Task::none()
             }
             // Text still comes through iced.
-            Err(_) => iced::clipboard::read().map(Message::PastedText),
+            Err(_) => {
+                let mut place = Some(place);
+                iced::clipboard::read().then(move |text| {
+                    place.take().map_or_else(Task::none, |place| {
+                        Task::done(Message::PastedText(place, text))
+                    })
+                })
+            }
         }
+    }
+
+    pub(super) fn text_pasted(
+        &mut self,
+        place: &PastePlace,
+        text: Option<String>,
+    ) -> Task<Message> {
+        let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+            self.notice = Some(crate::fl!("pdf-nothing-to-paste"));
+            return Task::none();
+        };
+        let Some(spot) = self.paste_spot(place) else {
+            return Task::none();
+        };
+        self.viewer_update(PdfMessage::Editing(EditMessage::PasteText(
+            text,
+            Some(spot),
+        )))
     }
 
     fn toggle_slideshow(&mut self) -> Task<Message> {
         let State::Ready(viewer) = &mut self.state else {
             return Task::none();
         };
-        let (mode, zoom) = match self.slideshow.take() {
+        let (mode, fit) = match self.slideshow.take() {
             Some((mode, fit)) => {
                 viewer.placement = if self.image_mode {
                     Placement::Centered
@@ -503,15 +588,7 @@ impl PdfWindow {
                     Placement::reading(self.width_margins)
                 };
                 self.effects.push(Effect::LeaveFullscreen);
-                let zoom = match fit {
-                    Fit::Width => Zoom::FitWidth,
-                    Fit::Page => Zoom::FitPage,
-                    Fit::Zoom(zoom) => Zoom::By {
-                        factor: zoom / viewer.layout.zoom,
-                        anchor: (0.0, 0.0),
-                    },
-                };
-                (mode, zoom)
+                (mode, fit)
             }
             None => {
                 viewer.placement = Placement::Centered;
@@ -520,13 +597,21 @@ impl PdfWindow {
                     .set(super::super::viewer::ReadingPointer::Hidden);
                 self.slideshow = Some((viewer.mode, viewer.fit));
                 self.effects.push(Effect::EnterFullscreen);
-                (ViewMode::SinglePage, Zoom::FitPage)
+                (ViewMode::SinglePage, Fit::Page)
             }
         };
-        Task::batch([
-            self.viewer_update(PdfMessage::SetMode(mode)),
-            self.viewer_update(PdfMessage::Zoom(zoom)),
-        ])
+        self.past_zoom_lock(|window| {
+            let mode = window.viewer_update(PdfMessage::SetMode(mode));
+            let zoom = match fit {
+                Fit::Width => Zoom::FitWidth,
+                Fit::Page => Zoom::FitPage,
+                Fit::Zoom(zoom) => Zoom::By {
+                    factor: window.viewer().map_or(1.0, |v| zoom / v.layout.zoom),
+                    anchor: (0.0, 0.0),
+                },
+            };
+            Task::batch([mode, window.viewer_update(PdfMessage::Zoom(zoom))])
+        })
     }
 
     /// Navigation and deletion keys.
@@ -611,12 +696,28 @@ impl PdfWindow {
             || self.page_input.is_some()
             || self.editing_note_folder.is_some()
             || self.color_picker.is_some()
-            || self.note_custom_picker.is_some()
+            || self.sidebar_menu_open()
             || self.menu.is_some()
             || self.overflow.is_some()
             || self.laser.options_open
             || self.reading.split_options
             || self.viewer().is_some_and(|v| v.edit.open.colors_open)
+    }
+
+    /// Only the menus of the tab that shows: one left open in a closed
+    /// sidebar comes back with it, and takes no keys until then.
+    fn sidebar_menu_open(&self) -> bool {
+        self.slideshow.is_none()
+            && match self.sidebar {
+                Some(Sidebar::Notes) => {
+                    self.note_filter_open
+                        || self.note_actions_open
+                        || self.note_color_strip.is_some()
+                        || self.note_custom_picker.is_some()
+                }
+                Some(Sidebar::Bookmarks) => self.bookmark_actions_open,
+                _ => false,
+            }
     }
 
     pub fn field_key(&self, key: &Key, modifiers: Modifiers) -> Option<Message> {
@@ -669,7 +770,10 @@ impl PdfWindow {
         use crate::shortcuts::ToolKey;
         use prev_pdf::annotation::TextMarkup;
         use prev_store::settings::EraserMode;
-        if self.blocks_shortcut_input() || self.slideshow.is_some() {
+        let choosing = matches!(action, Action::Pointer(_))
+            && self.overflow == Some(Bar::Main)
+            && !self.is_typing_pdf_edit();
+        if (self.blocks_shortcut_input() && !choosing) || self.slideshow.is_some() {
             return Some(Task::none());
         }
         match action {
@@ -685,7 +789,7 @@ impl PdfWindow {
                 let select_task = if self.viewer().is_some_and(|v| v.edit.tool != Tool::Select) {
                     self.update(Message::Edit(EditMessage::SetTool(Tool::Select)))
                 } else {
-                    self.menu = None;
+                    self.close_tool_menu();
                     Task::none()
                 };
                 if let Some(viewer) = self.viewer() {
@@ -718,10 +822,12 @@ impl PdfWindow {
                     ToolKey::Signature => Message::Menu(Some(Menu::Signatures)),
                     ToolKey::Stamp => {
                         let viewer = self.viewer()?;
-                        let (page, edits) = (viewer.current, viewer.edits_sent());
-                        let stamp = self
-                            .read_markup_clipboard()
-                            .map(move |result| Message::ImageStamp(page, edits, result));
+                        let (page, point) = viewer.middle_shown()?;
+                        let at = drag_ui::ImageDrop::on(viewer, page, point);
+                        let edits = viewer.edits_sent();
+                        let stamp = self.read_markup_clipboard(move |result| {
+                            Message::ImageStamp(at, edits, result)
+                        });
                         return Some(Task::batch([open, stamp]));
                     }
                     _ => Message::Edit(EditMessage::SetTool(match tool {
@@ -857,43 +963,4 @@ impl PdfWindow {
 }
 
 #[cfg(test)]
-mod modal_key_tests {
-    use super::*;
-
-    #[test]
-    fn backspace_does_not_delete_selected_annotation_while_export_dialog_is_open() {
-        let (_dir, mut pdf) = super::tests::open_test_pdf();
-        let pasted = pdf.update(Message::Edit(EditMessage::PasteText(
-            "Grade: A".into(),
-            None,
-        )));
-        for msg in super::tests::all_outputs(pasted) {
-            let _ = pdf.update(msg);
-        }
-        assert!(
-            pdf.viewer().unwrap().edit.selected.is_some(),
-            "pasted text box should be selected"
-        );
-
-        let _ = pdf.update(Message::PageAction(PageAction::Export));
-        assert!(pdf.blocks_shortcut_input());
-        assert!(
-            pdf.key(&Key::Named(Named::Backspace), Modifiers::empty())
-                .is_none(),
-            "Backspace behind Export dialog must not delete the selected annotation"
-        );
-        assert!(
-            pdf.key(&Key::Named(Named::ArrowDown), Modifiers::empty())
-                .is_none(),
-            "Arrow keys behind Export dialog must not scroll the document"
-        );
-
-        let _ = pdf.update(Message::Export(ExportMessage::Cancel));
-        assert!(!pdf.blocks_shortcut_input());
-        assert!(
-            pdf.key(&Key::Named(Named::Backspace), Modifiers::empty())
-                .is_some(),
-            "Backspace deletes the selected annotation once the dialog closes"
-        );
-    }
-}
+mod modal_key_tests;

@@ -61,6 +61,8 @@ pub(super) enum Cut {
     Length,
     /// The conversation filled everything the model can read at once.
     Context,
+    /// The provider's own filter stopped it.
+    Filter,
 }
 
 impl Cut {
@@ -73,17 +75,21 @@ impl Cut {
             Self::Context => {
                 "\n\n*This answer was cut off because the conversation is as long as the model can read. Start a new chat to go on.*"
             }
+            Self::Filter => {
+                "\n\n*The provider’s filter stopped this answer before it was finished.*"
+            }
         }
     }
 
     /// What to say when nothing of the reply can be used.
-    fn problem(self) -> Problem {
+    pub fn problem(self) -> Problem {
         match self {
             Self::Length => Problem::Other(
                 "The reply reached its length limit before it was finished. Try again, or ask for less at once."
                     .into(),
             ),
             Self::Context => Problem::ContextTooSmall,
+            Self::Filter => Problem::Refused,
         }
     }
 }

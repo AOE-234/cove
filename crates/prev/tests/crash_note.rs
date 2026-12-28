@@ -117,11 +117,16 @@ fn main() {
     assert_eq!(notes.lines().count(), 9);
     assert!(notes.lines().last().unwrap().contains("the index is 7"));
 
+    let fresh = folder.path().join("made/for it");
+    run("words", Some(&fresh));
+    let first = std::fs::read_to_string(fresh.join(prev::crash_note::FILE)).unwrap();
+    assert_eq!(first.lines().count(), 1);
+
     // A folder that cannot hold notes changes nothing.
-    let missing = folder.path().join("missing");
+    let blocked = path.join("beneath a file");
     assert_eq!(
-        run("words", Some(&missing)).status,
-        run("words", None).status
+        run("worker", Some(&blocked)).status,
+        run("worker", None).status
     );
-    assert!(!missing.exists());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), notes);
 }

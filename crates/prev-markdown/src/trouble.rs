@@ -5,10 +5,13 @@ impl MarkdownWindow {
     pub(super) fn fail(&mut self, error: String) {
         self.source = Arc::default();
         self.items.clear();
+        self.front = Default::default();
         self.blocks.clear();
         self.images.clear();
         self.images_requested.clear();
+        self.images_failed.clear();
         self.pending_picture = None;
+        self.pending_print = None;
         self.rich.clear();
         self.rich_requested.clear();
         self.rich_batch = Arc::new(());

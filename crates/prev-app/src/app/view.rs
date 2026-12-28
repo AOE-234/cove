@@ -1,5 +1,6 @@
 use super::{column, *};
 use prev_store::atomic::FileIdentity;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 mod page;
@@ -46,7 +47,7 @@ impl Prev {
                 if let Some(pdf) = d.pdf.as_ref().filter(|pdf| pdf.wants_live_watch()) {
                     Some((
                         pdf.path().to_owned(),
-                        pdf.file_stamp().map(pdf_file_identity),
+                        pdf.watched_stamp().map(pdf_file_identity),
                     ))
                 } else {
                     d.images.as_ref()?.watched_file()
@@ -80,13 +81,6 @@ impl Prev {
             Subscription::run(portal::accent_changes).map(Message::SystemAccent),
             Subscription::run(crate::external_events).map(Message::External),
             Subscription::run(prev::input::keyboard_changes).map(Message::KeyboardDirection),
-            match &self.models_path {
-                Some(path) => Subscription::run_with(path.clone(), |path| {
-                    ui::assistant::changes(path.clone())
-                })
-                .map(Message::Models),
-                None => Subscription::none(),
-            },
             window::close_events().map(Message::WindowClosed),
             window::close_requests().map(Message::CloseRequested),
             event::listen_with(|event, status, id| match (event, status) {
@@ -196,7 +190,11 @@ impl Prev {
                         &window.active_tab().content,
                         Content::Document(Document { pdf: Some(pdf), .. })
                             if pdf.sidebar() == Some(pdf_window::Sidebar::Thumbnails)
-                    ),
+                    )
+                || window.fullscreen
+                    && window.tabs.len() > 1
+                    && self.settings.edge_split_delay.duration().is_some()
+                    && window.split_area(false).is_some(),
         );
         let strip = row.then(|| {
             let order = window.row_order();
@@ -406,6 +404,7 @@ impl Prev {
             content: body,
             next,
             handed_over: false,
+            keys: window.modifiers,
         });
         let keep = keep_scrolling(window);
         let integrated = window.integrated_reading_bar();
@@ -555,6 +554,10 @@ fn kind_name(kind: FileKind) -> String {
 /// How often open PDFs and photos look for changes made outside Cove.
 const PDF_WATCH: std::time::Duration = std::time::Duration::from_millis(600);
 
+/// How often the same change is told again while it waits, for example for an
+/// edit that is still to be saved.
+const WATCH_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Ticks after each `every` while subscribed.
 fn ticks(every: &std::time::Duration) -> impl iced::futures::Stream<Item = ()> + use<> {
     let every = *every;
@@ -574,8 +577,30 @@ impl std::hash::Hash for Watched {
         Arc::as_ptr(&self.0).hash(state);
     }
 }
-fn watch_changed(path: &Path, was: Option<&FileIdentity>) -> bool {
-    FileIdentity::of_path(path).is_ok_and(|now| Some(&now) != was)
+/// The changes already told, and when.
+#[derive(Default)]
+struct Told(HashMap<PathBuf, (FileIdentity, std::time::Instant)>);
+impl Told {
+    /// Whether a file changed in a way not told in the last few seconds.
+    fn news(&mut self, files: &[WatchedFile], now: std::time::Instant) -> bool {
+        let mut news = false;
+        let mut waiting = HashMap::new();
+        for (path, was) in files {
+            let Ok(found) = FileIdentity::of_path(path) else {
+                continue;
+            };
+            if Some(&found) == was.as_ref() {
+                continue;
+            }
+            let told = (self.0.get(path))
+                .filter(|(told, at)| *told == found && now.duration_since(*at) < WATCH_AGAIN)
+                .map(|(_, at)| *at);
+            news |= told.is_none();
+            waiting.insert(path.clone(), (found, told.unwrap_or(now)));
+        }
+        self.0 = waiting;
+        news
+    }
 }
 fn watch_files(files: &Watched) -> impl iced::futures::Stream<Item = Message> + use<> {
     let files = files.clone();
@@ -583,19 +608,19 @@ fn watch_files(files: &Watched) -> impl iced::futures::Stream<Item = Message> + 
     std::thread::Builder::new()
         .name("cove-file-watch".into())
         .spawn(move || {
+            let mut told = Told::default();
             loop {
                 std::thread::sleep(PDF_WATCH);
                 if tx.is_closed() {
                     break;
                 }
                 let snapshot = files.0.lock().unwrap().clone();
-                if snapshot
-                    .iter()
-                    .any(|(path, stamp)| watch_changed(path, stamp.as_ref()))
+                // At most one wake in flight. The existing handler rechecks
+                // current paths, pending edits and ownership on delivery.
+                if told.news(&snapshot, std::time::Instant::now())
+                    && tx.try_send(Message::PdfWatchTick).is_err()
                 {
-                    // At most one wake in flight. The existing handler rechecks
-                    // current paths, pending edits and ownership on delivery.
-                    let _ = tx.try_send(Message::PdfWatchTick);
+                    told = Told::default();
                 }
             }
         })
@@ -610,6 +635,12 @@ fn idle_watch_sends_only_replacements_even_with_equal_length() {
     let path = dir.path().join("paper");
     std::fs::write(&path, b"abc").unwrap();
     let was = prev_store::atomic::FileIdentity::of_path(&path).unwrap();
+    let watch_changed = |path: &Path, was: Option<&FileIdentity>| {
+        Told::default().news(
+            &[(path.to_owned(), was.cloned())],
+            std::time::Instant::now(),
+        )
+    };
     assert!(!watch_changed(&path, Some(&was)));
     let next = dir.path().join("next");
     std::fs::write(&next, b"def").unwrap();
@@ -618,4 +649,27 @@ fn idle_watch_sends_only_replacements_even_with_equal_length() {
     assert!(watch_changed(&path, None));
     let refreshed = FileIdentity::of_path(&path).unwrap();
     assert!(!watch_changed(&path, Some(&refreshed)));
+}
+
+/// A photo with markup cannot take in the new file yet; that is no reason to
+/// wake the window twice a second for as long as it stays open.
+#[cfg(test)]
+#[test]
+fn a_change_that_has_to_wait_is_told_once_and_again_after_a_few_seconds() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo");
+    std::fs::write(&path, b"abc").unwrap();
+    let files = [(path.clone(), FileIdentity::of_path(&path).ok())];
+    std::fs::write(&path, b"abcdef").unwrap();
+    let (mut told, start) = (Told::default(), std::time::Instant::now());
+    assert!(told.news(&files, start));
+    assert!(!told.news(&files, start + PDF_WATCH));
+    // Another change is news at once.
+    std::fs::write(&path, b"abcdefghi").unwrap();
+    assert!(told.news(&files, start + PDF_WATCH * 2));
+    assert!(!told.news(&files, start + PDF_WATCH * 3));
+    assert!(told.news(&files, start + PDF_WATCH * 2 + WATCH_AGAIN));
+    // Taken in: nothing more to tell.
+    let shown = [(path.clone(), FileIdentity::of_path(&path).ok())];
+    assert!(!told.news(&shown, start + WATCH_AGAIN * 3));
 }

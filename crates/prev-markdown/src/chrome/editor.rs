@@ -48,14 +48,8 @@ impl MarkdownWindow {
 
     pub(crate) fn edit_body<'a>(&'a self, theme: &Theme, width: f32) -> Element<'a, Message> {
         use crate::edit::{EditPane, MarkdownHighlighter, format_token};
-        let pane = if width < 900.0
-            && self.edit.pane == EditPane::Split
-            && self.split_orientation == prev_store::settings::SplitOrientation::Vertical
-        {
-            EditPane::Source
-        } else {
-            self.edit.pane
-        };
+        self.edit.pane_width.set(width);
+        let (pane, _) = self.edit_pane(width);
         if pane == EditPane::Preview {
             return self.document(theme, width);
         }
@@ -102,7 +96,7 @@ impl MarkdownWindow {
                 })
         };
         if pane == EditPane::Split {
-            match self.split_orientation {
+            let split: Element<'_, Message> = match self.split_orientation {
                 prev_store::settings::SplitOrientation::Vertical => {
                     let half = ((width - 1.0) * 0.5).max(240.0);
                     let divider = container(space()).width(1).height(Fill).style(|t| {
@@ -137,7 +131,17 @@ impl MarkdownWindow {
                     .height(Fill)
                     .into()
                 }
-            }
+            };
+            ui::bound::Bound::new((), split)
+                .observe(move |event, _, _| {
+                    (matches!(
+                        event,
+                        iced::Event::Window(iced::window::Event::RedrawRequested(_))
+                    ) && !self.edit.preview_pending
+                        && !Arc::ptr_eq(&self.source, self.edit.text()))
+                    .then_some((Message::PreviewDue, false))
+                })
+                .into()
         } else {
             source_col.into()
         }
@@ -221,7 +225,7 @@ impl MarkdownWindow {
             ui::key_button::button(face, msg)
         };
 
-        if self.edit.confirm_show_theirs {
+        if self.edit.show_theirs != crate::edit::ShowTheirs::No {
             let sheet = sheet_card(
                 format!("Discard your changes to “{}”?", self.filename()),
                 "Loading the version from disk will discard the edits you haven’t saved yet."
@@ -241,24 +245,33 @@ impl MarkdownWindow {
             return Some(sheet);
         }
         if self.edit.conflict_sheet {
-            let sheet = sheet_card(
-                crate::fl!("file-changed-elsewhere", file = self.filename()),
-                "Cove kept that file untouched so nothing is lost. You can save your version as a copy or view their version."
-                    .to_owned(),
-                row![
-                    plain_btn(crate::fl!("common-cancel"), Message::DismissConflict),
-                    space().width(Fill),
-                    plain_btn(
-                        crate::fl!("file-show-theirs"),
-                        Message::ShowTheirVersion(false),
-                    ),
-                    filled_btn(crate::fl!("file-save-copy"), Message::SaveAsCopy),
-                ]
-                .spacing(8)
-                .align_y(Center)
-                .into(),
-            );
-            return Some(sheet);
+            let (title, detail) = if self.edit.external_change {
+                (crate::fl!("file-changed-elsewhere", file = self.filename()),
+                 "Cove kept that file untouched so nothing is lost. You can save your version as a copy or view their version.".to_owned())
+            } else {
+                (
+                    format!("Cove couldn’t save “{}”.", self.filename()),
+                    "Your edits are still here. Save a copy in another folder to keep them."
+                        .to_owned(),
+                )
+            };
+            let actions = row![
+                plain_btn(crate::fl!("common-cancel"), Message::DismissConflict),
+                space().width(Fill)
+            ]
+            .extend(self.edit.external_change.then(|| {
+                plain_btn(
+                    crate::fl!("file-show-theirs"),
+                    Message::ShowTheirVersion(false),
+                )
+            }))
+            .push(filled_btn(
+                crate::fl!("file-save-copy"),
+                Message::SaveAsCopy,
+            ))
+            .spacing(8)
+            .align_y(Center);
+            return Some(sheet_card(title, detail, actions.into()));
         }
         if self.edit.pending_leave.is_some() {
             let sheet = sheet_card(
@@ -306,8 +319,7 @@ impl MarkdownWindow {
 /// goes on to run it.
 pub(super) fn typed(press: KeyPress) -> Option<Binding<Message>> {
     use crate::shortcuts::lookup_editing;
-    let command = press.modifiers.macos_command()
-        || press.modifiers.alt() && lookup_editing(&press.key, press.modifiers).is_some();
+    let command = press.modifiers.alt() && lookup_editing(&press.key, press.modifiers).is_some();
     Binding::from_key_press(press)
         .filter(|binding| !command || !matches!(binding, Binding::Insert(_) | Binding::Sequence(_)))
 }

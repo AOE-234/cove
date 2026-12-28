@@ -109,7 +109,15 @@ struct _Jbig2Ctx {
     uint32_t current_page;
     uint32_t max_page_index;
     Jbig2Page *pages;
+
+    uint64_t dots;                   /* Cove: made and joined so far */
+    size_t searched;                 /* Cove: of a part of unknown length, for its end */
 };
+
+/* Cove: counts dots, and fails past 2^32, which are 512 MB. An A0 page of 600 dots
+   an inch has 558 million. Each layer on it counts twice: made, then joined to it.
+   Data that has ended still gives dots, so nothing else ends a made-up scan. */
+int jbig2_spend(Jbig2Ctx *ctx, uint32_t width, uint32_t height);
 
 uint32_t jbig2_get_uint32(const byte *bptr);
 
@@ -118,6 +126,11 @@ int32_t jbig2_get_int32(const byte *buf);
 uint16_t jbig2_get_uint16(const byte *bptr);
 
 int16_t jbig2_get_int16(const byte *buf);
+
+/* Cove: the most symbols one segment may use, and the longest code of one.
+   Every count and code length after this limit fits 32 bits with room to spare. */
+#define JBIG2_SYMCODELEN_MAX 22
+#define JBIG2_SYMBOLS_MAX (1u << JBIG2_SYMCODELEN_MAX)
 
 /* dynamic memory management */
 void *jbig2_alloc(Jbig2Allocator *allocator, size_t size, size_t num);

@@ -42,6 +42,7 @@ impl ImageWindow {
             content,
             next,
             handed_over: true,
+            keys: iced::keyboard::Modifiers::empty(),
         })
     }
 

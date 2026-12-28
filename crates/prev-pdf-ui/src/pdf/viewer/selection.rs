@@ -20,6 +20,7 @@ impl PdfViewer {
         link: Option<LinkTarget>,
     ) -> Task<PdfMessage> {
         self.press = None;
+        self.edit.nothing_chosen = false;
         self.pressed_link = link;
         // Pressing inside an explicit Area crop box starts dragging it out as
         // an image; dragging over selected text always begins a normal text
@@ -57,6 +58,62 @@ impl PdfViewer {
             granularity,
         }));
         Task::none()
+    }
+
+    /// Whether something else than the bare page would take a press.
+    fn claims_press(&self) -> bool {
+        let edit = &self.edit;
+        edit.tool != super::super::markup::Tool::Select
+            || edit.text.is_some()
+            || edit.field.is_some()
+            || edit.drag.is_some()
+            || self.hand_active()
+            || self.page_change_pending()
+            || self.peek.is_some()
+    }
+
+    /// Whether a press here opens a field for words or a choice, as it does
+    /// at once on a page not in use. A tick box there only brings the page
+    /// into use: that press would change an answer.
+    pub fn opens_field(&self, x: f32, y: f32) -> bool {
+        use prev_pdf::annotation::FieldKind::{Checkbox, Radio};
+        let slop = super::super::markup::HIT_SLOP * self.points_per_pixel().max(1.0);
+        !self.read_only
+            && !self.claims_press()
+            && self.layout.hit(x, y).is_some_and(|(page, at)| {
+                (self.markup.get(&page)).is_some_and(|marks| marks.hit(at, slop).is_none())
+                    && self
+                        .field_at(page, at)
+                        .is_some_and(|field| !matches!(field.kind, Checkbox | Radio))
+            })
+    }
+
+    /// Whether a press here can only begin selecting text. A page that is
+    /// not in use takes such a press at once, while one that a tool, mark,
+    /// form field or open box would claim only brings the page into use.
+    pub fn starts_text_drag(&self, x: f32, y: f32) -> bool {
+        use super::super::markup;
+        let page = self.layout.hit_nearest(x, y).map(|(page, _)| page);
+        let Some(page) = page.filter(|_| !self.claims_press()) else {
+            return false;
+        };
+        let Some(marks) = self.markup.get(&page) else {
+            return false;
+        };
+        let per_pixel = self.points_per_pixel();
+        let on_chosen = self.selected_annotation().is_some_and(|(page, mark)| {
+            self.layout
+                .to_page(page, x, y)
+                .is_some_and(|at| markup::hit_handle(mark, at, per_pixel).is_some())
+        });
+        let on_object = self.layout.hit(x, y).is_some_and(|(_, at)| {
+            marks
+                .hit(at, markup::HIT_SLOP * per_pixel.max(1.0))
+                .is_some()
+                || marks.fields.iter().any(|field| field.rect.contains(at))
+                || (!self.is_over_text(x, y) && markup::hit_mask(&marks.annotations, at).is_some())
+        });
+        !on_chosen && !on_object
     }
 
     pub(super) fn drag(&mut self, x: f32, y: f32) {
@@ -211,6 +268,12 @@ impl PdfViewer {
             };
             if !has_non_space && !layout_text.text(&range).trim().is_empty() {
                 has_non_space = true;
+            }
+            // A long selection's other pages have no line in the view.
+            if !self.layout.page_area(page).is_some_and(|area| {
+                area.y + area.height >= view.y && area.y <= view.y + view.height
+            }) {
+                continue;
             }
             for rect in layout_text.highlight(&range) {
                 let (Some((x0, y0)), Some((x1, y1))) = (
@@ -399,7 +462,14 @@ impl PdfViewer {
         &self,
         page: usize,
     ) -> Option<(&TextLayout, Selection, Vec<Quad>)> {
-        let selection = self.selection()?;
+        self.quads_in(self.selection()?, page)
+    }
+
+    pub(super) fn quads_in(
+        &self,
+        selection: TextSelection,
+        page: usize,
+    ) -> Option<(&TextLayout, Selection, Vec<Quad>)> {
         let text = self.texts.get(&page)?;
         let mut cache = self.selection_cache.borrow_mut();
         let range = Self::selection_on_layout(selection, page, text, &mut cache)?;
@@ -412,7 +482,11 @@ impl PdfViewer {
     }
 
     /// The part of `selection` on `page`, from its text.
-    fn page_selection_in(&self, selection: TextSelection, page: usize) -> Option<Selection> {
+    pub(super) fn page_selection_in(
+        &self,
+        selection: TextSelection,
+        page: usize,
+    ) -> Option<Selection> {
         Self::selection_on_layout(
             selection,
             page,
@@ -472,74 +546,5 @@ impl PdfViewer {
         }));
         self.selection_by_mouse = false;
         self.selection_release_doc = None;
-    }
-
-    /// Copies the selection, loading text for pages not yet seen.
-    pub fn copy_selection(&mut self) -> Task<PdfMessage> {
-        let Some(selection) = self.selection() else {
-            return Task::none();
-        };
-        self.copy_text(selection)
-    }
-
-    /// Copies the text of `selection`, as selected when Copy was asked
-    /// for, once every page of it has its text, asking again for any read
-    /// no longer on its way.
-    pub(super) fn copy_text(&mut self, selection: TextSelection) -> Task<PdfMessage> {
-        let missing: Vec<usize> = selection
-            .pages()
-            .filter(|page| !self.texts.contains_key(page))
-            .collect();
-        if !missing.is_empty() {
-            self.pending_copy = Some(selection);
-            let mut tasks = Vec::new();
-            for page in missing {
-                match self.displays.get(&page).cloned() {
-                    Some(display) => tasks.push(self.request_text(page, &display)),
-                    // Its text is requested when it arrives, see `DisplayReady`.
-                    None => tasks.push(self.ensure_display(page)),
-                }
-            }
-            return Task::batch(tasks);
-        }
-        self.pending_copy = None;
-        match self.selected_text_in(selection) {
-            Some(text) => iced::clipboard::write(text),
-            None => Task::none(),
-        }
-    }
-
-    /// Gives up a Copy waiting for `page`, which could not be read, and
-    /// says so: nothing is copied rather than the selection without it.
-    pub(super) fn copy_failed(&mut self, page: usize) {
-        let Some(selection) = self.pending_copy else {
-            return;
-        };
-        if selection.pages().contains(&page) {
-            self.pending_copy = None;
-            self.requests.push(Request::Notice(crate::fl!(
-                "pdf-copy-text-failed",
-                page = self.page_label(page)
-            )));
-        }
-    }
-
-    /// The selected text, from the pages whose text is loaded.
-    pub fn selected_text(&self) -> Option<String> {
-        self.selected_text_in(self.selection()?)
-    }
-
-    fn selected_text_in(&self, selection: TextSelection) -> Option<String> {
-        let text: Vec<String> = selection
-            .pages()
-            .filter_map(|page| {
-                Some(
-                    self.texts
-                        .get(&page)?
-                        .text(self.page_selection_in(selection, page)?),
-                )
-            })
-            .collect();
-        (!text.is_empty()).then(|| text.join("\n"))
     }
 }

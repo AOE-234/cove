@@ -178,6 +178,23 @@ pub fn invalidate_app_icon_cache(path: &Path) {
 /// caches the RGBA `image::Handle` in memory so reordering rows never encodes
 /// 1024 px PNGs or hits disk on the main thread.
 pub fn app_icon_handle(path: &Path) -> Option<iced::widget::image::Handle> {
+    icon_handle(path, || Some(app_icon(path)))
+}
+
+/// The picture macOS gives the system service `id`, as the Share menu shows it.
+pub fn service_icon_handle(id: &str) -> Option<iced::widget::image::Handle> {
+    icon_handle(Path::new(id), || {
+        let mut offered = preferred_services().into_iter();
+        offered
+            .find(|(known, _)| *known == id)
+            .map(|(_, service)| service.image())
+    })
+}
+
+fn icon_handle(
+    path: &Path,
+    icon: impl FnOnce() -> Option<Retained<NSImage>>,
+) -> Option<iced::widget::image::Handle> {
     if let Some(cached) = app_icon_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -185,7 +202,7 @@ pub fn app_icon_handle(path: &Path) -> Option<iced::widget::image::Handle> {
     {
         return cached.clone();
     }
-    let rendered = render_app_icon_rgba(path, 40);
+    let rendered = autoreleasepool(|_| icon().and_then(|icon| render_icon_rgba(&icon, 40)));
     app_icon_cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -193,9 +210,8 @@ pub fn app_icon_handle(path: &Path) -> Option<iced::widget::image::Handle> {
     rendered
 }
 
-fn render_app_icon_rgba(path: &Path, side_px: usize) -> Option<iced::widget::image::Handle> {
+fn render_icon_rgba(icon: &NSImage, side_px: usize) -> Option<iced::widget::image::Handle> {
     autoreleasepool(|_| {
-        let icon = app_icon(path);
         let rep = crate::bitmap_macos::clear(side_px, side_px, 2.0)?;
         let side_pt = side_px as f64 / 2.0;
         let ctx = NSGraphicsContext::graphicsContextWithBitmapImageRep(&rep)?;

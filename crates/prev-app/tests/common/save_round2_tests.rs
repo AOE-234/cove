@@ -166,8 +166,8 @@ fn a_failed_write_is_never_tried_again() {
         let generation = driver.pdf(id).unwrap().edits();
         let doc = driver.prev.doc(id);
         driver.send_pdf(doc, pdf_window::Message::AutosaveDue(generation));
-        driver.run_for(Duration::from_millis(600));
-        assert!(driver.prev.windows.contains_key(&id));
+        let pdf = driver.pdf(id).unwrap();
+        assert!(!pdf.has_saves_running(), "{trigger}: tried again");
         assert_eq!(page_count(&path, None), Some(1), "{trigger}");
         assert_eq!(std::fs::read(&path).unwrap(), before, "{trigger}");
     }
@@ -194,7 +194,7 @@ fn edits_after_a_failed_write_stay_in_the_window_and_export_whole() {
     let generation = driver.pdf(id).unwrap().edits();
     let doc = driver.prev.doc(id);
     driver.send_pdf(doc, pdf_window::Message::AutosaveDue(generation));
-    driver.run_for(Duration::from_millis(500));
+    assert!(!driver.pdf(id).unwrap().has_saves_running());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let copy = dir.path().join("copy.pdf");
     driver.export(id, &[], &copy);
@@ -374,9 +374,12 @@ fn a_slow_write_never_holds_up_the_window() {
     let (entered, ready) = std::sync::mpsc::channel();
     let (release, held) = std::sync::mpsc::channel();
     let stall = std::thread::spawn(move || {
-        let mut fifo = std::fs::OpenOptions::new().write(true).open(fifo).unwrap();
+        let path = fifo;
+        let mut fifo = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         entered.send(()).unwrap();
         let _ = held.recv_timeout(Duration::from_secs(3));
+        // A list that is empty is read once more, and nobody would write again.
+        std::fs::remove_file(path).unwrap();
         fifo.write_all(b"").unwrap();
     });
     driver.edit(id, note("Slow grade"));
@@ -868,7 +871,7 @@ fn finder_locked_pdf_photo_and_markdown_report_plain_messages_and_protect_origin
     drop(lock);
     assert_eq!(std::fs::read(&path).unwrap(), before);
 
-    // Concurrent ⌘S on locked PDF preserves the locked-file sentence.
+    // A second ⌘S on locked PDF preserves the locked-file sentence.
     let (_dir, path) = form_fixture_in_folder();
     let before = std::fs::read(&path).unwrap();
     let (mut driver, id) = Driver::new().with_file(&path);
@@ -878,11 +881,11 @@ fn finder_locked_pdf_photo_and_markdown_report_plain_messages_and_protect_origin
     for _ in 0..2 {
         let save = driver.prev.shortcut(driver.prev.doc(id), Action::Save);
         driver.add(save);
+        assert!(driver.run_until(AMPLE, |d| {
+            d.pdf(id)
+                .is_some_and(|p| p.save_failed() && !p.has_saves_running())
+        }));
     }
-    assert!(driver.run_until(AMPLE, |d| {
-        d.pdf(id)
-            .is_some_and(|p| p.save_failed() && !p.has_saves_running())
-    }));
     driver.run_for(Duration::from_millis(200));
     assert_eq!(notice(&driver, id).as_deref(), Some(expected_locked));
     drop(lock);
@@ -951,9 +954,9 @@ fn finder_locked_pdf_photo_and_markdown_report_plain_messages_and_protect_origin
         d.images(id).is_some_and(|i| i.current_path() == path_a)
     }));
     driver.send_image(driver.prev.doc(id), image_window::Message::Save);
-    assert!(driver.run_until(AMPLE, |_| image_size(&path_a) == (20, 40)));
-    driver.run_for(Duration::from_millis(200));
-    assert!(driver.images(id).unwrap().notices().is_empty());
+    assert!(driver.run_until(AMPLE, |d| {
+        image_size(&path_a) == (20, 40) && d.images(id).unwrap().notices().is_empty()
+    }));
 
     // 4. Markdown locked: warns on ⌘S, saves & clears notice once unlocked; Share works on Markdown.
     use prev::markdown::Message as M;
@@ -994,11 +997,10 @@ fn finder_locked_pdf_photo_and_markdown_report_plain_messages_and_protect_origin
     assert!(!std::fs::read_to_string(&path).unwrap().contains('!'));
     drop(lock);
     driver.send(Message::Markdown(doc, M::SaveEdit));
-    assert!(driver.run_until(AMPLE, |_| {
+    assert!(driver.run_until(AMPLE, |d| {
         std::fs::read_to_string(&path).is_ok_and(|t| t.contains('!'))
+            && md(d, doc).is_some_and(|m| m.notice().is_none())
     }));
-    driver.run_for(Duration::from_millis(200));
-    assert_eq!(md(&driver, doc).and_then(|m| m.notice()), None);
 }
 
 #[test]

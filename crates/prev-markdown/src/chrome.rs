@@ -120,6 +120,8 @@ pub(super) fn highlight_selection(
 
 pub struct State {
     pub font_draft: Option<String>,
+    /// The size the box showed, when it is for the note beside this one.
+    pub(super) font_beside: Option<u8>,
     font_id: Id,
     pub search: bool,
     /// Whether the search field has keyboard focus; only then does its
@@ -165,6 +167,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             font_draft: None,
+            font_beside: None,
             font_id: Id::unique(),
             search: false,
             search_focused: false,
@@ -399,12 +402,14 @@ fn layout_with(width: f32, bar: Bar, stepper: bool, pan_allowed: bool) -> Layout
 
 impl MarkdownWindow {
     pub fn folder_blocked(&self) -> bool {
-        self.export_open()
-            || self
-                .chrome
-                .name
-                .as_ref()
-                .is_some_and(|n| n.phase != bar::rename::RenamePhase::Editing)
+        self.export_open() || self.rename_in_progress()
+    }
+
+    pub fn rename_in_progress(&self) -> bool {
+        self.chrome
+            .name
+            .as_ref()
+            .is_some_and(|n| n.phase != bar::rename::RenamePhase::Editing)
     }
 
     pub fn blocks_shortcut_input(&self) -> bool {
@@ -555,7 +560,8 @@ impl MarkdownWindow {
                 if self.overflow && self.reading.open_panel() == Some(Group::Layout) {
                     let _ = self.reading.update(Control::Show(Group::Layout));
                 }
-                self.chrome.font_draft = Some(self.font_size.to_string());
+                self.chrome.font_draft = Some(self.pointed_layout().0.to_string());
+                self.chrome.font_beside = self.peer_zoom.get().and_then(|peer| peer.text_size);
                 let id = self.chrome.font_id.clone();
                 Task::batch([operation::focus(id.clone()), operation::select_all(id)])
             }
@@ -565,9 +571,10 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
-            Message::TextSizeCommit => self.set_font(self.chrome.valid_size(self.font_size)),
+            Message::TextSizeCommit => self.commit_text_size(),
             Message::TextSizeCancel => {
                 self.chrome.font_draft = None;
+                self.chrome.font_beside = None;
                 unfocus()
             }
             Message::More(open) => {
@@ -714,39 +721,14 @@ impl MarkdownWindow {
                 }
                 Task::none()
             }
-            Message::Context(point) => {
-                if point.is_some() {
-                    self.chrome.context_revision = self.content_revision;
-                    self.chrome.pill_dismissed = true;
-                    if self.chrome.pending_word_context {
-                        self.chrome.pending_word_context = false;
-                        self.chrome.context_word = true;
-                        self.chrome.context_cleared_selection = None;
-                    } else {
-                        self.chrome.context_word = false;
-                        // Hold any cleared selection briefly so a paired
-                        // `RightClickWord` emitted by the inner text widget on
-                        // the same right-click can restore it when the click
-                        // landed inside that highlighted phrase.
-                        self.chrome.context_cleared_selection = self.chrome.selection.take();
-                    }
-                } else {
-                    self.chrome.context_word = false;
-                    self.chrome.pending_word_context = false;
-                    self.chrome.context_cleared_selection = None;
-                }
-                self.chrome.context = point;
-                self.chrome.context_drill = false;
-                self.chrome.context_link = None;
-                // The inner block and the outer reader can report the same
-                // press in either order. Hover alone isn't a block click.
-                let pending = std::mem::take(&mut self.chrome.pending_block_context);
-                self.chrome.context_block_hit = point.is_some() && pending;
-                if !self.chrome.context_block_hit {
-                    self.chrome.context_rich = None;
-                    self.chrome.context_code = point.and_then(|_| self.hovered_code_source());
-                }
-                Task::none()
+            Message::Context(point) => self.open_context(point, false),
+            Message::PillContext => {
+                let point = self
+                    .chrome
+                    .lookup_window_point
+                    .get()
+                    .map(|(x, y)| iced::Point::new(x as f32, y as f32));
+                self.open_context(point, true)
             }
             Message::RightClickWord {
                 block,
@@ -913,6 +895,10 @@ impl MarkdownWindow {
             Message::RevealFile => {
                 RenameController::reveal(&mut self.chrome.name, &self.path);
             }
+            Message::Rename if self.edit.saving => {
+                self.notice = Some(crate::fl!("rename-still-saving"));
+                return Task::none();
+            }
             Message::Rename => {
                 if self.file_edits.shared() {
                     self.notice =
@@ -930,7 +916,10 @@ impl MarkdownWindow {
                     Err(error) => self.notice = Some(error),
                 }
             }
-            Message::Renamed(from, RenameMove::Moved { path, .. }) => {
+            Message::Renamed(from, RenameMove::Moved { path, .. }, problem) => {
+                if problem.is_some() {
+                    self.notice = problem;
+                }
                 for stop in self.back.iter_mut().chain(&mut self.forward) {
                     if stop.path == from {
                         stop.path.clone_from(&path);
@@ -943,14 +932,11 @@ impl MarkdownWindow {
                 }
                 self.watching.store(false, Ordering::Relaxed);
                 self.watching = Arc::new(AtomicBool::new(true));
-                self.path = path.clone();
+                self.path = path;
                 self.chrome.name = None;
-                if let Some(problem) = super::revert::follow_rename(&from, &path) {
-                    self.notice = Some(problem);
-                }
                 return self.watch_changes();
             }
-            Message::Renamed(from, failed) => {
+            Message::Renamed(from, failed, _) => {
                 if self.path != from && !matches!(failed, RenameMove::Recovery(_)) {
                     return Task::none();
                 }

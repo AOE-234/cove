@@ -273,7 +273,7 @@ impl ReaderShell {
         );
         anchored(
             anchor,
-            self.overflow.then(menu),
+            self.overflow.then(|| crate::ui::in_front(menu)),
             Placement::DocumentMore,
             close,
             escape,
@@ -292,7 +292,8 @@ impl ReaderShell {
             true,
             doc::PITCH,
         );
-        self.reading.split_options_card(anchor, send, panel)
+        self.reading
+            .split_options_card(anchor, send, || crate::ui::in_front(panel))
     }
 
     pub fn laser_toolbar_button<'a, M: Clone + 'a>(
@@ -327,7 +328,7 @@ impl ReaderShell {
             anchor,
             self.laser
                 .options_open
-                .then(|| laser::options_card(&self.laser).map(send)),
+                .then(|| crate::ui::in_front(|| laser::options_card(&self.laser).map(send))),
             Placement::AnchoredCenter { width: ROW_WIDTH },
             send(laser::Event::CloseOptions),
             escape,

@@ -2,7 +2,29 @@
 //! file, for closing, quitting and sharing, which wait for the writes to
 //! finish.
 
+use prev_pdf::worker::FileStamp;
+use prev_store::atomic::FileIdentity;
 use std::path::Path;
+
+pub fn pdf_file_identity(stamp: FileStamp) -> FileIdentity {
+    FileIdentity {
+        len: stamp.len,
+        dev: stamp.dev,
+        ino: stamp.ino,
+        mtime_sec: stamp.mtime_sec,
+        mtime_nsec: stamp.mtime_nsec,
+    }
+}
+
+pub fn pdf_file_stamp(file: FileIdentity) -> FileStamp {
+    FileStamp {
+        len: file.len,
+        dev: file.dev,
+        ino: file.ino,
+        mtime_sec: file.mtime_sec,
+        mtime_nsec: file.mtime_nsec,
+    }
+}
 
 /// What a window's file lacks of what the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +195,15 @@ pub mod picture {
     #[derive(Debug, Clone)]
     pub struct Revision(Arc<std::sync::Mutex<prev_store::atomic::FileIdentity>>);
 
+    /// What stands at a photo's path now, against the file it was read from.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum OnDisk {
+        Same,
+        Changed,
+        /// Cove is reading or writing it, so nobody can tell yet.
+        Busy,
+    }
+
     impl Revision {
         pub fn new(identity: prev_store::atomic::FileIdentity) -> Self {
             Self(Arc::new(std::sync::Mutex::new(identity)))
@@ -182,10 +213,17 @@ pub mod picture {
             self.0.try_lock().ok().map(|identity| identity.clone())
         }
 
+        pub fn on_disk(&self, path: &Path) -> OnDisk {
+            match self.0.try_lock() {
+                Ok(identity) if identity.require_at(path).is_ok() => OnDisk::Same,
+                Err(std::sync::TryLockError::WouldBlock) => OnDisk::Busy,
+                _ => OnDisk::Changed,
+            }
+        }
+
+        /// A guard asks this. It must not go on before the file is known.
         pub fn matches(&self, path: &Path) -> bool {
-            self.0
-                .try_lock()
-                .is_ok_and(|identity| identity.require_at(path).is_ok())
+            self.on_disk(path) == OnDisk::Same
         }
 
         /// Read metadata only from the file the pixels came from, even

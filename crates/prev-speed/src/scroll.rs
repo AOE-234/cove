@@ -140,6 +140,7 @@ impl Window {
             &mut self.renderer,
         );
         let mut messages = Vec::new();
+        iced_winit::input::note_button_events(events);
         let _ = ui.update(
             events,
             cursor,
@@ -263,8 +264,6 @@ pub(crate) struct Frames {
 pub(crate) use crate::ms;
 use crate::stats::percentile;
 
-mod pacing;
-
 /// Runs `steps` of scrolling, a frame each 8.3 ms in real time.
 fn scroll(window: &mut Window, steps: &[f32], cursor: mouse::Cursor) -> Frames {
     drive(window, steps, cursor, |_, dy| mouse::ScrollDelta::Pixels {
@@ -280,7 +279,6 @@ pub(crate) fn drive(
     delta: impl Fn(usize, f32) -> mouse::ScrollDelta,
 ) -> Frames {
     let mut last_x = window.window.viewer().map(|v| v.view.x);
-    let mut replay = pacing::Replay::from_env();
     let mut frames = Frames::default();
     let mut last_y = window.window.viewer().map(|v| v.view.y);
     let mut previous: HashSet<Id> = HashSet::new();
@@ -307,10 +305,7 @@ pub(crate) fn drive(
             let event = Event::Mouse(mouse::Event::WheelScrolled {
                 delta: delta(index, dy),
             });
-            let events = std::slice::from_ref(&event);
-            let inputs = replay.as_mut().map(|input| input.events(dy, cursor));
-            let events = inputs.as_deref().unwrap_or(events);
-            let messages = window.events(events, cursor);
+            let messages = window.events(&[event], cursor);
             events_time += begun.elapsed();
             if !messages.is_empty() {
                 let begun = Instant::now();
@@ -354,27 +349,6 @@ pub(crate) fn drive(
                 .sum();
             previous = images.iter().map(|(id, _)| *id).collect();
             frames.gpu_mb.push(new as f64 / 1e6);
-            if std::env::var_os("PREV_SPEED_DEBUG").is_some() && index % 30 == 0 {
-                let pages = viewer.layout.visible_pages(&viewer.view);
-                let with_display = pages
-                    .iter()
-                    .filter(|page| {
-                        viewer.page_tiles_ready(**page) || viewer.page_preview(**page).is_some()
-                    })
-                    .count();
-                eprintln!(
-                    "frame {index}: view y {:.0}, pages {pages:?}, with preview or tiles {with_display}, tiles missing {missing}/{total}, arrived {}, request to arrival of the last 20: {:?} ms",
-                    viewer.view.y,
-                    viewer.tile_latencies.len(),
-                    viewer
-                        .tile_latencies
-                        .iter()
-                        .rev()
-                        .take(20)
-                        .map(|d| d.as_millis())
-                        .collect::<Vec<_>>()
-                );
-            }
             if missing > 0 {
                 frames.late += 1;
                 run += 1;
@@ -501,8 +475,8 @@ pub fn run(dir: &Path, only: Option<&str>) {
     }
 }
 
-/// Press with no preceding move. Replay a 360-point drag and let the
-/// widget coast, timing input, view updates, layout and headless drawing.
+/// Press with no preceding move, drag 360 points and let the page coast,
+/// timing input, view updates, layout and drawing.
 pub fn hand(dir: &Path) {
     use iced::keyboard::{Event::ModifiersChanged, Modifiers};
     use mouse::{Button::Left, Event::*};
@@ -512,11 +486,8 @@ pub fn hand(dir: &Path) {
         let messages = window.events(&[event], mouse::Cursor::Available(point));
         window.apply(messages);
     };
-    send(
-        &mut window,
-        Event::Keyboard(ModifiersChanged(Modifiers::COMMAND)),
-        point,
-    );
+    let command = Event::Keyboard(ModifiersChanged(Modifiers::COMMAND));
+    send(&mut window, command, point);
     send(&mut window, Event::Mouse(ButtonPressed(Left)), point);
     let y = |window: &Window| window.window.viewer().unwrap().view.y;
     let start = y(&window);
@@ -529,11 +500,8 @@ pub fn hand(dir: &Path) {
         window.apply(arrived);
         if frame <= 120 {
             point.y -= 3.;
-            send(
-                &mut window,
-                Event::Mouse(CursorMoved { position: point }),
-                point,
-            );
+            let moved = Event::Mouse(CursorMoved { position: point });
+            send(&mut window, moved, point);
         } else if frame == 121 {
             at_release = y(&window);
             send(&mut window, Event::Mouse(ButtonReleased(Left)), point);

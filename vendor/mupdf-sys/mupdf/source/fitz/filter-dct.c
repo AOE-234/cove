@@ -22,6 +22,8 @@
 
 #include "mupdf/fitz.h"
 
+#include "image-imp.h"
+
 #include <stdio.h>
 #include <jpeglib.h>
 
@@ -46,6 +48,8 @@ typedef struct
 	struct jpeg_decompress_struct cinfo;
 	struct jpeg_source_mgr srcmgr;
 	struct jpeg_error_mgr errmgr;
+	struct jpeg_progress_mgr progress;
+	size_t used, budget; /* Cove: memory for this picture, and the most it may take */
 	jmp_buf jb;
 	char msg[JMSG_LENGTH_MAX];
 
@@ -71,13 +75,16 @@ static void *
 fz_dct_mem_alloc(j_common_ptr cinfo, size_t size)
 {
 	fz_dctd *state = JZ_DCT_STATE_FROM_CINFO(cinfo);
-	return Memento_label(fz_malloc_no_throw(state->ctx, size), "dct_alloc");
+	void *p = size <= state->budget && state->used <= state->budget - size ? fz_malloc_no_throw(state->ctx, size) : NULL;
+	state->used += p ? size : 0;
+	return Memento_label(p, "dct_alloc");
 }
 
 static void
 fz_dct_mem_free(j_common_ptr cinfo, void *object, size_t size)
 {
 	fz_dctd *state = JZ_DCT_STATE_FROM_CINFO(cinfo);
+	state->used -= object ? size : 0;
 	fz_free(state->ctx, object);
 }
 
@@ -185,6 +192,23 @@ static void skip_input_data_dct(j_decompress_ptr cinfo, long num_bytes)
 	}
 }
 
+/* Cove: every scan of a JPEG goes over all of it, whatever the file has. No
+ * picture made to be seen needs 64 scans. */
+#define FREE_SCANNING ((uint64_t)1 << 26)
+
+static void watch_scans_dct(j_common_ptr cinfo_)
+{
+	j_decompress_ptr cinfo = (j_decompress_ptr)cinfo_;
+	fz_dctd *state = JZ_DCT_STATE_FROM_CINFO(cinfo);
+	uint64_t blocks = 0;
+	int i;
+
+	for (i = 0; i < cinfo->num_components; i++)
+		blocks += (uint64_t)cinfo->comp_info[i].width_in_blocks * cinfo->comp_info[i].height_in_blocks;
+	if (cinfo->input_scan_number > 64 && blocks * cinfo->progress->pass_counter / cinfo->total_iMCU_rows > FREE_SCANNING)
+		fz_throw(state->ctx, FZ_ERROR_LIMIT, "JPEG has too many scans");
+}
+
 /* Invert CMYK polarity if it is a standalone JPEG file.
  * For JPEG images embedded in PDF files, the CMYK data is normal.
  * For JPEG images created by Photoshop, the CMYK data is inverted.
@@ -283,7 +307,13 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 			cinfo->scale_num = 8/(1<<state->l2factor);
 			cinfo->scale_denom = 8;
 
+			/* Several scans are held whole, next to the finished picture. */
+			if (jpeg_has_multiple_scans(cinfo))
+				state->used += (size_t)cinfo->image_width * cinfo->image_height * cinfo->num_components >> (2 * state->l2factor);
+			state->progress.progress_monitor = watch_scans_dct;
+			cinfo->progress = &state->progress;
 			jpeg_start_decompress(cinfo);
+			cinfo->progress = NULL;
 
 			state->stride = cinfo->output_width * cinfo->output_components;
 			state->scanline = Memento_label(fz_malloc(ctx, state->stride), "dct_scanline");
@@ -367,12 +397,13 @@ close_dctd(fz_context *ctx, void *state_)
 }
 
 fz_stream *
-fz_open_dctd(fz_context *ctx, fz_stream *chain, int color_transform, int invert_cmyk, int l2factor, fz_stream *jpegtables)
+fz_open_dctd(fz_context *ctx, fz_stream *chain, size_t stored, int color_transform, int invert_cmyk, int l2factor, fz_stream *jpegtables)
 {
 	fz_dctd *state = fz_malloc_struct(ctx, fz_dctd);
 	j_decompress_ptr cinfo = &state->cinfo;
 
 	state->ctx = ctx;
+	state->budget = fz_picture_budget(stored);
 
 	fz_try(ctx)
 		fz_dct_mem_init(cinfo, state);

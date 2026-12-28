@@ -1,5 +1,9 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 //! Made-up test files, so no real document or photo is ever measured:
-//! text PDFs (with and without an outline), "scanned" PDFs whose pages are
+//! text PDFs, "scanned" PDFs whose pages are
 //! full-page JPEGs at 300 dpi, a PDF with a form field, and phone-sized
 //! photos as JPEG and HEIC (the HEICs made by macOS's own encoder).
 
@@ -169,9 +173,8 @@ enum Content {
     Scan,
 }
 
-/// A PDF of `pages` pages, with an outline of `outline` entries (none for
-/// 0) and, with `form`, a text field on the first page.
-fn document(pages: usize, content: Content, outline: usize, form: bool) -> Vec<u8> {
+/// A PDF of `pages` pages and, with `form`, a text field on the first page.
+fn document(pages: usize, content: Content, form: bool) -> Vec<u8> {
     let mut pdf = Pdf::default();
     let catalog = pdf.reserve();
     let tree = pdf.reserve();
@@ -238,34 +241,6 @@ fn document(pages: usize, content: Content, outline: usize, form: bool) -> Vec<u
             " /AcroForm << /Fields [{field} 0 R] /DA (/Helv 0 Tf 0 g) /DR << /Font << /Helv {font} 0 R >> >> >>"
         );
     }
-    if outline > 0 {
-        let root = pdf.reserve();
-        let items: Vec<usize> = (0..outline).map(|_| pdf.reserve()).collect();
-        for (index, &item) in items.iter().enumerate() {
-            let page = kids[index * kids.len() / outline];
-            let mut body = format!(
-                "<< /Title (Section {} of the course reader) /Parent {root} 0 R /Dest [{page} 0 R /XYZ 0 792 0]",
-                index + 1
-            );
-            if index > 0 {
-                let _ = write!(body, " /Prev {} 0 R", items[index - 1]);
-            }
-            if let Some(next) = items.get(index + 1) {
-                let _ = write!(body, " /Next {next} 0 R");
-            }
-            body.push_str(" >>");
-            pdf.set(item, body);
-        }
-        pdf.set(
-            root,
-            format!(
-                "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {outline} >>",
-                items[0],
-                items[outline - 1]
-            ),
-        );
-        let _ = write!(extra, " /Outlines {root} 0 R");
-    }
     pdf.set(
         catalog,
         format!("<< /Type /Catalog /Pages {tree} 0 R{extra} >>"),
@@ -273,16 +248,16 @@ fn document(pages: usize, content: Content, outline: usize, form: bool) -> Vec<u
     pdf.finish(catalog)
 }
 
-pub fn text_pdf(pages: usize, outline: usize) -> Vec<u8> {
-    document(pages, Content::Text, outline, false)
+pub fn text_pdf(pages: usize) -> Vec<u8> {
+    document(pages, Content::Text, false)
 }
 
 pub fn scan_pdf(pages: usize) -> Vec<u8> {
-    document(pages, Content::Scan, 0, false)
+    document(pages, Content::Scan, false)
 }
 
 pub fn form_pdf(pages: usize) -> Vec<u8> {
-    document(pages, Content::Text, 0, true)
+    document(pages, Content::Text, true)
 }
 
 /// A photo-like picture: soft gradients with sensor noise.
@@ -303,18 +278,12 @@ fn photo(width: u32, height: u32) -> image::RgbImage {
 /// Writes every fixture into `dir`.
 pub fn write_all(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
-    std::fs::write(dir.join("packet-300.pdf"), text_pdf(300, 0))?;
-    for outline in [300, 3000] {
-        std::fs::write(
-            dir.join(format!("packet-300-outline-{outline}.pdf")),
-            text_pdf(300, outline),
-        )?;
-    }
+    std::fs::write(dir.join("packet-300.pdf"), text_pdf(300))?;
     std::fs::write(dir.join("scans-20.pdf"), scan_pdf(20))?;
     std::fs::write(dir.join("form-3.pdf"), form_pdf(3))?;
     std::fs::write(
         dir.join("scans-form-3.pdf"),
-        document(3, Content::Scan, 0, true),
+        document(3, Content::Scan, true),
     )?;
     for (name, width, height) in PHOTOS {
         let picture = photo(width, height);

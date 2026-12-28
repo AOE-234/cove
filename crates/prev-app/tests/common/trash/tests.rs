@@ -4,6 +4,7 @@ use super::*;
 use crate::app::save_tests::{Driver, field_on_disk, fill, form_in_folder, note, notes_on_disk};
 use keyboard::key::Named;
 use prev::pdf::viewer::editing::EditMessage;
+use prev::saving::pdf_file_identity;
 use std::time::Duration;
 
 mod late_arrival;
@@ -67,7 +68,7 @@ fn last_question(prev: &Prev) -> u64 {
 
 fn bare() -> Prev {
     crate::app::save_tests::isolate_stores();
-    Prev::with_settings(Settings::default(), None, None)
+    Prev::with_settings(prev_test_kit::settings(), None, None)
 }
 
 fn pick(prev: &mut Prev, id: window::Id, path: &Path, mode: start::Pick) {
@@ -149,6 +150,42 @@ fn picking_several_files_moves_exactly_those_and_cancel_or_empty_moves_nothing()
     let _ = prev.update(Message::Key(id, key, mods));
     assert!(prev.trash_asked.is_empty() && prev.trash_questions.is_empty() && files[0].exists());
     assert!(!prev.can_trash_front(&prev.windows[&id]));
+}
+
+fn picking(prev: &Prev, id: window::Id) -> bool {
+    match &prev.windows[&id].active_tab().content {
+        Content::Start(start) => start.picking(),
+        Content::Document(_) => panic!("not a Start window"),
+    }
+}
+
+#[test]
+fn files_not_visibly_picked_never_leave_start_in_picking_mode() {
+    let mut prev = bare();
+    let (_dir, files) = recent_folder(&mut prev, &["a.pdf", "b.pdf", "c.pdf"]);
+    let id = start_window(&mut prev);
+    for arrow_first in [false, true] {
+        if arrow_first {
+            let _ = prev.update(Message::StartMove(id, start::Move::Down));
+        }
+        let _ = prev.trash_from_start(id, Some(files[1].clone()));
+        answer(&mut prev, false, false);
+        assert!(files[1].exists() && !picking(&prev, id), "{arrow_first}");
+    }
+
+    for file in &files[..2] {
+        pick(&mut prev, id, file, start::Pick::Toggle);
+    }
+    let both = picked(&prev, id);
+    assert!(both.contains(&files[0]) && picking(&prev, id));
+    for gone in [&files[0], &files[1]] {
+        std::fs::remove_file(gone).unwrap();
+        let left: Vec<_> = files.iter().filter(|file| file.exists()).collect();
+        let listed = left.iter().map(|f| ((*f).clone(), f.metadata().unwrap()));
+        let _ = prev.set_recent_files(listed.collect());
+        assert!(!picked(&prev, id).contains(gone));
+    }
+    assert!(picked(&prev, id).is_empty() && !picking(&prev, id));
 }
 
 #[test]
@@ -562,25 +599,6 @@ fn the_warning_names_few_files() {
 }
 
 #[test]
-fn markdown_replaced_before_trash_prompt_stays_open_and_untouched() {
-    let dir = crate::app::test_folder();
-    let path = dir.path().join("notes.md");
-    std::fs::write(&path, "Original").unwrap();
-    let mut d = Driver::new();
-    let (_, doc) = d.open_markdown(&path, LIMIT);
-    let other = dir.path().join("replacement");
-    std::fs::write(&other, "Replacement").unwrap();
-    std::fs::rename(other, &path).unwrap();
-    let task = d.prev.shortcut(doc, Action::MoveToTrash);
-    d.add(task);
-    assert!(d.prev.trash_asked.is_empty());
-    assert!(d.run_until(LIMIT, |d| !d.prev.trash_notes.is_empty()));
-    assert!(d.prev.trash_notes[0].1.contains("Another app changed it"));
-    assert_eq!(d.prev.tab_showing(&path), Some(doc));
-    assert_eq!(std::fs::read_to_string(path).unwrap(), "Replacement");
-}
-
-#[test]
 fn a_photo_replaced_by_another_app_is_never_trashed_and_one_cove_saved_still_is() {
     use prev::image::window::Message as I;
     for replaced in [true, false] {
@@ -611,6 +629,30 @@ fn a_photo_replaced_by_another_app_is_never_trashed_and_one_cove_saved_still_is(
             answer(&mut d.prev, false, false);
         }
     }
+}
+
+/// The watch leaves a replacement it could not open alone; the Trash still has
+/// to know that this is not the file shown.
+#[test]
+fn a_pdf_replaced_by_a_damaged_one_is_not_watched_for_again_and_never_trashed() {
+    use prev_store::atomic::FileIdentity;
+    let (_dir, path) = form_in_folder();
+    let (mut d, id) = Driver::new().with_file(&path);
+    let doc = d.prev.doc(id);
+    std::fs::write(&path, b"%PDF-1.7 half a file").unwrap();
+    let there = FileIdentity::of_path(&path).ok();
+    d.send(Message::PdfWatchTick);
+    assert!(d.run_until(LIMIT, |d| {
+        let watched = d.pdf(id).and_then(|pdf| pdf.watched_stamp());
+        watched.map(pdf_file_identity) == there
+    }));
+    let shown = d.pdf(id).unwrap().file_stamp();
+    assert_ne!(shown.map(pdf_file_identity), there);
+    let task = d.prev.shortcut(doc, Action::MoveToTrash);
+    d.add(task);
+    assert!(d.run_until(LIMIT, |d| !d.prev.trash_notes.is_empty()));
+    assert!(d.prev.trash_asked.is_empty() && path.exists());
+    assert!(d.prev.trash_notes[0].1.contains("Another app changed it"));
 }
 
 #[test]

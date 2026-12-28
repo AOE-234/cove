@@ -1,6 +1,15 @@
 use super::*;
 
 impl PdfWindow {
+    /// Whether the keyboard is in a field of the window's own, not the page.
+    pub fn typing_in_own_field(&self) -> bool {
+        self.search_focused
+            || self.page_input.is_some()
+            || self.editing_bookmark.is_some()
+            || self.editing_note_folder.is_some()
+            || self.name_popover.is_some()
+    }
+
     pub fn rename_in_progress(&self) -> bool {
         self.name_popover
             .as_ref()
@@ -41,7 +50,7 @@ impl PdfWindow {
 
     pub fn open_name_popover_with_text(&mut self, text: &str) -> Task<Message> {
         self.close_overflow();
-        self.menu = None;
+        self.close_tool_menu();
         self.name_popover = Some(RenameController::named(text));
         Task::batch([
             self.search_dropdown(false),
@@ -61,9 +70,7 @@ impl PdfWindow {
             && !self.is_typing()
             && !viewer.has_edits_in_flight()
             && !viewer.circle_edit_owed()
-            && self.pending_note_colors == 0
-            && self.active_insert.is_none()
-            && self.pending_inserts.is_empty()
+            && !self.edits_arriving()
             && !viewer.figures_dirty()
             && self.save_generation == self.saved_generation
             && self.saves_running == 0
@@ -185,8 +192,12 @@ impl PdfWindow {
     }
 
     pub fn mark_save_failed_for_rename(&mut self) {
-        self.save_failed = true;
-        self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
+        if self.half_redacted() {
+            self.show_half_redacted();
+        } else {
+            self.save_failed = true;
+            self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
+        }
         self.set_name_popover_error(crate::fl!("rename-save-failed"));
     }
 }

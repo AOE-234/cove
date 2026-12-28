@@ -30,6 +30,7 @@ tiff = { version = "0.11", default-features = false, features = ["lzw"] }
 tiny-skia = "0.11"
 usvg = "0.46"
 resvg = "0.46"
+ttf-parser = "0.25"
 unicode-segmentation = "1"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSActionCell", "NSAlert", "NSAppearance", "NSApplication", "NSAttributedString", "NSBitmapImageRep", "NSButton", "NSButtonCell", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDocumentController", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPasteboard", "NSPasteboardItem", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "NSPrinter", "NSResponder", "NSRunningApplication", "NSSharingService", "NSStringDrawing", "NSTextAttachment", "NSToolbar", "NSView", "NSWindow", "NSWorkspace", "block2", "objc2-core-foundation"] }

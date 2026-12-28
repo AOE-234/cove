@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 #[path = "drag_files.rs"]
 mod files;
+pub(crate) use files::clean_up_after_crashes;
 pub use files::{clean_up, temp_file};
 
 use crate::dnd;
@@ -19,10 +20,7 @@ use crate::paste::{IMAGE_TYPES, PAGES_TYPE, TEXT_TYPE};
 /// Largest side of a drag's preview image, in pixels.
 const ICON_SIDE: u32 = 128;
 
-/// Set while a drag of page thumbnails is under way inside a window, so
-/// the app reports the pointer leaving the window, where the drag becomes
-/// one other windows and apps can take; and while an image annotation
-/// moves on an image's markup, which may be let go over the sidebar.
+/// Track page drags across windows and image drags over the sidebar.
 pub static WATCH_POINTER: AtomicBool = AtomicBool::new(false);
 
 pub fn watch_pointer(watch: bool) {
@@ -227,11 +225,12 @@ fn web_image(uri: &str) -> Option<Vec<u8>> {
         .flatten()
 }
 
-/// Fetches `url` with the Mac's own curl, within a time and size.
+/// Fetches `url` with the Mac's own curl, within a size and a time shorter
+/// than a closing window waits for it.
 fn download(url: &str) -> Option<Vec<u8>> {
     let output = std::process::Command::new("/usr/bin/curl")
         .args(["--disable", "--proto", "=http,https"])
-        .args(["--silent", "--fail", "--location", "--max-time", "20"])
+        .args(["--silent", "--fail", "--location", "--max-time", "15"])
         .args(["--max-filesize", &MAX_DOWNLOAD.to_string(), "--", url])
         .stdin(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -272,18 +271,13 @@ pub fn how_to_save() -> String {
 
 /// `bitmap` as a PNG, for dragging images out.
 pub fn png(bitmap: &Bitmap) -> Option<Vec<u8>> {
-    let image = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.pixels.clone())?;
-    let mut png = Vec::new();
-    image
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .ok()?;
-    Some(png)
+    crate::paste::png_bytes(bitmap.width, bitmap.height, &bitmap.pixels).ok()
 }
 
 /// A preview of an RGBA image for under the pointer, scaled down to fit
 /// `ICON_SIDE`, held near its middle.
 pub fn icon(width: u32, height: u32, rgba: &[u8]) -> Option<Icon> {
-    let image = image::RgbaImage::from_raw(width, height, rgba.to_vec())?;
+    let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, rgba)?;
     let scale = (ICON_SIDE as f32 / width.max(height).max(1) as f32).min(1.0);
     let (width, height) = (
         ((width as f32 * scale).round() as u32).max(1),
@@ -388,7 +382,7 @@ pub fn page_card_icon(
 /// Where files for drags are written: the cache folder, else the temporary
 /// folder.
 pub fn drag_folder() -> PathBuf {
-    let process = format!("prev-drag-{}", std::process::id());
+    let process = format!("{}{}", files::FOLDER_PREFIX, std::process::id());
     #[cfg(test)]
     return std::env::temp_dir().join(process);
     #[cfg(not(test))]

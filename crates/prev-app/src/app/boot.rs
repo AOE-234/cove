@@ -95,7 +95,6 @@ impl Prev {
             reading_app_picker: false,
             share_customizer_entries: Vec::new(),
             control: false,
-            modifiers: Modifiers::empty(),
             windows: BTreeMap::new(),
             next_doc: 0,
             recent_files: Vec::new(),
@@ -128,6 +127,7 @@ impl Prev {
             pending_pdf_views: Vec::new(),
             has_linked_views: false,
             open_batch_id: 0,
+            held_probes: Vec::new(),
             carried: BTreeMap::new(),
             drag_preview: None,
             window_drop: None,
@@ -151,6 +151,7 @@ impl Prev {
             assistant_models: Vec::new(),
             models_path: prev_store::paths::config_dir()
                 .and_then(|dir| ui::assistant::file(&dir, prev_store::paths::PRODUCTION)),
+            models_stamp: None,
             system_accent: None,
             system_mode: iced::theme::Mode::None,
             theme: Theme::Light,

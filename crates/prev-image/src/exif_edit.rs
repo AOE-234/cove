@@ -2,6 +2,7 @@
 
 const XMP: u16 = 700;
 const GPS_POINTER: u16 = 0x8825;
+const DESCRIPTION: u16 = 0x010E;
 const ENTRY: usize = 12;
 
 struct Tiff<'a> {
@@ -88,16 +89,29 @@ impl<'a> Tiff<'a> {
         Some(found)
     }
 
-    /// Bytes of an entry's value when it does not fit in the entry itself.
-    fn external_value(&self, entry: usize) -> Option<(usize, usize)> {
+    /// Drops an entry: shifts the later ones and the next directory's offset
+    /// up by one, and clears the freed tail.
+    fn drop_entry(&mut self, ifd: usize, count: usize, entry: usize) -> Option<()> {
+        let tail_end = ifd + 2 + count * ENTRY + 4;
+        self.data.copy_within(entry + ENTRY..tail_end, entry);
+        self.zero(tail_end - ENTRY, ENTRY)?;
+        self.put_u16(ifd, (count - 1) as u16)
+    }
+
+    fn length(&self, entry: usize) -> Option<usize> {
         let unit = match self.u16(entry + 2)? {
             1 | 2 | 6 | 7 => 1,
             3 | 8 => 2,
-            4 | 9 | 11 => 4,
-            5 | 10 | 12 => 8,
+            4 | 9 | 11 | 13 => 4,
+            5 | 10 | 12 | 16..=18 => 8,
             _ => return None,
         };
-        let length = unit * self.u32(entry + 4)? as usize;
+        Some(unit * self.u32(entry + 4)? as usize)
+    }
+
+    /// Bytes of an entry's value when it does not fit in the entry itself.
+    fn external_value(&self, entry: usize) -> Option<(usize, usize)> {
+        let length = self.length(entry)?;
         (length > 4)
             .then(|| (self.u32(entry + 8).map(|offset| offset as usize), length))
             .and_then(|(offset, length)| {
@@ -120,6 +134,17 @@ pub(crate) fn xmp_packets(tiff: &mut [u8]) -> Vec<std::ops::Range<usize>> {
         .filter_map(|entry| tiff.external_value(entry))
         .map(|(offset, length)| offset..offset + length)
         .collect()
+}
+
+/// Says that the first picture's one channel without a name is transparency.
+pub(crate) fn name_transparency(tiff: &mut [u8]) -> Option<()> {
+    const EXTRA_SAMPLES: u16 = 338;
+    let mut tiff = Tiff::new(tiff)?;
+    let (_, entries) = tiff.entries(tiff.first_ifd()?)?;
+    let entry = |entry: &usize| tiff.u16(*entry) == Some(EXTRA_SAMPLES);
+    let entry = entries.into_iter().find(entry)?;
+    let short = tiff.u16(entry + 2)? == 3 && tiff.u32(entry + 4)? == 1;
+    short.then(|| tiff.put_u16(entry + 8, 2))?
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,15 +196,83 @@ fn remove_directory_gps(tiff: &mut Tiff<'_>, ifd: usize) -> Result<bool, ExifErr
             .ok_or(malformed.clone())?;
     }
 
-    // Drop the pointer entry: shift the later entries and the next
-    // directory offset up by one entry, and clear the freed tail.
-    let start = entries[position];
-    let tail_end = ifd + 2 + count * ENTRY + 4;
-    tiff.data.copy_within(start + ENTRY..tail_end, start);
-    tiff.zero(tail_end - ENTRY, ENTRY)
-        .ok_or(malformed.clone())?;
-    tiff.put_u16(ifd, (count - 1) as u16).ok_or(malformed)?;
+    tiff.drop_entry(ifd, count, entries[position])
+        .ok_or(malformed)?;
     Ok(true)
+}
+
+/// Whether a camera maker's notes mean the same anywhere in a file: their
+/// places are counted from their own start, and all are inside. Apple and
+/// Fujifilm write such notes. So do Nikon and Olympus, but with a preview of
+/// the photo as it was, and others count from the start of the EXIF block.
+pub(crate) fn maker_stands_alone(notes: &[u8]) -> bool {
+    let whole = |ifd: Option<usize>, big_endian: bool| {
+        let data = &mut notes.to_vec();
+        let tiff = Tiff { data, big_endian };
+        let (_, entries) = tiff.entries(ifd?)?;
+        let inside = |entry: &usize| {
+            let length = tiff.length(*entry);
+            length.is_some_and(|n| n <= 4) || tiff.external_value(*entry).is_some()
+        };
+        Some(entries.iter().all(inside))
+    };
+    let picture = notes.windows(3).any(|part| part == b"\xff\xd8\xff");
+    let fits = if notes.starts_with(b"Apple iOS\0") {
+        whole(Some(14), notes.get(12..14) == Some(b"MM"))
+    } else if notes.starts_with(b"FUJIFILM") {
+        let start = notes.get(8..12).and_then(|at| at.try_into().ok());
+        whole(start.map(|at| u32::from_le_bytes(at) as usize), false)
+    } else {
+        None
+    };
+    fits == Some(true) && !picture
+}
+
+/// Whether a block that shows no place has none: every directory can be
+/// read, and none holds coordinates. Without a fix a camera writes 0/0.
+pub(crate) fn clear_of_places(tiff: &mut [u8]) -> bool {
+    let Some(tiff) = Tiff::new(tiff) else {
+        return false;
+    };
+    let places = |ifd| {
+        let (_, entries) = tiff.entries(ifd)?;
+        let mut found = false;
+        for entry in entries {
+            if tiff.u16(entry)? != GPS_POINTER {
+                continue;
+            }
+            let (_, gps) = tiff.entries(tiff.u32(entry + 8)? as usize)?;
+            for entry in gps {
+                if matches!(tiff.u16(entry)?, 2 | 4) {
+                    let (at, length) = tiff.external_value(entry)?;
+                    let parts = tiff.data[at..at + length].as_chunks::<8>().0;
+                    found |= parts.iter().any(|part| part[4..] != [0; 4]);
+                }
+            }
+        }
+        Some(found)
+    };
+    let all = tiff.directories();
+    all.is_some_and(|all| all.into_iter().all(|ifd| places(ifd) == Some(false)))
+}
+
+/// Removes the caption cameras and older programs write, and its text.
+pub(crate) fn remove_description(tiff: &mut [u8]) -> Option<bool> {
+    let mut tiff = Tiff::new(tiff)?;
+    let ifd = tiff.first_ifd()?;
+    let (count, entries) = tiff.entries(ifd)?;
+    let caption = |entry: &usize| tiff.u16(*entry) == Some(DESCRIPTION);
+    let Some(entry) = entries.into_iter().find(caption) else {
+        return Some(false);
+    };
+    if let Some((at, length)) = tiff.external_value(entry) {
+        // A length with a fault must not reach the notes behind the text.
+        let text = &tiff.data[at..at + length];
+        let end = text.iter().position(|byte| *byte == 0).unwrap_or(length);
+        tiff.zero(at, end)?;
+    }
+    tiff.drop_entry(ifd, count, entry)?;
+    Some(true)
 }
 
 /// Test fixtures: a little-endian EXIF block with a make, an orientation
@@ -296,7 +389,7 @@ mod tests {
             let mut cut = fixture::exif(6);
             cut.truncate(length);
             let _ = remove_gps(&mut cut);
-            let _ = crate::tiff_meta::edited_exif(&cut);
+            let _ = crate::tiff_meta::edited_exif(&cut, usize::MAX);
         }
     }
 }

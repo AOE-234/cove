@@ -43,6 +43,7 @@ impl Prev {
         if let Some(start) = self.start_mut(id) {
             start.pressed = None;
         }
+        self.for_each_pdf_mut(|_, pdf| pdf.pointer_released());
         let Some(doc) = self.active(id) else {
             return Task::none();
         };

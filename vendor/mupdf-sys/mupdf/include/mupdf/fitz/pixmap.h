@@ -367,6 +367,9 @@ void fz_gamma_pixmap(fz_context *ctx, fz_pixmap *pix, float gamma);
 */
 fz_pixmap *fz_convert_pixmap(fz_context *ctx, const fz_pixmap *pix, fz_colorspace *cs_des, fz_colorspace *prf, fz_default_colorspaces *default_cs, fz_color_params color_params, int keep_alpha);
 
+/* Cove: the same, but converts only the rows from <from> up to <to>. The others keep unknown values. */
+fz_pixmap *fz_convert_pixmap_rows(fz_context *ctx, const fz_pixmap *pix, int from, int to, fz_colorspace *cs_des, fz_colorspace *prf, fz_default_colorspaces *default_cs, fz_color_params color_params, int keep_alpha);
+
 /**
 	Check if the pixmap is a 1-channel image containing samples with
 	only values 0 and 255
@@ -449,32 +452,6 @@ enum
 	FZ_PIXMAP_FLAG_INTERPOLATE = 1,
 	FZ_PIXMAP_FLAG_FREE_SAMPLES = 2
 };
-
-/* Create a new pixmap from a warped section of another.
- *
- * Colorspace, resolution etc are inherited from the original.
- * points give the corner points within the original pixmap of a
- * (convex) quadrilateral. These corner points will be 'warped' to be
- * the corner points of the returned bitmap, which will have the given
- * width/height.
- */
-fz_pixmap *
-fz_warp_pixmap(fz_context *ctx, fz_pixmap *src, fz_quad points, int width, int height);
-
-/* As for fz_warp_pixmap, where width/height are automatically 'guessed'. */
-fz_pixmap *
-fz_autowarp_pixmap(fz_context *ctx, fz_pixmap *src, fz_quad points);
-
-/* Search for a "document" within a pixmap (greyscale or rgb, no alpha).
- *
- * points should point to an array of 4 fz_points.
- *
- * If the function return false, no document was found.
- * If true, points has been updated to include the corner positions of
- * the detected document within the src image.
- */
-int
-fz_detect_document(fz_context *ctx, fz_quad *points, fz_pixmap *src);
 
 /*
 	Convert between different separation results.

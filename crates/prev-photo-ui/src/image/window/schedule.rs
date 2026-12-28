@@ -148,11 +148,12 @@ impl ImageWindow {
             return Task::none();
         }
         let prefetch = self.prefetch_fitted();
-        if self
-            .items
-            .iter()
-            .any(|item| matches!(item.state, ItemState::Loading))
-        {
+        // One full decode at a time, and one more for the photo in front: it
+        // does not wait for one read ahead.
+        let loading = |item: &&Item| matches!(item.state, ItemState::Loading);
+        let front_waits = (self.items.get(self.current))
+            .is_some_and(|item| matches!(item.state, ItemState::Waiting));
+        if self.items.iter().filter(loading).count() > usize::from(front_waits) {
             return prefetch;
         }
         let current = self.photo_position();

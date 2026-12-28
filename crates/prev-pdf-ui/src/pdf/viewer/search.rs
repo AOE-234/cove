@@ -290,6 +290,7 @@ impl PdfViewer {
             .copied()
             .filter(|page| {
                 !self.ocr_pages.contains(page)
+                    && !self.ocr_wordless.contains(page)
                     && !self.ocr_forced_native.contains(page)
                     && !self.ocr_patches.contains_key(page)
             })
@@ -304,6 +305,7 @@ impl PdfViewer {
         let query = self.search.query.clone();
         let handle = self.handle.clone();
         let alive = self.alive.clone();
+        let last_read = self.last_read.clone();
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
         let worker = std::thread::Builder::new()
             .name("prev-pdf-search-ocr".into())
@@ -328,14 +330,30 @@ impl PdfViewer {
                         if !scan && !crate::pdf::ocr::has_unreadable(&native) {
                             return Ok(None);
                         }
-                        let recognised = crate::pdf::ocr::recognize_page(&*display)?;
+                        let recognised = {
+                            let mut last = last_read
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if cancelled() {
+                                return Ok(None);
+                            }
+                            match &*last {
+                                Some((of, text)) if Arc::ptr_eq(of, &display) => text.clone(),
+                                _ => {
+                                    let text =
+                                        Arc::new(crate::pdf::ocr::recognize_page(&*display)?);
+                                    *last = Some((display.clone(), text.clone()));
+                                    text
+                                }
+                            }
+                        };
                         let scanned = i + 1;
                         Ok::<_, String>(Some(if scan {
                             PdfMessage::SearchOcrPage {
                                 generation,
                                 page,
                                 matches: recognised.search(&query),
-                                text: Arc::new(recognised),
+                                text: recognised,
                                 scanned,
                                 total,
                             }
@@ -412,7 +430,9 @@ impl PdfViewer {
         if self.ocr_forced_native.contains(&page) {
             return;
         }
-        if !text.is_empty() {
+        if text.is_empty() {
+            self.ocr_wordless.insert(page);
+        } else {
             if !self.native_texts.contains_key(&page)
                 && let Some(existing) = self.texts.get(&page).cloned()
             {

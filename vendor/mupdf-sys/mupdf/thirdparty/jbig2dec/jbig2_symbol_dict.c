@@ -99,6 +99,7 @@ jbig2_sd_new(Jbig2Ctx *ctx, uint32_t n_symbols)
 
     new_dict = jbig2_new(ctx, Jbig2SymbolDict, 1);
     if (new_dict != NULL) {
+        memset(new_dict, 0, sizeof(*new_dict));
         new_dict->glyphs = jbig2_new(ctx, Jbig2Image *, n_symbols);
         new_dict->n_symbols = n_symbols;
     } else {
@@ -129,7 +130,34 @@ jbig2_sd_release(Jbig2Ctx *ctx, Jbig2SymbolDict *dict)
         for (i = 0; i < dict->n_symbols; i++)
             jbig2_image_release(ctx, dict->glyphs[i]);
     jbig2_free(ctx->allocator, dict->glyphs);
+    jbig2_free(ctx->allocator, dict->GB_stats);
+    jbig2_free(ctx->allocator, dict->GR_stats);
     jbig2_free(ctx->allocator, dict);
+}
+
+/* Makes room for more symbols. A dictionary says at its start how many it
+   has, and a damaged one can say billions in a few bytes: memory follows the
+   symbols that were really there instead. */
+static int
+jbig2_sd_grow(Jbig2Ctx *ctx, Jbig2SymbolDict *dict, uint32_t **widths, uint32_t limit)
+{
+    const uint32_t n = dict->n_symbols > limit / 2 ? limit : dict->n_symbols * 2;
+    Jbig2Image **glyphs = jbig2_renew(ctx, dict->glyphs, Jbig2Image *, n);
+
+    if (glyphs == NULL)
+        return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "failed to allocate more glyphs for symbol dictionary");
+    memset(glyphs + dict->n_symbols, 0, (n - dict->n_symbols) * sizeof(*glyphs));
+    dict->glyphs = glyphs;
+    dict->n_symbols = n;
+
+    if (*widths != NULL) {
+        uint32_t *more = jbig2_renew(ctx, *widths, uint32_t, n);
+
+        if (more == NULL)
+            return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "failed to allocate more symbol widths");
+        *widths = more;
+    }
+    return 0;
 }
 
 /* get a particular glyph by index */
@@ -194,6 +222,36 @@ jbig2_sd_list_referred(Jbig2Ctx *ctx, Jbig2Segment *segment)
     return (dicts);
 }
 
+/* the last symbol dictionary the given segment refers to */
+static const Jbig2SymbolDict *
+jbig2_sd_last_referred(Jbig2Ctx *ctx, Jbig2Segment *segment)
+{
+    int index;
+
+    for (index = segment->referred_to_segment_count - 1; index >= 0; index--) {
+        const Jbig2Segment *rsegment = jbig2_find_segment(ctx, segment->referred_to_segments[index]);
+
+        if (rsegment && (rsegment->flags & 63) == 0)
+            return (const Jbig2SymbolDict *) rsegment->result;
+    }
+    return NULL;
+}
+
+/* add up the symbols of several dictionaries */
+int
+jbig2_sd_count_symbols(Jbig2Ctx *ctx, uint32_t segment_number, const Jbig2SymbolDict *const *dicts, uint32_t n_dicts, uint32_t *n_symbols)
+{
+    uint64_t sum = 0;
+    uint32_t i;
+
+    for (i = 0; i < n_dicts; i++)
+        sum += dicts[i]->n_symbols;
+    if (sum > JBIG2_SYMBOLS_MAX)
+        return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment_number, "too many symbols in the dictionaries referred to");
+    *n_symbols = (uint32_t) sum;
+    return 0;
+}
+
 /* generate a new symbol dictionary by concatenating a list of
    existing dictionaries */
 Jbig2SymbolDict *
@@ -203,9 +261,8 @@ jbig2_sd_cat(Jbig2Ctx *ctx, uint32_t n_dicts, Jbig2SymbolDict **dicts)
     Jbig2SymbolDict *new_dict = NULL;
 
     /* count the imported symbols and allocate a new array */
-    symbols = 0;
-    for (i = 0; i < n_dicts; i++)
-        symbols += dicts[i]->n_symbols;
+    if (jbig2_sd_count_symbols(ctx, JBIG2_UNKNOWN_SEGMENT_NUMBER, (const Jbig2SymbolDict * const *) dicts, n_dicts, &symbols) < 0)
+        return NULL;
 
     /* fill a new array with new references to glyph pointers */
     new_dict = jbig2_sd_new(ctx, symbols);
@@ -237,6 +294,7 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
     uint32_t HCFIRSTSYM;
     uint32_t *SDNEWSYMWIDTHS = NULL;
     uint8_t SBSYMCODELEN = 0;
+    const uint32_t first_room = params->SDNUMNEWSYMS < 1024 ? params->SDNUMNEWSYMS : 1024;
     Jbig2WordStream *ws = NULL;
     Jbig2HuffmanState *hs = NULL;
     Jbig2ArithState *as = NULL;
@@ -285,10 +343,10 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
             goto cleanup;
         }
         /* 6.5.5 (2) */
-        if (!params->SDREFAGG) {
-            SDNEWSYMWIDTHS = jbig2_new(ctx, uint32_t, params->SDNUMNEWSYMS);
+        if (!params->SDREFAGG && first_room > 0) {
+            SDNEWSYMWIDTHS = jbig2_new(ctx, uint32_t, first_room);
             if (SDNEWSYMWIDTHS == NULL) {
-                jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "failed to allocate symbol widths (%u)", params->SDNUMNEWSYMS);
+                jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "failed to allocate symbol widths (%u)", first_room);
                 goto cleanup;
             }
         } else {
@@ -313,15 +371,10 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate symbol bitmap");
             goto cleanup;
         }
-        tparams.IAID = jbig2_arith_iaid_ctx_new(ctx, SBSYMCODELEN);
-        tparams.IARDX = jbig2_arith_int_ctx_new(ctx);
-        tparams.IARDY = jbig2_arith_int_ctx_new(ctx);
-        if (tparams.IAID == NULL || tparams.IARDX == NULL ||
-                tparams.IARDY == NULL) {
-            jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate text region arithmetic decoder contexts");
-            goto cleanup;
-        }
         if (params->SDREFAGG) {
+            tparams.IAID = jbig2_arith_iaid_ctx_new(ctx, SBSYMCODELEN);
+            tparams.IARDX = jbig2_arith_int_ctx_new(ctx);
+            tparams.IARDY = jbig2_arith_int_ctx_new(ctx);
             /* Values from Table 17, section 6.5.8.2 (2) */
             tparams.IADT = jbig2_arith_int_ctx_new(ctx);
             tparams.IAFS = jbig2_arith_int_ctx_new(ctx);
@@ -331,7 +384,9 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
             tparams.IARI = jbig2_arith_int_ctx_new(ctx);
             tparams.IARDW = jbig2_arith_int_ctx_new(ctx);
             tparams.IARDH = jbig2_arith_int_ctx_new(ctx);
-            if (tparams.IADT == NULL || tparams.IAFS == NULL ||
+            if (tparams.IAID == NULL || tparams.IARDX == NULL ||
+                    tparams.IARDY == NULL ||
+                    tparams.IADT == NULL || tparams.IAFS == NULL ||
                     tparams.IADS == NULL || tparams.IAIT == NULL ||
                     tparams.IARI == NULL || tparams.IARDW == NULL ||
                     tparams.IARDH == NULL) {
@@ -349,11 +404,14 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
     tparams.REFCORNER = JBIG2_CORNER_TOPLEFT;
     tparams.SBDSOFFSET = 0;
     tparams.SBRTEMPLATE = params->SDRTEMPLATE;
+    memcpy(tparams.sbrat, params->sdrat, 4);
+    /* 6.5.8.2.3 */
+    tparams.SBSYMCODELEN = SBSYMCODELEN > 1 ? SBSYMCODELEN : 1;
 
     /* 6.5.5 (1) */
-    SDNEWSYMS = jbig2_sd_new(ctx, params->SDNUMNEWSYMS);
+    SDNEWSYMS = jbig2_sd_new(ctx, first_room);
     if (SDNEWSYMS == NULL) {
-        jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate new symbols (%u)", params->SDNUMNEWSYMS);
+        jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate new symbols (%u)", first_room);
         goto cleanup;
     }
 
@@ -428,6 +486,12 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
             if (NSYMSDECODED >= params->SDNUMNEWSYMS) {
                 jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "no OOB signaling end of height class %d, continuing", HCHEIGHT);
                 break;
+            }
+
+            if (NSYMSDECODED == SDNEWSYMS->n_symbols) {
+                code = jbig2_sd_grow(ctx, SDNEWSYMS, &SDNEWSYMWIDTHS, params->SDNUMNEWSYMS);
+                if (code < 0)
+                    goto cleanup;
             }
 
             if (DW < 0 && SYMWIDTH < (uint32_t) -DW) {
@@ -516,7 +580,7 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
 
                         /* multiple symbols are handled as a text region */
                         code = jbig2_decode_text_region(ctx, segment, &tparams, (const Jbig2SymbolDict * const *)refagg_dicts,
-                                                        2, image, data, size, GR_stats, as, ws);
+                                                        2, image, data, size, GR_stats, as, hs);
                         if (code < 0) {
                             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to decode text region");
                             goto cleanup;
@@ -540,7 +604,7 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
 
                         /* 6.5.8.2.2 (2, 3, 4, 5) */
                         if (params->SDHUFF) {
-                            ID = jbig2_huffman_get_bits(hs, SBSYMCODELEN, &code1);
+                            ID = jbig2_huffman_get_bits(hs, tparams.SBSYMCODELEN, &code1);
                             RDX = jbig2_huffman_get(hs, tparams.SBHUFFRDX, &code2);
                             RDY = jbig2_huffman_get(hs, tparams.SBHUFFRDY, &code3);
                             BMSIZE = jbig2_huffman_get(hs, tparams.SBHUFFRSIZE, &code4);
@@ -586,7 +650,11 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
                         rparams.GRREFERENCEDY = RDY;
                         rparams.TPGRON = 0;
                         memcpy(rparams.grat, params->sdrat, 4);
-                        code = jbig2_decode_refinement_region(ctx, segment, &rparams, as, image, GR_stats);
+                        /* 6.5.8.2.2 (6, 7) */
+                        if (params->SDHUFF)
+                            code = jbig2_decode_refinement_region_huffman(ctx, segment, &rparams, hs, data, size, BMSIZE, image, GR_stats);
+                        else
+                            code = jbig2_decode_refinement_region(ctx, segment, &rparams, as, image, GR_stats);
                         if (code < 0) {
                             jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to decode refinement region");
                             goto cleanup;
@@ -594,18 +662,6 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
 
                         SDNEWSYMS->glyphs[NSYMSDECODED] = image;
                         image = NULL;
-
-                        /* 6.5.8.2.2 (7) */
-                        if (params->SDHUFF) {
-                            if (BMSIZE == 0)
-                                BMSIZE = (size_t) SDNEWSYMS->glyphs[NSYMSDECODED]->height *
-                                    SDNEWSYMS->glyphs[NSYMSDECODED]->stride;
-                            code = jbig2_huffman_advance(hs, BMSIZE);
-                            if (code < 0) {
-                                jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to advance after huffman decoding in refinement region");
-                                goto cleanup;
-                            }
-                        }
                     }
                 }
 
@@ -743,6 +799,10 @@ jbig2_decode_symbol_dict(Jbig2Ctx *ctx,
     }                           /* end of symbol decode loop */
 
     /* 6.5.10 */
+    if (params->SDNUMEXSYMS > (uint64_t) params->SDNUMINSYMS + params->SDNUMNEWSYMS) {
+        jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "symbol dictionary exports more symbols than it has");
+        goto cleanup;
+    }
     SDEXSYMS = jbig2_sd_new(ctx, params->SDNUMEXSYMS);
     if (SDEXSYMS == NULL) {
         jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate symbols exported from symbols dictionary");
@@ -1034,21 +1094,35 @@ jbig2_symbol_dictionary(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segmen
         if (params.SDINSYMS != NULL) {
             params.SDNUMINSYMS = params.SDINSYMS->n_symbols;
         }
+        if ((uint64_t) params.SDNUMINSYMS + params.SDNUMNEWSYMS > JBIG2_SYMBOLS_MAX) {
+            jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "too many symbols in symbol dictionary");
+            goto cleanup;
+        }
     }
 
     /* 7.4.2.2 (3, 4) */
-    if (flags & 0x0100) {
-        jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "segment marks bitmap coding context as used (NYI)");
-        goto cleanup;
-    } else {
+    {
+        const Jbig2SymbolDict *before = NULL;
         int stats_size = params.SDTEMPLATE == 0 ? 65536 : params.SDTEMPLATE == 1 ? 8192 : 1024;
+
+        if (flags & 0x0100) {
+            before = jbig2_sd_last_referred(ctx, segment);
+            if (before == NULL || before->GB_stats == NULL ||
+                before->SDTEMPLATE != params.SDTEMPLATE || before->SDRTEMPLATE != params.SDRTEMPLATE) {
+                jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "no symbol dictionary retained the bitmap coding context this one uses");
+                goto cleanup;
+            }
+        }
 
         GB_stats = jbig2_new(ctx, Jbig2ArithCx, stats_size);
         if (GB_stats == NULL) {
             jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "failed to allocate arithmetic decoder states for generic regions");
             goto cleanup;
         }
-        memset(GB_stats, 0, sizeof (Jbig2ArithCx) * stats_size);
+        if (before != NULL)
+            memcpy(GB_stats, before->GB_stats, sizeof (Jbig2ArithCx) * stats_size);
+        else
+            memset(GB_stats, 0, sizeof (Jbig2ArithCx) * stats_size);
 
         stats_size = params.SDRTEMPLATE ? 1 << 10 : 1 << 13;
         GR_stats = jbig2_new(ctx, Jbig2ArithCx, stats_size);
@@ -1057,7 +1131,10 @@ jbig2_symbol_dictionary(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segmen
             jbig2_free(ctx->allocator, GB_stats);
             goto cleanup;
         }
-        memset(GR_stats, 0, sizeof (Jbig2ArithCx) * stats_size);
+        if (before != NULL)
+            memcpy(GR_stats, before->GR_stats, sizeof (Jbig2ArithCx) * stats_size);
+        else
+            memset(GR_stats, 0, sizeof (Jbig2ArithCx) * stats_size);
     }
 
     segment->result = (void *)jbig2_decode_symbol_dict(ctx, segment, &params, segment_data + offset, segment->data_length - offset, GB_stats, GR_stats);
@@ -1067,12 +1144,13 @@ jbig2_symbol_dictionary(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segmen
 #endif
 
     /* 7.4.2.2 (7) */
-    if (flags & 0x0200) {
-        /* todo: retain GB_stats, GR_stats */
-        jbig2_free(ctx->allocator, GR_stats);
-        jbig2_free(ctx->allocator, GB_stats);
-        jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "segment marks bitmap coding context as retained (NYI)");
-        goto cleanup;
+    if ((flags & 0x0200) && segment->result != NULL) {
+        Jbig2SymbolDict *dict = (Jbig2SymbolDict *) segment->result;
+
+        dict->GB_stats = GB_stats;
+        dict->GR_stats = GR_stats;
+        dict->SDTEMPLATE = params.SDTEMPLATE;
+        dict->SDRTEMPLATE = params.SDRTEMPLATE;
     } else {
         jbig2_free(ctx->allocator, GR_stats);
         jbig2_free(ctx->allocator, GB_stats);

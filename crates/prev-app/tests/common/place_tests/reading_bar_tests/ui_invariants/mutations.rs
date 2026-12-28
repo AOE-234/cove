@@ -98,7 +98,10 @@ fn pdf(path: &Path, target: &Path) -> bool {
 
 fn image(path: &Path, target: &Path, ext: &str) -> bool {
     let pixels = if ext == "svg" {
-        let Ok(svg) = Svg::parse_file(path) else {
+        let Ok(bytes) = fs::read(path) else {
+            return false;
+        };
+        let Ok(svg) = Svg::parse(&bytes) else {
             return false;
         };
         Pixels::Svg(svg)
@@ -151,7 +154,7 @@ fn markdown(path: &Path) -> bool {
     let copy = app._dir.path().join("trial.md");
     if label_bounds(&mut app, &heading).is_some() {
         app.shortcut(Action::Save);
-        pump(&mut app);
+        damaged_files::wait(&mut app, |a| a.prev.save_state(doc) == SaveState::Saved);
         assert_eq!(fs::read(copy).unwrap(), fs::read(path).unwrap());
         return false;
     }
@@ -211,11 +214,15 @@ fn corpus_mutated_documents_open_draw_and_save() {
 fn truncated_and_invalid_inputs_leave_the_original_intact() {
     corpus_tests::isolated(|| {
         crate::app::save_tests::isolate_stores();
-        // Dangling annotation. Even a partial recovery must retain a saved note.
-        exercise(
-            "locked.pdf",
-            &include_bytes!("documents/locked.pdf")[..1506],
-        );
+        // Dangling annotation. What could be read of the file may be shown and
+        // marked, but never written as if it were the whole file.
+        let dir = crate::app::test_folder();
+        let [cut, copy] = ["locked.pdf", "saved.pdf"].map(|name| dir.path().join(name));
+        let bytes = &include_bytes!("documents/locked.pdf")[..1506];
+        fs::write(&cut, bytes).unwrap();
+        assert!(!pdf(&cut, &copy));
+        assert!(!copy.exists(), "the cut-off file was saved");
+        assert_eq!(fs::read(&cut).unwrap(), bytes);
         assert!(!exercise(
             "broken.png",
             &include_bytes!("documents/lab.pdf-cream.png")[..32]

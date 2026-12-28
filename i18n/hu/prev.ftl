@@ -221,7 +221,6 @@ pages-paste = { $count ->
     [one] Oldal beillesztése
    *[other] { $count } oldal beillesztése
 }
-pages-crop = Körülvágás a kijelölésre
 pages-select-all = Összes oldal kijelölése
 pages-delete = { $count ->
     [one] Oldal törlése
@@ -247,8 +246,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Nem sikerült törölni a korábbi változatokat: { $error }
 pages-redact-title = Alkalmazza a kitakarásokat?
 pages-redact-body = { $count ->
-    [one] A kitakarás alatti szöveg, képek és rajzok véglegesen törlődnek a dokumentumból, a kitakarás pedig fekete téglalappá válik. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
-   *[other] A kitakarások alatti szöveg, képek és rajzok ({ $count } helyen) véglegesen törlődnek a dokumentumból, a kitakarások pedig fekete téglalapokká válnak. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
+    [one] A kitakarás alatti szöveg, képek, rajzok, annotációk és űrlapmezők véglegesen törlődnek a dokumentumból, a kitakarás pedig fekete téglalappá válik. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
+   *[other] A kitakarások alatti szöveg, képek, rajzok, annotációk és űrlapmezők ({ $count } helyen) véglegesen törlődnek a dokumentumból, a kitakarások pedig fekete téglalapokká válnak. Ez nem vonható vissza, és a fájl Cove által megőrzött korábbi változatai is törlődnek.
 }
 pages-redact-apply = Alkalmaz
 
@@ -621,6 +620,7 @@ menu-zoom-to-fit = Méretezés az ablakhoz
 menu-inspector = Felügyelő megjelenítése
 menu-slideshow = Diavetítés
 menu-full-screen = Teljes képernyő
+menu-exit-full-screen = Kilépés a teljes képernyőből
 menu-go = Ugrás
 menu-next-page = Következő oldal
 menu-previous-page = Előző oldal

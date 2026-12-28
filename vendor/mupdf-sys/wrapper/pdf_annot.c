@@ -15,6 +15,11 @@ int mupdf_pdf_update_widget(fz_context *ctx, pdf_annot *widget, mupdf_error_t **
     TRY_CATCH(int, 0, pdf_update_widget(ctx, widget));
 }
 
+void mupdf_pdf_dirty_widget(fz_context *ctx, pdf_annot *widget, mupdf_error_t **errptr)
+{
+    TRY_CATCH_VOID(pdf_dirty_obj(ctx, pdf_annot_obj(ctx, widget)));
+}
+
 enum pdf_widget_type mupdf_pdf_widget_type(fz_context *ctx, pdf_annot *widget, mupdf_error_t **errptr)
 {
     TRY_CATCH(enum pdf_widget_type, PDF_WIDGET_TYPE_UNKNOWN, pdf_widget_type(ctx, widget));
@@ -30,9 +35,9 @@ int mupdf_pdf_widget_field_flags(fz_context *ctx, pdf_annot *widget, mupdf_error
     TRY_CATCH(int, 0, pdf_field_flags(ctx, pdf_annot_obj(ctx, widget)));
 }
 
-const char *mupdf_pdf_widget_field_value(fz_context *ctx, pdf_annot *widget, mupdf_error_t **errptr)
+char *mupdf_pdf_load_widget_field_value(fz_context *ctx, pdf_annot *widget, mupdf_error_t **errptr)
 {
-    TRY_CATCH(const char*, NULL, pdf_field_value(ctx, pdf_annot_obj(ctx, widget)));
+    TRY_CATCH(char*, NULL, pdf_load_field_value(ctx, pdf_annot_obj(ctx, widget)));
 }
 
 /* The document's own scripts for the field do not run. */
@@ -74,6 +79,11 @@ void mupdf_pdf_set_annot_rect(fz_context *ctx, pdf_annot *annot, fz_rect rect, m
 fz_rect mupdf_pdf_annot_rect(fz_context *ctx, pdf_annot *annot, mupdf_error_t **errptr)
 {
     TRY_CATCH(fz_rect, fz_make_rect(0, 0, 0, 0), pdf_annot_rect(ctx, annot));
+}
+
+fz_rect mupdf_pdf_bound_annot(fz_context *ctx, pdf_annot *annot, mupdf_error_t **errptr)
+{
+    TRY_CATCH(fz_rect, fz_make_rect(0, 0, 0, 0), pdf_bound_annot(ctx, annot));
 }
 
 int mupdf_pdf_annot_flags(fz_context *ctx, pdf_annot *annot, mupdf_error_t **errptr)

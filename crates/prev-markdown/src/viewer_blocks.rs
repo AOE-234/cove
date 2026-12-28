@@ -77,6 +77,7 @@ impl MarkdownWindow {
             selection_fill: bar::selection_fill(theme),
             interactive,
             tasks: (interactive && self.edit.active).then(Default::default),
+            bars: (self.laser.active && extra_rich.is_none()).then(|| self.laser.inside.clone()),
         };
         let preferences = settings(theme, f32::from(self.font_size));
         if interactive {
@@ -162,6 +163,8 @@ struct Viewer<'a> {
     copied: bool,
     interactive: bool,
     tasks: Option<std::rc::Rc<Cell<usize>>>,
+    /// Where the Laser learns of the bars it must leave alone.
+    bars: Option<laser::InsideBars>,
 }
 
 fn floating_pill_style(
@@ -189,6 +192,29 @@ fn chrome_card_style(theme: &Theme, radius: f32) -> container::Style {
 }
 
 impl<'a> Viewer<'a> {
+    /// Drawn for paper or for an exported picture, where nothing scrolls:
+    /// what is too wide is wrapped or drawn smaller, never cut off.
+    fn is_output(&self) -> bool {
+        self.extra_rich.is_some()
+    }
+
+    fn wrapping(&self) -> text::Wrapping {
+        if self.is_output() {
+            text::Wrapping::WordOrGlyph
+        } else {
+            text::Wrapping::default()
+        }
+    }
+
+    fn sideways(&self, picture: container::Container<'a, Message>) -> Element<'a, Message> {
+        let scroller = ui::reading::reading_scroll::styled(picture)
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default().width(6).scroller_width(6),
+            ))
+            .width(Fill);
+        laser::inside(scroller, 6., self.bars.clone())
+    }
+
     fn lookup_rich(&self, key: &rich::RichKey) -> Option<&'a rich::RichOutput> {
         self.rich
             .get(key)
@@ -222,6 +248,7 @@ impl<'a> Viewer<'a> {
                 .font(font)
                 .size(settings.code_size)
                 .line_height(text::LineHeight::Relative(1.6))
+                .wrapping(self.wrapping())
                 .style(|theme| iced::widget::text::Style {
                     color: Some(code_text(theme)),
                 })
@@ -229,21 +256,21 @@ impl<'a> Viewer<'a> {
             self.finder.track(first, text)
         }));
         let lines = container(lines).padding([13, 8]);
-        // Code keeps its own line breaks, so long lines are never wrapped:
+        // On the page code keeps its own line breaks, so long lines are not wrapped:
         // they scroll sideways inside the block, under a thin bar that sits in
         // the block's bottom padding and shows whenever a line runs past.
-        let lines: Element<'static, Message> = if indented {
+        let lines: Element<'static, Message> = if indented || self.is_output() {
             lines.into()
         } else {
-            scrollable(lines)
-                .direction(scrollable::Direction::Horizontal(
+            let scroller = ui::reading::reading_scroll::styled(lines).direction(
+                scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::default()
                         .width(5)
                         .scroller_width(5)
                         .margin(3),
-                ))
-                .style(ui::reading::reading_scroll::style)
-                .into()
+                ),
+            );
+            laser::inside(scroller, 11., self.bars.clone())
         };
         container(lines)
             .width(Fill)
@@ -366,15 +393,17 @@ impl<'a> Viewer<'a> {
                     }
                     let diagram = container(content).id(PICTURE);
                     let body: Element<'a, Message> = if scroll {
-                        scrollable(diagram)
-                            .direction(scrollable::Direction::Horizontal(
-                                scrollable::Scrollbar::default().width(6).scroller_width(6),
-                            ))
-                            .style(ui::reading::reading_scroll::style)
-                            .width(Fill)
-                            .into()
+                        self.sideways(diagram)
                     } else {
                         diagram.center_x(Fill).into()
+                    };
+                    let body = match rich::title(code) {
+                        Some(title) => {
+                            let line = text(title).size(settings.text_size).width(Fill);
+                            let line = line.center().wrapping(text::Wrapping::WordOrGlyph);
+                            column![line, body].spacing(12).into()
+                        }
+                        None => body,
                     };
                     container(body)
                         .width(Fill)
@@ -491,30 +520,16 @@ impl<'a> Viewer<'a> {
             }) => {
                 let (width, height) = (picture.width * ratio, *height * ratio);
                 let avail = self.table_width.max(160.0);
-                let inner: Element<'a, Message> = if !self.interactive && width > avail {
-                    let draw_w = avail;
-                    let draw_h = height * (draw_w / width.max(1.0));
-                    container(picture.view(self.extra_rich.is_none(), Some((draw_w, draw_h))))
-                        .id(PICTURE)
-                        .center_x(Fill)
-                        .into()
-                } else if width <= avail {
-                    container(picture.view(self.extra_rich.is_none(), Some((width, height))))
-                        .id(PICTURE)
-                        .center_x(Fill)
-                        .into()
+                let drawn = |size| {
+                    container(picture.view(self.extra_rich.is_none(), Some(size))).id(PICTURE)
+                };
+                let inner = if width <= avail {
+                    drawn((width, height)).center_x(Fill).into()
+                } else if self.interactive {
+                    self.sideways(drawn((width, height)).padding([0, 4]))
                 } else {
-                    scrollable(
-                        container(picture.view(self.extra_rich.is_none(), Some((width, height))))
-                            .id(PICTURE)
-                            .padding([0, 4]),
-                    )
-                    .direction(scrollable::Direction::Horizontal(
-                        scrollable::Scrollbar::default().width(6).scroller_width(6),
-                    ))
-                    .style(ui::reading::reading_scroll::style)
-                    .width(Fill)
-                    .into()
+                    let fitted = (avail, height * (avail / width.max(1.0)));
+                    drawn(fitted).center_x(Fill).into()
                 };
                 container(inner)
                     .width(Fill)
@@ -537,7 +552,7 @@ impl<'a> Viewer<'a> {
                     text(source.trim())
                         .font(iced::Font::MONOSPACE)
                         .size(13.5 * self.zoom),
-                    row![text(format!("Math syntax: {err}")).size(11.5)]
+                    row![text(format!("Could not draw equation — {err}")).size(11.5)]
                 ]
                 .spacing(4),
             )
@@ -659,6 +674,7 @@ impl<'a> Viewer<'a> {
             .highlights(move |p: &iced::advanced::graphics::text::Paragraph| p.highlights(&marks))
             .size(size)
             .line_height(PROSE_LINE)
+            .wrapping(self.wrapping())
             .on_link_click(Message::LinkClicked);
         let hovered = self.hovered_link.filter(|(i, _)| *i == block);
         let text = if self.interactive {
@@ -876,14 +892,22 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             ..settings
         };
         column((start..).zip(bullets).map(|(number, bullet)| {
-            let (markdown::Bullet::Point { items } | markdown::Bullet::Task { items, .. }) = bullet;
+            let words = match bullet {
+                markdown::Bullet::Point { items } => markdown::items(self, inner, items),
+                markdown::Bullet::Task { items, done } => iced::widget::row![
+                    tasks::marker(*done, self.zoom, None),
+                    markdown::items(self, inner, items)
+                ]
+                .spacing(10)
+                .into(),
+            };
             iced::widget::row![
                 text(format!("{number}."))
                     .size(settings.text_size)
                     .line_height(PROSE_LINE)
                     .align_x(iced::alignment::Horizontal::Right)
                     .width(width),
-                markdown::items(self, inner, items)
+                words
             ]
             .spacing(settings.spacing)
             .into()
@@ -903,8 +927,14 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
         rows: &'a [markdown::Row],
     ) -> Element<'a, Message> {
         use iced::widget::table;
+        let min_width = columns.len() as f32 * 86.;
+        let fit = if self.is_output() {
+            (self.table_width / min_width).clamp(0.4, 1.)
+        } else {
+            1.
+        };
         let settings = markdown::Settings {
-            text_size: iced::Pixels(15. * self.zoom),
+            text_size: iced::Pixels(15. * self.zoom * fit),
             ..settings
         };
         let table = table(
@@ -922,13 +952,15 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
                         |cells| markdown::items(&viewer, settings, cells),
                     )
                 })
-                .width(if column.alignment == markdown::Alignment::Right {
-                    iced::Length::Shrink
-                } else if i == 0 {
-                    iced::Length::FillPortion(3)
-                } else {
-                    iced::Length::FillPortion(4)
-                })
+                .width(
+                    if column.alignment == markdown::Alignment::Right && fit == 1. {
+                        iced::Length::Shrink
+                    } else if i == 0 {
+                        iced::Length::FillPortion(3)
+                    } else {
+                        iced::Length::FillPortion(4)
+                    },
+                )
                 .align_x(match column.alignment {
                     markdown::Alignment::Center => iced::alignment::Horizontal::Center,
                     markdown::Alignment::Right => iced::alignment::Horizontal::Right,
@@ -938,7 +970,7 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             rows,
         )
         .width(Fill)
-        .padding_x(12)
+        .padding_x(12. * fit)
         .padding_y(7)
         .separator_x(0)
         .separator_y(1)
@@ -947,35 +979,35 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
             separator_x: iced::Color::TRANSPARENT.into(),
             separator_y: chrome_style::content_rule(theme).into(),
         });
-        let min_width = columns.len() as f32 * 86.;
-        if min_width <= self.table_width {
+        if self.is_output() || min_width <= self.table_width {
             return container(table).width(Fill).into();
         }
-        scrollable(container(table).width(min_width).padding(Padding {
+        let table = container(table).width(min_width).padding(Padding {
             top: 0.,
             right: 0.,
             bottom: 8.,
             left: 0.,
-        }))
-        .direction(scrollable::Direction::Horizontal(
-            scrollable::Scrollbar::new()
-                .width(6)
-                .scroller_width(6)
-                .spacing(0),
-        ))
-        .style(|theme, status| {
-            let mut style = ui::reading::reading_scroll::style(theme, status);
-            let active = matches!(
-                status,
-                scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. }
-            );
-            if !active {
-                style.horizontal_rail.background = None;
-                style.horizontal_rail.scroller.background = iced::Color::TRANSPARENT.into();
-            }
-            style
-        })
-        .into()
+        });
+        let scroller = ui::reading::reading_scroll::styled(table)
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new()
+                    .width(6)
+                    .scroller_width(6)
+                    .spacing(0),
+            ))
+            .style(|theme, status| {
+                let mut style = ui::reading::reading_scroll::style(theme, status);
+                let active = matches!(
+                    status,
+                    scrollable::Status::Hovered { .. } | scrollable::Status::Dragged { .. }
+                );
+                if !active {
+                    style.horizontal_rail.background = None;
+                    style.horizontal_rail.scroller.background = iced::Color::TRANSPARENT.into();
+                }
+                style
+            });
+        laser::inside(scroller, 6., self.bars.clone())
     }
 
     fn image(
@@ -992,6 +1024,15 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
                 .id(PICTURE)
                 .max_width(picture.width * self.zoom)
                 .into(),
+            None if alt.plain_text().trim().is_empty() => container(
+                text(crate::fl!("markdown-picture"))
+                    .size(12. * self.zoom)
+                    .style(|theme| text::Style {
+                        color: Some(bar::paper_hint(theme)),
+                    }),
+            )
+            .padding(settings.spacing.0)
+            .into(),
             None => {
                 container(rich_text(alt.spans(settings.style)).on_link_click(Message::LinkClicked))
                     .padding(settings.spacing.0)
@@ -1005,6 +1046,10 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
 /// external links (`http://`, `https://`, `mailto:`) show a tiny 9 pt `↗` arrow
 /// in `primary` inside the overlay tooltip (zero text reflow!) + clean domain +
 /// middle-truncated monospace path. Long local names wrap inside the card.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Cove’s Markdown link preview follows the pointer"
+)]
 fn link_hover_tooltip<'a>(url: &str) -> Element<'a, Message> {
     use iced::widget::{column, container, row, text, tooltip};
 
@@ -1101,8 +1146,6 @@ fn link_hover_tooltip<'a>(url: &str) -> Element<'a, Message> {
         };
 
     let target = iced::widget::space().width(Fill).height(Fill);
-    // It waits as long as every other hover help, so a pointer crossing
-    // a paragraph never flashes a card.
     tooltip(target, card, tooltip::Position::FollowCursor)
         .gap(8)
         .delay(bar::TIP_DELAY)

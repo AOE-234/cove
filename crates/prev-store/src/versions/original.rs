@@ -27,10 +27,24 @@ pub(super) fn copy(mut document: File, kept: &Path) -> io::Result<u64> {
     if let Ok(size) = clone(&document, kept) {
         return Ok(size);
     }
+    let found = FileIdentity::from_metadata(&document.metadata()?);
     let mut contents = Vec::new();
     document.read_to_end(&mut contents)?;
-    atomic::write(kept, &contents)?;
-    Ok(contents.len() as u64)
+    #[cfg(test)]
+    if let Some(change) = tests::WHILE_READING.take() {
+        change();
+    }
+    if FileIdentity::from_metadata(&document.metadata()?) != found
+        || contents.len() as u64 != found.len
+    {
+        return Err(changed());
+    }
+    atomic::write_private(kept, &contents)?;
+    Ok(found.len)
+}
+
+fn changed() -> io::Error {
+    io::Error::other("the document changed as it was copied")
 }
 
 #[expect(unsafe_code, reason = "macOS copy-on-write files")]
@@ -59,8 +73,8 @@ fn clone(document: &File, kept: &Path) -> io::Result<u64> {
             return Err(io::Error::last_os_error());
         }
         let copy = File::open(&staged)?;
-        copy.set_permissions(Permissions::from_mode(0o644))?;
-        copy.sync_all()?;
+        copy.set_permissions(Permissions::from_mode(atomic::PRIVATE))?;
+        atomic::flush(&copy)?;
         let [copied, now] = [copy.metadata()?, document.metadata()?];
         let copied = FileIdentity::from_metadata(&copied);
         let same = FileIdentity::from_metadata(&found);
@@ -68,7 +82,7 @@ fn clone(document: &File, kept: &Path) -> io::Result<u64> {
         if FileIdentity::from_metadata(&now) != same
             || (copied.len, copied.mtime_sec, copied.mtime_nsec) != as_found
         {
-            return Err(io::Error::other("the document changed as it was copied"));
+            return Err(changed());
         }
         fs::rename(&staged, kept)?;
         Ok(copied.len)

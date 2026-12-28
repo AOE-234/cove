@@ -179,34 +179,35 @@ impl MarkdownWindow {
 pub(super) fn save_keeping(
     path: &Path,
     contents: &str,
+    marked: Option<bool>,
     identity: Option<&FileIdentity>,
     saved: &str,
     keep: bool,
 ) -> SaveOutcome {
     if keep
         && identity.is_some_and(|identity| identity.require_at(path).is_ok())
-        && let Err(error) = keep_current(path, saved)
+        && let Err(error) = keep_current(path)
     {
         return SaveOutcome::Failed(crate::fl!(
             "image-keep-original-failed",
             error = error.to_string()
         ));
     }
-    let outcome = edit::atomic_save_markdown(path, contents, identity, saved);
+    let outcome = edit::save_marked(path, contents, marked, identity, saved);
     if let (Some(before), SaveOutcome::Saved { identity, .. }) = (identity, &outcome) {
         saving::follow_versions(path, before, identity);
     }
     outcome
 }
 
-fn keep_current(path: &Path, saved: &str) -> std::io::Result<()> {
+fn keep_current(path: &Path) -> std::io::Result<()> {
     let Some(store) = VersionStore::default_location() else {
         return Ok(());
     };
     let kept = store.offered(path).first().is_some_and(|newest| {
         store
             .offered_contents(path, newest)
-            .is_ok_and(|contents| contents == saved.as_bytes())
+            .is_ok_and(|contents| std::fs::read(path).is_ok_and(|held| held == contents))
     });
     if kept {
         return Ok(());
@@ -228,18 +229,19 @@ fn put_back(path: &Path, version: &Version, identity: &FileIdentity, saved: &str
         .offered_contents(path, version)
         .and_then(|bytes| String::from_utf8(bytes).map_err(std::io::Error::other));
     match text {
-        Ok(text) => save_keeping(path, &text, Some(identity), saved, true),
+        Ok(text) => {
+            let plain = text.strip_prefix(edit::MARK);
+            save_keeping(
+                path,
+                plain.unwrap_or(&text),
+                Some(plain.is_some()),
+                Some(identity),
+                saved,
+                true,
+            )
+        }
         Err(error) => {
             SaveOutcome::Failed(crate::fl!("image-revert-failed", error = error.to_string()))
         }
     }
-}
-
-/// Takes a renamed file's versions along, or says why it could not.
-pub(super) fn follow_rename(from: &Path, to: &Path) -> Option<String> {
-    let error = VersionStore::default_location()?.relocate(from, to).err()?;
-    Some(crate::fl!(
-        "rename-versions-failed",
-        error = error.to_string()
-    ))
 }

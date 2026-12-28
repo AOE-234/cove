@@ -3,6 +3,7 @@
 //! the pill past a few points moves it to the nearest window edge instead.
 use super::{Action, Edge, Folder, INSET, Item, Mode};
 use crate::ui::follow::Moving;
+use crate::ui::text_field::Focus;
 use iced::advanced::widget::{Operation, Tree, Widget, operation, tree};
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, renderer};
 use iced::keyboard::{self, Key, key::Named};
@@ -283,22 +284,6 @@ fn zone(canvas: Rectangle, edge: Edge) -> Rectangle {
     }
 }
 
-#[derive(Default)]
-struct Focus(bool);
-impl Operation for Focus {
-    fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
-        visit(self);
-    }
-    fn focusable(
-        &mut self,
-        _: Option<&iced::widget::Id>,
-        _: Rectangle,
-        state: &mut dyn operation::Focusable,
-    ) {
-        self.0 |= state.is_focused();
-    }
-}
-
 impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
     crate::delegate_widget!(self.content, Action => children, diff, size, size_hint, layout, overlay);
 
@@ -398,6 +383,9 @@ impl Widget<Action, Theme, iced::Renderer> for Pill<'_> {
                 if state.drag.take().is_some() =>
             {
                 shell.request_redraw();
+                if matches!(event, Event::Keyboard(_)) {
+                    shell.capture_event();
+                }
             }
             // AppKit keeps sending drag positions and the release after
             // CursorLeft. Only clear hover below, not the held press.

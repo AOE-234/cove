@@ -36,7 +36,8 @@ fn until_sharp(viewer: &mut PdfViewer, task: iced::Task<PdfMessage>) -> Duration
                 .into_iter()
                 .all(|page| viewer.page_tiles_ready(page) && viewer.previews.contains_key(&page))
     };
-    let mut at = None;
+    // Pages drawn ahead can be sharp before the first reply.
+    let mut at = sharp(viewer).then_some(Duration::ZERO);
     while let Some(action) = block_on(streams.next()) {
         if let iced_runtime::Action::Output(message) = action {
             let next = viewer.update(message);
@@ -49,11 +50,12 @@ fn until_sharp(viewer: &mut PdfViewer, task: iced::Task<PdfMessage>) -> Duration
         }
         let _ = viewer.take_requests();
     }
-    at.unwrap_or(Duration::MAX)
+    at.expect("the screen never got sharp")
 }
 
 /// Through the viewer, as the app draws: a document opened afresh until
-/// its first screen is sharp, then the next page, nine times.
+/// its first screen is sharp, then the next page, nine times, then a page far
+/// from them, which nothing drew ahead.
 pub fn run(dir: &Path, rounds: usize) {
     let threads = std::env::var("PREV_SPEED_THREADS")
         .ok()
@@ -66,11 +68,13 @@ pub fn run(dir: &Path, rounds: usize) {
     ] {
         let mut first = Vec::new();
         let mut further = Vec::new();
+        let mut far = Vec::new();
         for round in 0..=rounds {
             let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), dir.join(file));
             let Ok(Opened::Ready(info)) = flatten(block_on(opened)) else {
                 panic!("open {file}");
             };
+            let page = info.page_sizes.len() * 3 / 4;
             let mut viewer = PdfViewer::new(handle, info, Arc::clone(&pool));
             let scale = viewer.update(PdfMessage::DeviceScale(DEVICE_SCALE));
             let view = viewer.update(PdfMessage::ViewChanged(Area {
@@ -86,10 +90,13 @@ pub fn run(dir: &Path, rounds: usize) {
                 let task = viewer.update(PdfMessage::NextPage);
                 pages.push(ms(until_sharp(&mut viewer, task)));
             }
+            let task = viewer.update(PdfMessage::GoTo { page, point: None });
+            let jumped = until_sharp(&mut viewer, task);
             // The first round only warms up.
             if round > 0 {
                 first.push(ms(opened));
                 further.extend(pages);
+                far.push(ms(jumped));
             }
         }
         println!(
@@ -97,5 +104,6 @@ pub fn run(dir: &Path, rounds: usize) {
         );
         println!("  first screen drawn  {}", summary(&first));
         println!("  next page drawn     {}", summary(&further));
+        println!("  far page drawn      {}", summary(&far));
     }
 }

@@ -21,13 +21,27 @@ pub struct SidebarPress {
     start: Option<Point>,
 }
 
-/// What to do once the markup opens.
+/// The tool to take up once the markup opens.
 #[derive(Debug, Clone)]
 pub enum OnOpen {
     Tool(crate::shortcuts::Action),
     Carry(crate::pdf::window::StepTool),
+}
+
+/// What goes on the markup once it opens, in the order it came.
+#[derive(Debug, Clone)]
+pub enum Waiting {
     Paste,
+    /// A picture file pasted from the menu.
+    Picture(prev_pdf::engine::Bitmap),
     Drop(f32, f32, Dropped),
+}
+
+/// The photo something was let go or pasted on, before its contents are read.
+#[derive(Debug, Clone)]
+pub struct DropPhoto {
+    index: usize,
+    _arrival: crate::pdf::arrivals::Arrival,
 }
 
 impl ImageWindow {
@@ -61,25 +75,78 @@ impl ImageWindow {
                 self.notice = Some(crate::fl!("image-drop-pages"));
                 (Task::none(), Vec::new())
             }
-            Dropped::Nothing => (Task::none(), Vec::new()),
-            // Not before prev's own decode of the photo is in.
-            _ if !self.decoded() => (Task::none(), Vec::new()),
+            Dropped::Nothing => {
+                self.notice = Some(crate::fl!("drag-image-unsupported"));
+                (Task::none(), Vec::new())
+            }
             dropped => match self.items[index].markup.as_mut() {
-                Some(markup) => {
+                Some(markup) if markup.window.viewer().is_some() => {
                     let (task, files) = markup.window.drop_in(x, y, dropped, action, false);
                     (task.map(super::markup::wrap(index)), files)
                 }
-                None => {
-                    // The markup opens first, then takes the drop.
-                    let task = self.toggle_markup();
-                    let item = &mut self.items[index];
-                    if item.markup_starting {
-                        item.on_open = Some(OnOpen::Drop(x, y, dropped));
-                    }
-                    (task, Vec::new())
-                }
+                _ => (
+                    self.mark_once_open(Waiting::Drop(x, y, dropped)),
+                    Vec::new(),
+                ),
             },
         }
+    }
+
+    /// The photo a drop goes on, to tell it from one shown later.
+    pub fn drop_photo(&self) -> DropPhoto {
+        DropPhoto {
+            index: self.current,
+            _arrival: self.arrivals.begin(),
+        }
+    }
+
+    /// Paste was chosen in the menu, which opened over photo `index`: from now
+    /// on the picture is on its way.
+    pub fn paste_chosen(&self, index: usize) -> DropPhoto {
+        DropPhoto {
+            index,
+            _arrival: self.arrivals.begin(),
+        }
+    }
+
+    /// Pastes a copied picture file in the middle of `photo`, or says that
+    /// another one shows by now.
+    pub(super) fn paste_picture(
+        &mut self,
+        photo: &DropPhoto,
+        picture: prev_pdf::engine::Bitmap,
+    ) -> Task<Message> {
+        if photo.index != self.current {
+            self.notice = Some(crate::fl!("image-drop-missed"));
+            return Task::none();
+        }
+        if self.markup().is_none_or(|m| m.window.viewer().is_none()) {
+            return self.mark_once_open(Waiting::Picture(picture));
+        }
+        self.with_markup(|window, _| window.paste_picture(picture))
+            .unwrap_or_else(Task::none)
+    }
+
+    /// Whether `dropped`, let go on `photo`, would now mark another one: it
+    /// can take as long as a download to arrive. A notice says so. Pictures
+    /// that join the window still do.
+    pub fn drop_missed(
+        &mut self,
+        photo: Option<&DropPhoto>,
+        (x, y): (f32, f32),
+        dropped: &Dropped,
+        to_panel: bool,
+    ) -> bool {
+        let marks = match dropped {
+            Dropped::Files(paths) => paths.len() == 1 && self.drop_on_markup(x, y, to_panel),
+            Dropped::Image(_) | Dropped::Text(_) => true,
+            Dropped::Pages(_) | Dropped::Nothing => false,
+        };
+        let missed = marks && photo.is_none_or(|photo| photo.index != self.current);
+        if missed {
+            self.notice = Some(crate::fl!("image-drop-missed"));
+        }
+        missed
     }
 
     /// The pointer is at `point` while an image annotation is moved on the
@@ -95,13 +162,28 @@ impl ImageWindow {
 
     /// Whether the photo sidebar shows: beside the photo, or over it in a
     /// narrow window.
-    pub(super) fn filmstrip_shown(&self) -> bool {
+    pub fn filmstrip_shown(&self) -> bool {
         let open = if self.chrome.narrow.get() {
             self.chrome.filmstrip_overlay
         } else {
             self.sidebar
         };
         open && self.order.len() > 1
+    }
+
+    pub(super) fn hide_filmstrip(&mut self) -> Task<Message> {
+        self.sidebar = false;
+        self.chrome.filmstrip_overlay = false;
+        Task::none()
+    }
+
+    pub(super) fn show_filmstrip(&mut self) -> Task<Message> {
+        if self.chrome.narrow.get() {
+            self.chrome.filmstrip_overlay = true;
+        } else {
+            self.sidebar = true;
+        }
+        self.load_next()
     }
 
     pub fn drop_on_markup(&self, x: f32, y: f32, to_panel: bool) -> bool {
@@ -269,6 +351,7 @@ impl Item {
         self.fitted_failed = None;
         self.markup_starting = false;
         self.on_open = None;
+        self.waiting.clear();
     }
 
     fn with_visited(path: PathBuf, source: Source, visited: bool) -> Self {
@@ -282,6 +365,7 @@ impl Item {
             markup_starting: false,
             markup_slow: false,
             on_open: None,
+            waiting: Vec::new(),
             early: None,
             fitted: None,
             fitted_failed: None,

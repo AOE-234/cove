@@ -154,11 +154,19 @@ mod tests {
                 d.run_until(limit, |d| d.prev.dirty_places.contains_key(&doc)),
                 "{name}"
             );
+            let left = d.images(window).map(|i| i.reading_place().unwrap());
             // macOS can close a window without asking Cove first.
             d.send(Message::WindowClosed(window));
             let _ = d.prev.places.drain();
             let mut saved = prev_store::places::Places::new(Some(list));
-            assert!(saved.get(&path).is_some(), "{name}");
+            let kept = saved.get(&path).unwrap_or_else(|| panic!("{name}"));
+            match left {
+                Some(left) => assert!(
+                    kept.fit == left.fit && (kept.zoom - left.zoom).abs() < 0.001,
+                    "{name}: {kept:?}, left at {left:?}"
+                ),
+                None => assert!(kept.sidebar.is_some(), "{name}: {kept:?}"),
+            }
         }
     }
 
@@ -222,6 +230,55 @@ mod tests {
         assert_eq!(disk.get(&files[0]).map(|place| place.page), Some(2));
         assert_eq!(disk.get(&files[2]).map(|place| place.page), Some(2));
         busy.join().unwrap();
+    }
+
+    #[test]
+    fn cleared_markdown_place_stays_gone_after_a_queued_update_and_close() {
+        let (dir, path) = prev_test_kit::file_in_folder("essay.md", "# One\n\n# Two");
+        let file = dir.path().join("places.toml");
+        let mut d = Driver::new();
+        d.prev.places = prev_store::places::Places::new(Some(file.clone()));
+        let limit = Duration::from_secs(30);
+        let (w, id) = d.open_markdown(&path, limit);
+        d.send_markdown(id, prev::markdown::Message::Outline);
+        d.prev.flush_place(id, &path);
+        assert!(
+            prev_store::places::Places::new(Some(file.clone()))
+                .get(&path)
+                .is_some()
+        );
+        d.send_markdown(id, prev::markdown::Message::Outline);
+        let due = d.prev.dirty_places[&id].ticket;
+        d.send(Message::External(External::RecentsCleared));
+        d.send(Message::ReadingPlaceDue(id, due));
+        d.close_and_wait(w, limit);
+        let _ = d.prev.places.drain();
+        assert!(
+            prev_store::places::Places::new(Some(file))
+                .get(&path)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_place_waiting_when_a_link_is_followed_belongs_to_the_note_left() {
+        let (dir, _) = prev_test_kit::file_in_folder("one.md", "# One\n\n[Two](two.md)");
+        let folder = std::fs::canonicalize(dir.path()).unwrap();
+        let [one, two] = ["one.md", "two.md"].map(|name| folder.join(name));
+        std::fs::write(&two, "# Two").unwrap();
+        let mut d = Driver::new();
+        d.prev.places = prev_store::places::Places::new(Some(folder.join("places.toml")));
+        let (_, id) = d.open_markdown(&one, Duration::from_secs(30));
+        d.send_markdown(id, prev::markdown::Message::Outline);
+        assert!(d.prev.dirty_places.contains_key(&id));
+        let link = prev::markdown::Message::LinkClicked("two.md".into());
+        d.send_markdown(id, link);
+        assert!(d.run_until(Duration::from_secs(30), |d| {
+            d.prev.tab_showing(&two) == Some(id)
+        }));
+        assert!(!d.prev.dirty_places.contains_key(&id));
+        assert!(d.prev.places.get(&one).is_some_and(|p| p.sidebar.is_some()));
+        assert!(d.prev.places.get(&two).is_none());
     }
 
     #[test]

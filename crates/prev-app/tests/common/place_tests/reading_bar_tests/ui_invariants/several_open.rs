@@ -30,13 +30,6 @@ fn pick(app: &mut App, count: usize) {
     app.settle(vec![]);
 }
 
-fn texts(app: &mut App) -> Vec<String> {
-    laid_out_labels(app)
-        .into_iter()
-        .map(|(text, _)| text)
-        .collect()
-}
-
 /// The ▾ at the right end of the Open Both button.
 fn choices_point(app: &mut App, name: &str) -> iced::Point {
     let label = label_bounds(app, name).unwrap_or_else(|| panic!("no {name}"));
@@ -54,28 +47,28 @@ fn open_choices(app: &mut App) {
 #[test]
 fn ui_invariant_open_both_names_the_count_and_its_menus_offer_three_ways() {
     let mut app = start_listing(&NAMES);
-    assert!(texts(&mut app).iter().any(|t| t == "Open…"));
+    assert!(every_label(&mut app).iter().any(|t| t == "Open…"));
     pick(&mut app, 1);
     assert!(
-        texts(&mut app).iter().any(|t| t == "Open…"),
+        every_label(&mut app).iter().any(|t| t == "Open…"),
         "one file keeps Open…"
     );
     app.prev.windows.get_mut(&app.id).unwrap().settings_open = true;
     assert!(
-        !texts(&mut app).iter().any(|t| t == "Open…"),
+        !every_label(&mut app).iter().any(|t| t == "Open…"),
         "hidden behind Settings"
     );
     let mut app = start_listing(&NAMES);
     pick(&mut app, 3);
-    let shown = texts(&mut app);
+    let shown = every_label(&mut app);
     assert!(shown.iter().any(|t| t == "Open 3") && !shown.iter().any(|t| t == "Open…"));
 
     let mut app = start_listing(&NAMES);
     pick(&mut app, 2);
-    assert!(texts(&mut app).iter().any(|t| t == "Open Both"));
+    assert!(every_label(&mut app).iter().any(|t| t == "Open Both"));
     open_choices(&mut app);
     assert!(app.window().menu.is_some());
-    let shown = texts(&mut app);
+    let shown = every_label(&mut app);
     for way in WAYS {
         assert!(shown.iter().any(|t| t == way), "{way}: {shown:?}");
     }
@@ -105,7 +98,7 @@ fn ui_invariant_open_both_names_the_count_and_its_menus_offer_three_ways() {
         .1;
     right_click(&mut app, card.center());
     app.settle(vec![]);
-    let shown = texts(&mut app);
+    let shown = every_label(&mut app);
     for way in [
         "Open in Tabs",
         "Open in Split View",
@@ -123,7 +116,7 @@ fn ui_invariant_open_both_names_the_count_and_its_menus_offer_three_ways() {
         .1;
     right_click(&mut app, other.center());
     app.settle(vec![]);
-    let shown = texts(&mut app);
+    let shown = every_label(&mut app);
     assert!(shown.iter().any(|t| t == "Open") && !shown.iter().any(|t| t == "Open in Tabs"));
 }
 

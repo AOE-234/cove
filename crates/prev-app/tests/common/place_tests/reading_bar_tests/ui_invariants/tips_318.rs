@@ -3,13 +3,6 @@
 
 use super::*;
 
-fn shown(app: &mut App) -> Vec<String> {
-    laid_out_labels(app)
-        .into_iter()
-        .map(|(text, _)| text)
-        .collect()
-}
-
 fn titles(tips: &[ui::reading::modal::Tip]) -> Vec<String> {
     tips.iter().map(|tip| tip.title().to_owned()).collect()
 }
@@ -19,7 +12,7 @@ fn titles(tips: &[ui::reading::modal::Tip]) -> Vec<String> {
 fn check_disclosure(app: &mut App, sheet: ui::reading::modal::TipSheet, open: impl Fn(&mut App)) {
     let format = app.prev.title(app.id);
     open(app);
-    let labels = shown(app);
+    let labels = every_label(app);
     for title in titles(&sheet.everyday) {
         assert!(
             labels.contains(&title),
@@ -47,7 +40,7 @@ fn check_disclosure(app: &mut App, sheet: ui::reading::modal::TipSheet, open: im
         );
     }
     toolbar_click_label(app, &prev::fl!("tips-more"));
-    let labels = shown(app);
+    let labels = every_label(app);
     assert!(labels.contains(&prev::fl!("tips-fewer")) && !labels.contains(&prev::fl!("tips-more")));
     for (group, tips) in &sheet.groups {
         assert!(labels.contains(group), "{format}: More Tips lacks {group}");
@@ -67,14 +60,14 @@ fn check_disclosure(app: &mut App, sheet: ui::reading::modal::TipSheet, open: im
     }
     toolbar_click_label(app, &prev::fl!("tips-fewer"));
     assert!(
-        !shown(app).contains(&sheet.groups[0].0),
+        !every_label(app).contains(&sheet.groups[0].0),
         "{format}: Fewer Tips kept the groups"
     );
     toolbar_click_label(app, &prev::fl!("tips-more"));
     toolbar_click_label(app, "Done");
     open(app);
     assert!(
-        !shown(app).contains(&sheet.groups[0].0),
+        !every_label(app).contains(&sheet.groups[0].0),
         "{format}: reopening kept More Tips"
     );
     app.shortcut(Action::Escape);
@@ -128,7 +121,7 @@ fn tips_name_only_more_menu_items_that_exist() {
     let check = |app: &mut App, sheet: ui::reading::modal::TipSheet, format: &str| {
         let steps = more_steps(&sheet);
         assert!(!steps.is_empty(), "{format}");
-        let labels = shown(app);
+        let labels = every_label(app);
         for step in steps {
             assert!(
                 labels.contains(&step),

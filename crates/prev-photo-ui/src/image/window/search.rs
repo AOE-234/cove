@@ -21,6 +21,7 @@ pub(super) struct Search {
     unread: bool,
     pub hits: Vec<Hit>,
     pub current: usize,
+    pub after_turn: Option<usize>,
 }
 
 fn labels(svg: &Svg) -> TextLayout {
@@ -122,6 +123,12 @@ impl ImageWindow {
             None => shown.current_pixels(),
         };
         let search = &mut self.chrome.search;
+        if !search
+            .revision
+            .is_some_and(|(i, load, _)| (i, load) == (revision.0, revision.1))
+        {
+            search.after_turn = None;
+        }
         search.revision = Some(revision);
         search.hits.clear();
         search.text = None;
@@ -171,6 +178,7 @@ impl ImageWindow {
     }
 
     pub(super) fn search_changed(&mut self, query: String) -> Task<Message> {
+        self.chrome.search.after_turn = None;
         self.chrome.search.query = query;
         if self.markup().is_some() {
             self.chrome.search.hits.clear();
@@ -193,10 +201,16 @@ impl ImageWindow {
             .map(|layout| layout.search(&search.query))
             .unwrap_or_default();
         search.current = search
-            .hits
-            .iter()
-            .position(|hit| hit.bounds().y1 > top)
-            .unwrap_or_else(|| search.hits.len().saturating_sub(1));
+            .after_turn
+            .take()
+            .filter(|&i| i < search.hits.len())
+            .unwrap_or_else(|| {
+                search
+                    .hits
+                    .iter()
+                    .position(|hit| hit.bounds().y1 > top)
+                    .unwrap_or_else(|| search.hits.len().saturating_sub(1))
+            });
         self.reveal_match()
     }
 

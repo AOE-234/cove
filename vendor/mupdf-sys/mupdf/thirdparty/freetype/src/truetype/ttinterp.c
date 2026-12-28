@@ -366,6 +366,7 @@
     exec->zp0 = exec->pts;
 
     exec->instruction_trap = FALSE;
+    exec->work             = 0;
 
     return FT_Err_Ok;
   }
@@ -3213,6 +3214,7 @@
     {
       K = exc->stack[exc->args - L];
 
+      exc->work += (FT_ULong)L / 16;
       FT_ARRAY_MOVE( &exc->stack[exc->args - L    ],
                      &exc->stack[exc->args - L + 1],
                      ( L - 1 ) );
@@ -3301,6 +3303,7 @@
   SkipCode( TT_ExecContext  exc )
   {
     exc->IP += exc->length;
+    exc->work++;
 
     if ( exc->IP < exc->codeSize )
     {
@@ -3521,6 +3524,8 @@
         break;
     }
 
+    exc->work += (FT_ULong)( rec - exc->FDefs );
+
     if ( rec == limit )
     {
       /* check that there is enough room for new functions */
@@ -3659,6 +3664,8 @@
       while ( def < limit && def->opc != F )
         def++;
 
+      exc->work += (FT_ULong)( def - exc->FDefs );
+
       if ( def == limit )
         goto Fail;
     }
@@ -3735,6 +3742,8 @@
 
       while ( def < limit && def->opc != F )
         def++;
+
+      exc->work += (FT_ULong)( def - exc->FDefs );
 
       if ( def == limit )
         goto Fail;
@@ -5298,6 +5307,9 @@
     else
       limit = exc->zp2.contours[contour] + 1 - exc->zp2.first_point;
 
+    if ( limit > start )
+      exc->work += limit - start;
+
     for ( i = start; i < limit; i++ )
     {
       if ( zp.cur != exc->zp2.cur || refp != i )
@@ -5344,6 +5356,8 @@
       limit = exc->zp2.contours[exc->zp2.n_contours - 1] + 1;
     else
       limit = 0;
+
+    exc->work += limit;
 
     /* XXX: UNDOCUMENTED! SHZ doesn't touch the points */
     for ( i = 0; i < limit; i++ )
@@ -6421,6 +6435,8 @@
     /* ignore empty outlines */
     if ( exc->pts.n_contours == 0 )
       return;
+
+    exc->work += exc->pts.n_points;
 
     if ( exc->opcode & 1 )
     {
@@ -7704,7 +7720,9 @@
 
       /* increment instruction counter and check if we didn't */
       /* run this program for too long (e.g. infinite loops). */
-      if ( ++ins_counter > TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES )
+      exc->work += (FT_ULong)exc->length;
+      if ( ++ins_counter > TT_CONFIG_OPTION_MAX_RUNNABLE_OPCODES ||
+           exc->work > 10000000UL                                )
       {
         exc->error = FT_THROW( Execution_Too_Long );
         goto LErrorLabel_;

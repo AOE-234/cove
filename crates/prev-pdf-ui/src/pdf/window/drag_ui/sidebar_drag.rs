@@ -298,9 +298,26 @@ impl PdfWindow {
             page,
             mark: annotation,
         });
+        let arrival = viewer.edit.history.arrival();
         Some(Task::perform(render, move |result| {
-            Message::AnnotationRendered(result, gap, source.clone(), moving)
+            Message::AnnotationRendered(result, gap, source, moving, arrival)
         }))
+    }
+
+    /// The page and point of `target`, or a notice that its page can no
+    /// longer be told.
+    pub(super) fn landing(
+        &mut self,
+        target: Option<&ImageDrop>,
+    ) -> Option<(usize, prev_pdf::geometry::Point)> {
+        let at = self.viewer().zip(target).and_then(|(viewer, target)| {
+            (target.order.same_viewer(viewer) && target.order.still_in(viewer))
+                .then_some((target.page, target.point))
+        });
+        if at.is_none() {
+            self.notice = Some(crate::fl!("pages-insert-cancelled"));
+        }
+        at
     }
 
     pub(in crate::pdf::window) fn dropped_image(
@@ -308,14 +325,7 @@ impl PdfWindow {
         image: Option<Bitmap>,
         target: ImageDrop,
     ) -> Task<Message> {
-        // Map back through today's layout so normal image placement still
-        // keeps the whole stamp on the sheet, including near an edge.
-        let Some(at) = self
-            .viewer()
-            .filter(|v| target.order.viewer.is(&v.alive) && target.order.still_in(v))
-            .and_then(|v| v.layout.to_document(target.page, target.point))
-        else {
-            self.notice = Some(crate::fl!("pages-insert-cancelled"));
+        let Some(at) = self.landing(Some(&target)) else {
             return Task::none();
         };
         match image {
@@ -338,7 +348,21 @@ impl PdfWindow {
                     return Task::none();
                 };
                 match viewer.render_area(page, rect) {
-                    Some(render) => Task::perform(render, Message::AreaDragReady),
+                    Some(render) => {
+                        let ticket = self.drag_ticket;
+                        let failed = || crate::fl!("markup-render-area-failed");
+                        Task::perform(
+                            async move {
+                                let area = render.await?;
+                                spawn(move || AreaPicture::pack(&area))
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .ok_or_else(failed)
+                            },
+                            move |area| Message::AreaDragReady(ticket, area),
+                        )
+                    }
                     None => Task::none(),
                 }
             }
@@ -347,20 +371,20 @@ impl PdfWindow {
 
     pub(in crate::pdf::window) fn area_drag_ready(
         &mut self,
-        result: Result<Bitmap, String>,
+        ticket: u64,
+        result: Result<AreaPicture, String>,
     ) -> Task<Message> {
-        let bitmap = match result {
-            Ok(bitmap) => bitmap,
+        if !self.drag_holds_pointer(ticket) {
+            return Task::none();
+        }
+        let area = match result {
+            Ok(area) => area,
             Err(error) => {
                 self.notice = Some(crate::fl!("drag-area-failed", error = error));
                 return Task::none();
             }
         };
-        let Some(png) = drag::png(&bitmap) else {
-            return Task::none();
-        };
-        let icon = drag::icon(bitmap.width, bitmap.height, &bitmap.pixels);
-        self.start_drag(vec![("image/png".to_owned(), png)], icon, false);
+        self.start_drag(vec![("image/png".to_owned(), area.png)], area.icon, false);
         Task::none()
     }
 
@@ -404,13 +428,21 @@ impl PdfWindow {
         result: Result<PagesDragFile, String>,
         _theme: &iced::Theme,
     ) -> Task<Message> {
-        let PagesDragFile { path, bytes, order } = match result {
+        let PagesDragFile {
+            path,
+            bytes,
+            order,
+            ticket,
+        } = match result {
             Ok(file) => file,
             Err(error) => {
                 self.notice = Some(crate::fl!("drag-pages-failed", error = error));
                 return Task::none();
             }
         };
+        if !self.drag_holds_pointer(ticket) {
+            return Task::none();
+        }
         let State::Ready(viewer) = &self.state else {
             return Task::none();
         };
@@ -493,27 +525,5 @@ impl PdfWindow {
             order,
             handled: false,
         });
-    }
-
-    /// A drag this window started ended. Pages moved to another window or
-    /// app are removed here.
-    pub fn drag_ended(&mut self, action: Option<Action>) -> Task<Message> {
-        let Some(outgoing) = self.outgoing_pages.take() else {
-            return Task::none();
-        };
-        if action != Some(Action::Move) || outgoing.handled {
-            return Task::none();
-        }
-        if self.page_commands_wait() || !self.viewer().is_some_and(|v| outgoing.order.still_in(v)) {
-            self.notice = Some(PAGES_KEPT.into());
-            return Task::none();
-        }
-        let commit = self.commit_typing();
-        let State::Ready(viewer) = &mut self.state else {
-            return commit;
-        };
-        viewer.selected_pages = outgoing.pages.into_iter().collect();
-        let task = viewer.remove_pages();
-        Task::batch([commit, self.viewer_task(task)])
     }
 }

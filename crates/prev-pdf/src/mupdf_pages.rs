@@ -7,27 +7,49 @@ use mupdf::Buffer;
 use mupdf::pdf::{
     Encryption, PdfAnnotationType, PdfDocument, PdfGraftMap, PdfObject, PdfRedactImageMethod,
     PdfRedactLineArtMethod, PdfRedactOptions, PdfRedactTextMethod, PdfWriteOptions, Permission,
+    WidgetType,
 };
 
 use crate::engine::{
-    CropBox, DetachedField, Error, ExportOptions, FieldList, KeptObject, KeptObjects, Marks,
-    Reduce, RemovedPage, Result,
+    CropBox, Cut, DetachedField, Error, ExportOptions, FieldList, Gone, KeptObject, KeptObjects,
+    Marks, Reduce, RemovedPage, Result, Step,
 };
 use crate::geometry::{Rect, Size};
 use crate::mupdf_annotations::Space;
+use crate::mupdf_engine::{dictionary_rect, user_unit};
 
 mod copy_annots;
 mod crop_redact;
+mod labels;
+mod layers;
+mod mark_tags;
 mod merge;
 mod ops;
+mod removed;
 mod shrink;
 mod whole;
 
 pub(crate) use copy_annots::*;
 pub(crate) use crop_redact::*;
+use labels::{keeping_labels, page_labels, set_page_labels};
+pub(crate) use layers::has_hidden_layers;
+pub(crate) use mark_tags::{retag, untag};
 pub(crate) use ops::*;
+pub(crate) use removed::name_pages;
+use removed::{Trail, drop_orphans, name_page};
 pub(crate) use whole::copy_whole;
 use whole::graft_whole;
+
+pub(crate) fn page_places(document: &PdfDocument) -> Result<Vec<(i32, i32)>> {
+    (0..page_count(document)?)
+        .map(|index| {
+            let page = document.find_page(index as i32)?;
+            let turn = page.get_dict_inheritable("Rotate")?;
+            let turn = turn.and_then(|turn| turn.as_int().ok()).unwrap_or(0);
+            Ok((page.as_indirect()?, turn))
+        })
+        .collect()
+}
 
 fn page_count(document: &PdfDocument) -> Result<usize> {
     document
@@ -41,43 +63,6 @@ pub(crate) fn check_page(document: &PdfDocument, page: usize) -> Result<i32> {
         return Err(Error::PageOutOfRange(page));
     }
     Ok(page as i32)
-}
-
-/// The document's page labels, written out, to put back after MuPDF
-/// adjusts them.
-fn page_labels(document: &PdfDocument) -> Result<Option<String>> {
-    let catalog = document.catalog()?;
-    let labels = catalog
-        .get_dict("PageLabels")?
-        .map(|labels| labels.resolve())
-        .transpose()?
-        .flatten();
-    Ok(labels.map(|labels| labels.to_string()))
-}
-
-fn set_page_labels(document: &PdfDocument, labels: Option<&str>) -> Result<()> {
-    let mut catalog = document.catalog()?;
-    match labels {
-        Some(labels) => catalog
-            .dict_put("PageLabels", document.new_object_from_str(labels)?)
-            .map_err(Error::from),
-        None => catalog.dict_delete("PageLabels").map_err(Error::from),
-    }
-}
-
-/// Runs a page tree change that MuPDF follows by shifting page label
-/// ranges. In a document without labels it makes some up, numbering
-/// pages from 1 again where one was inserted at the start; those go.
-fn keeping_labels<T>(
-    document: &mut PdfDocument,
-    change: impl FnOnce(&mut PdfDocument) -> Result<T>,
-) -> Result<T> {
-    let before = page_labels(document)?;
-    let result = change(document)?;
-    if before.is_none() && page_labels(document)?.is_some() {
-        set_page_labels(document, None)?;
-    }
-    Ok(result)
 }
 
 /// Options for a complete rewrite: nothing incremental, unused objects
@@ -112,12 +97,14 @@ fn rewrite(copy: &PdfDocument, options: PdfWriteOptions) -> Result<Vec<u8>> {
 /// redo is one of them: written from the document itself, it
 /// could not come back, or another object could take its number. The copy
 /// keeps the document's protection when `keep_protection`, opened with
-/// `password`. With it come the numbers of the objects in use.
+/// `password`. With it come the numbers of the objects in use, and what was cut
+/// from them since only the pages in `gone` used it.
 pub(crate) fn clean_copy(
     document: &PdfDocument,
     keep_protection: bool,
     password: Option<&str>,
-) -> Result<(PdfDocument, HashSet<i32>)> {
+    gone: &[Gone],
+) -> Result<(PdfDocument, HashSet<i32>, Vec<Cut>)> {
     let mut plain = PdfWriteOptions::default();
     plain.set_encryption(if keep_protection {
         Encryption::Keep
@@ -131,8 +118,8 @@ pub(crate) fn clean_copy(
             "could not open a copy of the document to write it".into(),
         ));
     }
-    let reachable = drop_orphans(&copy)?;
-    Ok((copy, reachable))
+    let (reachable, cuts) = drop_orphans(&copy, gone, false)?;
+    Ok((copy, reachable, cuts))
 }
 
 /// Every object reachable from the trailer of `document`, each once, with
@@ -185,64 +172,18 @@ fn walk_kept_objects(
     Ok(seen)
 }
 
-/// In `document`, a copy about to be written whole: pages no longer in its
-/// page tree that something still leads to (a bookmark, a link, the tags
-/// for accessibility, a form field's widget) and their widgets are cut
-/// loose, and form fields only on them go, so writing leaves
-/// them all out. Older files that kept fields of removed pages are cleaned
-/// the same way. Returns the numbers of the objects still in use.
-fn drop_orphans(document: &PdfDocument) -> Result<HashSet<i32>> {
-    let mut live_pages = HashSet::new();
-    let mut live_widgets = HashSet::new();
-    for index in 0..page_count(document)? {
-        let page = document.find_page(index as i32)?;
-        live_pages.insert(page.as_indirect().unwrap_or(0));
-        live_widgets.extend(page_widgets(&page)?);
-    }
-    let mut orphan_pages = HashSet::new();
-    let mut widget_pages = Vec::new();
-    let reachable = walk_objects(document, |number, object| {
-        if !live_pages.contains(&number)
-            && object
-                .get_dict("Type")?
-                .and_then(|kind| kind.as_name().ok())
-                .is_some_and(|name| name == b"Page")
-        {
-            orphan_pages.insert(number);
-        }
-        if is_widget(object)? && !live_widgets.contains(&number) {
-            let page = object
-                .get_dict("P")?
-                .map_or(0, |page| page.as_indirect().unwrap_or(0));
-            widget_pages.push((number, page));
-        }
-        Ok(())
-    })?;
-    if orphan_pages.is_empty() {
-        return Ok(reachable);
-    }
-    let mut orphans: HashSet<i32> = widget_pages
-        .into_iter()
-        .filter(|(_, page)| orphan_pages.contains(page))
-        .map(|(widget, _)| widget)
-        .collect();
-    for &page in &orphan_pages {
-        let page = document.new_indirect(page, 0)?;
-        orphans.extend(
-            page_widgets(&page)?
-                .into_iter()
-                .filter(|widget| !live_widgets.contains(widget)),
-        );
-    }
-    detach_fields(document, &orphans)?;
-    orphans.extend(orphan_pages);
-    let_go(document, &orphans)?;
-    walk_objects(document, |_, _| Ok(()))
+/// Whatever still leads to the objects numbered `orphans` lets go of them, so
+/// that writing `document` leaves them out. Returns what was cut.
+fn let_go(document: &PdfDocument, orphans: &HashSet<i32>) -> Result<Vec<Cut>> {
+    hand_over(document, orphans, |_| 0)
 }
 
-/// Whatever still leads to the objects numbered `orphans` lets go of them, so
-/// that writing `document` leaves them out.
-fn let_go(document: &PdfDocument, orphans: &HashSet<i32>) -> Result<()> {
+/// [`let_go`] of `orphans`, each for what `to` says, or for nothing if that is 0.
+fn hand_over(
+    document: &PdfDocument,
+    orphans: &HashSet<i32>,
+    to: impl Fn(i32) -> i32,
+) -> Result<Vec<Cut>> {
     // Each holder is looked up again by its number to change it: a handle
     // kept from the walk can be one MuPDF has since set aside, and a change
     // to it would not be written.
@@ -259,23 +200,34 @@ fn let_go(document: &PdfDocument, orphans: &HashSet<i32>) -> Result<()> {
             Ok(())
         },
     )?;
-    let cut = |number| if orphans.contains(&number) { 0 } else { number };
+    let cut = |number| {
+        if orphans.contains(&number) {
+            to(number)
+        } else {
+            number
+        }
+    };
+    let mut trail = Trail::default();
     for number in holders {
         if let Some(holder) = document.new_indirect(number, 0)?.resolve()? {
-            redirect(document, holder, &cut, 0)?;
+            trail.holder = number;
+            redirect(document, holder, &cut, 0, &mut trail)?;
         }
     }
-    redirect(document, document.trailer()?, &cut, 0)
+    trail.holder = 0;
+    redirect(document, document.trailer()?, &cut, 0, &mut trail)?;
+    Ok(trail.cuts)
 }
 
 /// Points every reference in `value` (and the arrays and dictionaries
 /// written inside it) to where `to` says its object now is; 0 takes the
-/// reference out.
+/// reference out, noted in `trail`.
 fn redirect(
     document: &PdfDocument,
     mut value: PdfObject,
     to: &impl Fn(i32) -> i32,
     depth: u32,
+    trail: &mut Trail,
 ) -> Result<()> {
     if depth > FIELD_DEPTH || value.is_indirect()? {
         return Ok(());
@@ -294,9 +246,16 @@ fn redirect(
                 continue;
             };
             match moved(&item)? {
-                Some(0) => value.array_put(index, document.new_null())?,
+                Some(0) => {
+                    trail.cut(Step::Index(index), &item, vec![item.as_indirect()?])?;
+                    value.array_put(index, document.new_null())?
+                }
                 Some(now) => value.array_put(index, document.new_indirect(now, 0)?)?,
-                None => redirect(document, item, to, depth + 1)?,
+                None => {
+                    trail.path.push(Step::Index(index));
+                    redirect(document, item, to, depth + 1, trail)?;
+                    trail.path.pop();
+                }
             }
         }
     } else if value.is_dict()? {
@@ -305,9 +264,25 @@ fn redirect(
                 continue;
             };
             match moved(&item)? {
-                Some(0) => value.dict_delete(key)?,
+                Some(0) => {
+                    // The number of marked content in a form that is gone would
+                    // be taken for one of the page.
+                    let gone = item.as_indirect()?;
+                    if key == b"Stm"
+                        && let Some(mark) = value.get_dict("MCID")?
+                    {
+                        trail.cut(Step::Key(b"MCID".to_vec()), &mark, vec![gone])?;
+                        value.dict_delete("MCID")?;
+                    }
+                    value.dict_delete(key.as_slice())?;
+                    trail.cut(Step::Key(key), &item, vec![gone])?
+                }
                 Some(now) => value.dict_put(key, document.new_indirect(now, 0)?)?,
-                None => redirect(document, item, to, depth + 1)?,
+                None => {
+                    trail.path.push(Step::Key(key));
+                    redirect(document, item, to, depth + 1, trail)?;
+                    trail.path.pop();
+                }
             }
         }
     }
@@ -372,9 +347,11 @@ fn copy_pages(
 }
 
 /// `pages` of a document as a new one, in that order, a page as often as it
-/// is named, with the settings for which layers show.
+/// is named, with the settings for which layers show and only what they use.
 pub(crate) fn extract_pages(document: &PdfDocument, pages: &[usize]) -> Result<Vec<u8>> {
-    rewrite(&extract_pages_doc(document, pages)?, rewrite_options())
+    let copy = extract_pages_doc(document, pages)?;
+    Drawn::keep_used(&copy)?;
+    rewrite(&copy, rewrite_options())
 }
 
 fn extract_pages_doc(document: &PdfDocument, pages: &[usize]) -> Result<PdfDocument> {
@@ -401,6 +378,22 @@ fn extract_pages_doc(document: &PdfDocument, pages: &[usize]) -> Result<PdfDocum
         let layers = map.graft_object(&layers)?;
         extracted.catalog()?.dict_put("OCProperties", layers)?;
     }
+    // Pages that a button leads to came along. One that does not say it is a
+    // page would stay. A stream is a drawing, whatever size it gives.
+    let mut nameless = Vec::new();
+    walk_objects(&extracted, |number, object| {
+        if object.get_dict("Type")?.is_none()
+            && matches!(object.get_dict_inheritable("MediaBox"), Ok(Some(_)))
+            && !extracted.new_indirect(number, 0)?.is_stream()?
+        {
+            nameless.push(number);
+        }
+        Ok(())
+    })?;
+    for number in nameless {
+        name_page(&mut extracted.new_indirect(number, 0)?)?;
+    }
+    drop_orphans(&extracted, &[], true)?;
     Ok(extracted)
 }
 
@@ -524,7 +517,11 @@ pub(crate) fn protect(options: &mut PdfWriteOptions, password: &str) -> Result<(
     Ok(())
 }
 
-pub(crate) fn export(document: &PdfDocument, options: &ExportOptions) -> Result<Vec<u8>> {
+pub(crate) fn export(
+    document: &PdfDocument,
+    options: &ExportOptions,
+    gone: &[Gone],
+) -> Result<Vec<u8>> {
     let mut write_options = rewrite_options();
     if let Some(password) = options
         .password
@@ -535,24 +532,21 @@ pub(crate) fn export(document: &PdfDocument, options: &ExportOptions) -> Result<
     }
     // From a copy, so the open document keeps its images and pages.
     let mut copy = match &options.pages {
-        Some(pages) => {
-            let copy = extract_pages_doc(document, pages)?;
-            drop_orphans(&copy)?;
-            copy
-        }
+        Some(pages) => extract_pages_doc(document, pages)?,
         None if is_signed(document)? || document.trailer()?.get_dict("Encrypt")?.is_some() => {
             // Graft once. Even a plain write from the live document can
             // disturb its incremental save state.
-            let copy = graft_whole(document)?;
-            drop_orphans(&copy)?;
-            copy
+            graft_whole(document, gone)?
         }
-        None => clean_copy(document, false, None)?.0,
+        None => clean_copy(document, false, None, gone)?.0,
     };
     match options.marks {
         Marks::Keep => {}
         Marks::Flatten => flatten(&mut copy)?,
         Marks::Remove => remove_marks(&copy)?,
+    }
+    if options.pages.is_some() {
+        Drawn::keep_used(&copy)?;
     }
     if let Some(reduce) = options.reduce {
         reduce_images(&copy, reduce)?;
@@ -573,10 +567,35 @@ fn flatten(document: &mut PdfDocument) -> Result<()> {
             page.delete_annotation(mark)?;
         }
     }
+    draw_asking_fields(document)?;
     document.bake(true, true)?;
     // The fields are drawn now; the form would only list empty entries.
     let mut catalog = document.catalog()?;
     catalog.dict_delete("AcroForm").map_err(Error::from)
+}
+
+/// Draws the answers of a form that asks its reader to, as the page shows them:
+/// the pictures in the file can be empty or old. The first edit does the same.
+/// A list keeps its picture: MuPDF would not show which entry is chosen.
+fn draw_asking_fields(document: &PdfDocument) -> Result<()> {
+    let form = document.catalog()?.get_dict("AcroForm")?;
+    let asks = form.and_then(|form| form.get_dict("NeedAppearances").ok().flatten());
+    if !asks.is_some_and(|asks| asks.as_bool().unwrap_or(false)) {
+        return Ok(());
+    }
+    for index in 0..page_count(document)? {
+        for mut widget in document.load_pdf_page(index as i32)?.widgets() {
+            if matches!(
+                widget.r#type()?,
+                WidgetType::Checkbox | WidgetType::RadioButton
+            ) {
+                widget.request_appearance()?;
+                widget.update()?;
+            }
+        }
+    }
+    let first = document.load_pdf_page(0)?;
+    crate::mupdf_annotations::refresh_fields(document, &first, &[], &[], &mut false)
 }
 
 /// The annotations that are part of a page rather than marks on it. Any
@@ -624,12 +643,21 @@ fn remove_marks(document: &PdfDocument) -> Result<()> {
             page.dict_put("Annots", kept)?;
         }
     }
-    // The tags for accessibility lead to marks too, which would keep their
-    // words in the file.
-    let_go(document, &marks)
+    // The tags for accessibility lead to marks too, some to one that is on no
+    // page any more, and repeat their words. All of it would stay in the file.
+    walk_objects(document, |number, object| {
+        if object.get_dict("Rect")?.is_some()
+            && name(object, "Subtype").is_some_and(|kind| !PAGE_ANNOTATIONS.contains(&&*kind))
+        {
+            marks.insert(number);
+        }
+        Ok(())
+    })?;
+    forget_tags(document, &marks, false)?;
+    let_go(document, &marks).map(drop)
 }
 
-fn name(object: &PdfObject, key: &str) -> Option<Vec<u8>> {
+pub(crate) fn name(object: &PdfObject, key: &str) -> Option<Vec<u8>> {
     let value = object.get_dict(key).ok()??;
     if value.is_name().ok()? {
         return value.as_name().ok();
@@ -711,7 +739,8 @@ fn reduce_image(image: &mut PdfObject, max_side: f32, quality: u8) -> Result<()>
     };
     let (width, height) = (width.max(0) as u32, height.max(0) as u32);
     // Stencil masks, color key masks and decode arrays do not survive
-    // JPEG; small images gain nothing.
+    // JPEG, nor do colors blended with a matte, which also has to keep the
+    // size of its mask; small images gain nothing.
     let unsuitable = image
         .get_dict("ImageMask")
         .ok()
@@ -723,6 +752,11 @@ fn reduce_image(image: &mut PdfObject, max_side: f32, quality: u8) -> Result<()>
             .flatten()
             .is_some_and(|mask| mask.is_array().unwrap_or(false))
         || image.get_dict("Decode").ok().flatten().is_some()
+        || image
+            .get_dict("SMask")
+            .ok()
+            .flatten()
+            .is_some_and(|mask| mask.get_dict("Matte").ok().flatten().is_some())
         || (width as u64 * height as u64) < 64 * 64;
     let Some(components) = components(image).filter(|_| !unsuitable) else {
         return Ok(());
@@ -774,24 +808,67 @@ fn reduce_image(image: &mut PdfObject, max_side: f32, quality: u8) -> Result<()>
     Ok(())
 }
 
-/// Downsamples and recompresses the images on every page. An image's
-/// size limit comes from the largest page using it: its longer side may
-/// have `dpi` pixels per inch of the page's longer side.
-fn reduce_images(document: &PdfDocument, reduce: Reduce) -> Result<()> {
-    let mut limits = BTreeMap::new();
-    for index in 0..page_count(document)? {
-        let page = document.load_pdf_page(index as i32)?;
-        let bounds = page.bounds()?;
-        let max_side = bounds.width().max(bounds.height()) / 72.0 * reduce.dpi;
-        for image in page.images()? {
-            let limit = limits.entry(image).or_insert(max_side);
-            *limit = max_side.max(*limit);
+/// The longer side of the sheet of `page` in points. A crop hides part of the
+/// sheet, but a picture still spans all of it.
+fn longer_side(page: &mupdf::pdf::PdfPage) -> Result<f32> {
+    let shown = page.bounds()?;
+    let object = page.object();
+    let sheet = dictionary_rect(&object, "MediaBox").map_or(0., |sheet| {
+        sheet.width().max(sheet.height()) * user_unit(&object)
+    });
+    Ok(shown.width().max(shown.height()).max(sheet))
+}
+
+/// The numbers of the pictures in the resources of `page` and of the forms in
+/// them that are not in `seen` yet.
+fn pictures(page: &PdfObject, seen: &mut HashSet<i32>) -> Result<Vec<i32>> {
+    let mut pictures = Vec::new();
+    let mut lists = vec![page.get_dict_inheritable("Resources")?];
+    while let Some(list) = lists.pop() {
+        let Some(named) = list.map(|list| list.get_dict("XObject")).transpose()? else {
+            continue;
+        };
+        let Some(named) = named.filter(|named| named.is_dict().unwrap_or(false)) else {
+            continue;
+        };
+        if named.is_indirect()? && !seen.insert(named.as_indirect()?) {
+            continue;
+        }
+        for (_, entry) in dict_entries(&named)? {
+            let Some(entry) = entry.filter(|entry| entry.is_indirect().unwrap_or(false)) else {
+                continue;
+            };
+            let number = entry.as_indirect()?;
+            if !seen.insert(number) {
+                continue;
+            }
+            match name(&entry, "Subtype").as_deref() {
+                Some(b"Image") => pictures.push(number),
+                Some(b"Form") => lists.push(entry.get_dict("Resources")?),
+                _ => {}
+            }
         }
     }
-    for (number, max_side) in limits {
-        // The reference, so stream writes find the object's number.
-        let mut image = document.new_indirect(number, 0)?;
-        reduce_image(&mut image, max_side, reduce.quality)?;
+    Ok(pictures)
+}
+
+/// Downsamples and recompresses the images on every page and in its forms. An
+/// image's size limit comes from the largest page using it: its longer side may
+/// have `dpi` pixels per inch of the page's longer side.
+fn reduce_images(document: &PdfDocument, reduce: Reduce) -> Result<()> {
+    let mut pages = Vec::new();
+    for index in 0..page_count(document)? {
+        let page = document.load_pdf_page(index as i32)?;
+        pages.push((longer_side(&page)?, page.object()));
+    }
+    pages.sort_by(|(one, _), (other, _)| other.total_cmp(one));
+    let mut seen = HashSet::new();
+    for (side, page) in pages {
+        for number in pictures(&page, &mut seen)? {
+            // The reference, so stream writes find the object's number.
+            let mut image = document.new_indirect(number, 0)?;
+            reduce_image(&mut image, side / 72.0 * reduce.dpi, reduce.quality)?;
+        }
     }
     Ok(())
 }

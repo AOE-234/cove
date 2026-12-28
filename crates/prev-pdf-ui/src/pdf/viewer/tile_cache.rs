@@ -285,6 +285,9 @@ impl PdfViewer {
             victims.sort_unstable_by_key(&oldest);
             for page in victims.into_iter().take(self.displays.len() - CAP) {
                 self.displays.remove(&page);
+                if self.sharpened.remove(&page).is_some() {
+                    self.previews_stale.insert(page);
+                }
             }
         }
         if self.previews.len() > PREVIEWS {
@@ -339,12 +342,23 @@ impl PdfViewer {
         Task::batch(tasks)
     }
 
+    /// Gives up the tiles asked for ahead of the view and not yet drawn.
+    pub(super) fn cancel_ahead(&mut self) {
+        for key in self.ahead_in_flight.drain() {
+            if let Some((ticket, _)) = self.tiles_in_flight.remove(&key) {
+                ticket.cancel();
+            }
+        }
+    }
+
     pub(in crate::pdf) fn set_tab_active(&mut self, active: bool) {
         if active == self.tile_share.is_some() {
             return;
         }
         self.tile_share = active.then(super::super::tile_budget::Share::new);
+        self.returning = active && self.view.width > 0.;
         if !active {
+            self.cancel_ahead();
             let visible = self.layout.visible_pages(&self.view);
             self.tiles.retain(|key, (_, bytes, _)| {
                 let keep = visible.contains(&key.page);

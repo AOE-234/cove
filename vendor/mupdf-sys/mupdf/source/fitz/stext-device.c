@@ -105,6 +105,9 @@ typedef struct metatext_t
 {
 	fz_metatext type;
 	char *text;
+	/* Cove: what has not been sent yet, up to the zero at end. */
+	const char *rest;
+	const char *end;
 	fz_rect bounds;
 	struct metatext_t *prev;
 } metatext_t;
@@ -1173,21 +1176,20 @@ do_extract(fz_context *ctx, fz_stext_device *dev, fz_text_span *span, fz_matrix 
 	}
 }
 
-static int
-rune_index(const char *utf8, size_t idx)
+/* Cove: the start of the last rune before end, as reading from start finds it. */
+static const char *
+last_rune(int *rune, const char *start, const char *end)
 {
-	int rune;
+	const char *s = end - 1;
 
-	do
+	while (s > start && end - s < FZ_UTFMAX && (*s & 0xC0) == 0x80)
+		s--;
+	if (fz_chartorune(rune, s) != end - s)
 	{
-		int len = fz_chartorune(&rune, utf8);
-		if (rune == 0)
-			return -1;
-		utf8 += len;
+		s = end - 1;
+		(void)fz_chartorune(rune, s);
 	}
-	while (idx--);
-
-	return rune;
+	return s;
 }
 
 static void
@@ -1255,12 +1257,13 @@ do_extract_within_actualtext(fz_context *ctx, fz_stext_device *dev, fz_text_span
 	fz_font *font = span->font;
 	fz_matrix tm = span->trm;
 	float adv;
-	int start, i, end;
-	char *actualtext = mt->text;
-	size_t z = fz_utflen(actualtext);
+	int start, i, end, left;
+	const char *actualtext = mt->rest;
+	const char *postfix = mt->end;
+	const char *s;
 
 	/* If actualtext is empty, nothing to do! */
-	if (z == 0)
+	if (*actualtext == 0)
 		return;
 
 	/* Now, we HOPE that the creator of a PDF will minimise the actual text
@@ -1280,7 +1283,7 @@ do_extract_within_actualtext(fz_context *ctx, fz_stext_device *dev, fz_text_span
 		int len = fz_chartorune(&rune, actualtext);
 		if (span->items[start].ucs != rune || rune == 0)
 			break;
-		actualtext += len; z--;
+		actualtext += len;
 	}
 	if (start != 0)
 		do_extract(ctx, dev, span, ctm, 0, start, flags);
@@ -1289,29 +1292,24 @@ do_extract_within_actualtext(fz_context *ctx, fz_stext_device *dev, fz_text_span
 	{
 		/* The prefix has consumed all this object. Just shorten the actualtext and we'll
 		 * catch the rest next time. */
-		z = strlen(actualtext)+1;
-		memmove(mt->text, actualtext, z);
+		mt->rest = actualtext;
 		return;
 	}
 
-	/* We haven't consumed the whole string, so there must be runes left.
-	 * Shut coverity up. */
-	assert(z != 0);
-
 	/* Spot a matching postfix. Can't send it til the end. */
-	for (end = span->len; end > start; end--)
+	for (end = span->len; end > start && postfix > actualtext; end--)
 	{
-		/* Nasty n^2 algo here, cos backtracking through utf8 is not trivial. It'll do. */
-		int rune = rune_index(actualtext, z-1);
+		int rune;
+		s = last_rune(&rune, actualtext, postfix);
 		if (span->items[end-1].ucs != rune)
 			break;
-		z--;
+		postfix = s;
 	}
 	/* So we can send end -> span->len at the end. */
 
 	/* So we have at least SOME chars that don't match. */
 	/* Now, do the difficult bit in the middle.*/
-	/* items[start..end] have to be sent with actualtext[start..z] */
+	/* items[start..end] have to be sent with actualtext..postfix */
 	for (i = start; i < end; i++)
 	{
 		fz_text_item *item = &span->items[i];
@@ -1328,7 +1326,7 @@ do_extract_within_actualtext(fz_context *ctx, fz_stext_device *dev, fz_text_span
 		}
 		dev->last.clipped = 0;
 
-		if ((size_t)i < z)
+		if (actualtext < postfix)
 			actualtext += fz_chartorune(&rune, actualtext);
 
 		/* Calculate new pen location and delta */
@@ -1368,8 +1366,7 @@ do_extract_within_actualtext(fz_context *ctx, fz_stext_device *dev, fz_text_span
 	if (end == span->len)
 	{
 		/* Shorten actualtext and exit. */
-		z = strlen(actualtext)+1;
-		memmove(mt->text, actualtext, z);
+		mt->rest = actualtext;
 		return;
 	}
 
@@ -1382,13 +1379,18 @@ do_extract_within_actualtext(fz_context *ctx, fz_stext_device *dev, fz_text_span
 
 	/* We found a matching postfix. It seems likely that this is going to be the only
 	 * text object we get, so send any remaining actualtext now. */
-	flush_actualtext(ctx, dev, actualtext, i, i + (int)strlen(actualtext) - (span->len - end), 0);
+	for (left = 0, s = actualtext; s < postfix; left++)
+	{
+		int rune;
+		s += fz_chartorune(&rune, s);
+	}
+	flush_actualtext(ctx, dev, actualtext, i, i + left, 0);
 
 	/* Send the postfix */
 	if (end != span->len)
 		do_extract(ctx, dev, span, ctm, end, span->len, flags);
 
-	mt->text[0] = 0;
+	mt->rest = mt->end;
 }
 
 static void
@@ -1505,8 +1507,11 @@ fz_stext_begin_metatext(fz_context *ctx, fz_device *dev, fz_metatext meta, const
 	metatext_t *mt = find_actualtext(tdev);
 	char *new_text = NULL;
 
-	if (mt != NULL && meta == FZ_METATEXT_ACTUALTEXT)
-		flush_actualtext(ctx, tdev, mt->text, 0, -1, 0);
+	if (mt != NULL && meta == FZ_METATEXT_ACTUALTEXT && tdev->last.valid)
+	{
+		flush_actualtext(ctx, tdev, mt->rest, 0, -1, 0);
+		mt->rest = mt->end;
+	}
 
 	if (meta == FZ_METATEXT_ACTUALTEXT)
 		tdev->last.valid = 0;
@@ -1521,6 +1526,8 @@ fz_stext_begin_metatext(fz_context *ctx, fz_device *dev, fz_metatext meta, const
 		tdev->metatext = mt;
 		mt->type = meta;
 		mt->text = new_text;
+		mt->rest = new_text;
+		mt->end = new_text ? new_text + strlen(new_text) : NULL;
 		mt->bounds = fz_empty_rect;
 	}
 	fz_catch(ctx)
@@ -1568,7 +1575,7 @@ fz_stext_end_metatext(fz_context *ctx, fz_device *dev)
 	/* If we have a 'last' text position, send the content after that. */
 	if (tdev->last.valid)
 	{
-		flush_actualtext(ctx, tdev, tdev->metatext->text, 0, -1, 0);
+		flush_actualtext(ctx, tdev, tdev->metatext->rest, 0, -1, 0);
 		pop_metatext(ctx, tdev);
 		tdev->last.valid = 0;
 		return;
@@ -1578,7 +1585,7 @@ fz_stext_end_metatext(fz_context *ctx, fz_device *dev)
 	 * we can't do anything. */
 	if (fz_is_empty_rect(tdev->metatext->bounds))
 	{
-		if ((dev->flags & (FZ_STEXT_CLIP | FZ_STEXT_CLIP_RECT)) == 0 && tdev->metatext->text[0])
+		if ((dev->flags & (FZ_STEXT_CLIP | FZ_STEXT_CLIP_RECT)) == 0 && tdev->metatext->rest[0])
 			fz_warn(ctx, "Actualtext with no position. Text may be lost or mispositioned.");
 		pop_metatext(ctx, tdev);
 		return;
@@ -1602,11 +1609,13 @@ fz_stext_end_metatext(fz_context *ctx, fz_device *dev)
 			myfont = fz_new_base14_font(ctx, "Helvetica");
 			tdev->last.font = myfont;
 		}
-		flush_actualtext(ctx, tdev, tdev->metatext->text, 0, -1, 1);
+		flush_actualtext(ctx, tdev, tdev->metatext->rest, 0, -1, 1);
 		pop_metatext(ctx, tdev);
 	}
 	fz_always(ctx)
 	{
+		/* Cove: the place of a picture is for its own words only. */
+		tdev->last.valid = 0;
 		if (myfont)
 		{
 			tdev->last.font = NULL;

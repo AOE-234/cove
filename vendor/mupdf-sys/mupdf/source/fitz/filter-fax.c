@@ -349,6 +349,11 @@ typedef struct
 	unsigned char *dst;
 	unsigned char *rp, *wp;
 
+	/* Cove: where the color changes in `ref` and in `dst`, for quick_row. */
+	int *ref_changes;
+	int *dst_changes;
+	int ref_known, dst_known; /* whether they are up to date */
+
 	unsigned char buffer[4096];
 } fz_faxd;
 
@@ -559,6 +564,206 @@ dec2d(fz_context *ctx, fz_faxd *fax)
 	}
 }
 
+/* Wider pictures are left to the usual way. */
+#define QUICK_COLUMNS 65536
+
+/* Bits taken from the front of `hold`, 32 or more after a refill. */
+typedef struct
+{
+	uint64_t hold;
+	int count;
+	const unsigned char *in, *end;
+} quick_bits;
+
+static inline int
+quick_refill(quick_bits *b)
+{
+	uint64_t next;
+
+	if (b->count >= 32)
+		return 1;
+	if (b->end - b->in < 8)
+		return 0;
+	memcpy(&next, b->in, 8);
+	b->hold |= __builtin_bswap64(next) >> b->count;
+	b->in += (63 - b->count) >> 3;
+	b->count |= 56;
+	return 1;
+}
+
+static inline int
+quick_code(quick_bits *b, const cfd_node *table, int initialbits)
+{
+	cfd_node node = table[b->hold >> (64 - initialbits)];
+
+	if (node.nbits > initialbits)
+	{
+		node = table[node.val + ((b->hold << initialbits) >> (64 - (node.nbits - initialbits)))];
+		b->hold <<= initialbits;
+		b->count -= initialbits;
+	}
+	b->hold <<= node.nbits;
+	b->count -= node.nbits;
+	return node.val;
+}
+
+/* A run of one color, or -1. */
+static inline int
+quick_run(quick_bits *b, int black, int most)
+{
+	int run = 0, code;
+
+	do
+	{
+		if (!quick_refill(b) || b->hold >> 52 <= 1)
+			return -1;
+		code = black ? quick_code(b, cf_black_decode, cfd_black_initial_bits) :
+			quick_code(b, cf_white_decode, cfd_white_initial_bits);
+		run += code;
+		if (code < 0 || run > most)
+			return -1;
+	}
+	while (code >= 64);
+	return run;
+}
+
+/* Cove: decodes the next row of a picture in two dimensions, if its bytes are
+ * at hand and there is nothing odd in it. Otherwise nothing has changed, and
+ * the row is decoded one code at a time as usual. */
+static int
+quick_row(fz_context *ctx, fz_faxd *fax)
+{
+	const int columns = fax->columns;
+	quick_bits b;
+	int *ref, *dst;
+	int a = -1, c = 0, n = 0, i;
+
+	if (columns < 1 || columns > QUICK_COLUMNS || fax->chain->wp - fax->chain->rp < 16)
+		return 0;
+	if (!fax->ref_changes)
+	{
+		/* One change per column, and four more behind the last. */
+		fax->ref_changes = fz_malloc_no_throw(ctx, sizeof(int) * 2 * (columns + 4));
+		if (!fax->ref_changes)
+			return 0;
+		fax->dst_changes = fax->ref_changes + columns + 4;
+	}
+	ref = fax->ref_changes;
+	dst = fax->dst_changes;
+	if (!fax->ref_known)
+	{
+		int x = find_changing(fax->ref, -1, columns);
+		for (i = 0; x < columns; x = find_changing(fax->ref, x, columns))
+			ref[i++] = x;
+		ref[i] = ref[i + 1] = ref[i + 2] = ref[i + 3] = columns;
+		fax->ref_known = 1;
+	}
+
+	b.hold = (uint64_t)fax->word << 32;
+	b.count = 32 - fax->bidx;
+	b.in = fax->chain->rp;
+	b.end = fax->chain->wp;
+
+/* The color changes at x, which takes back a change at the same place. */
+#define CHANGE(x) do { if (n > 0 && dst[n - 1] == (x)) n--; else if ((x) < columns) dst[n++] = (x); } while (0)
+
+	/* ref[i] is always the first change to the other color after a. */
+	i = 0;
+	while (a < columns)
+	{
+		int code, to;
+
+		if (!quick_refill(&b) || b.hold >> 52 <= 1)
+			return 0;
+		code = quick_code(&b, cf_2d_decode, cfd_2d_initial_bits);
+		switch (code)
+		{
+		case V0: to = ref[i]; break;
+		case VR1: to = ref[i] + 1; break;
+		case VR2: to = ref[i] + 2; break;
+		case VR3: to = ref[i] + 3; break;
+		case VL1: to = ref[i] - 1; break;
+		case VL2: to = ref[i] - 2; break;
+		case VL3: to = ref[i] - 3; break;
+		case P:
+			a = ref[i + 1];
+			while (ref[i] <= a && ref[i] < columns)
+				i += 2;
+			continue;
+		case H:
+		{
+			int first, second;
+			if (a < 0)
+				a = 0;
+			first = quick_run(&b, c, columns - a);
+			if (first < 0)
+				return 0;
+			second = quick_run(&b, !c, columns - a - first);
+			if (second < 0)
+				return 0;
+			CHANGE(a + first);
+			a += first + second;
+			CHANGE(a);
+			if (a == 0 && c == 0)
+				i = 0;
+			else
+				while (ref[i] <= a && ref[i] < columns)
+					i += 2;
+			continue;
+		}
+		default:
+			return 0;
+		}
+		to = fz_clampi(to, 0, columns);
+		if (to < a)
+			return 0;
+		a = to;
+		CHANGE(a);
+		c = !c;
+		if (a == 0 && c == 0)
+			i = 0;
+		else
+		{
+			i += i > 0 ? -1 : 1;
+			while (ref[i] <= a && ref[i] < columns)
+				i += 2;
+		}
+	}
+#undef CHANGE
+
+	/* Leave the bytes that fill_bits would not have read yet. */
+	while (b.count > 20)
+	{
+		b.count -= 8;
+		b.in--;
+	}
+	fax->word = (unsigned int)(b.hold >> 32) & ~(unsigned int)(0xffffffffu >> b.count);
+	fax->bidx = 32 - b.count;
+	fax->chain->rp = (unsigned char *)b.in;
+
+	dst[n] = dst[n + 1] = dst[n + 2] = dst[n + 3] = columns;
+	for (i = 0; i < n; i += 2)
+		setbits(fax->dst, dst[i], dst[i + 1]);
+	fax->dst_known = 1;
+	fax->a = columns;
+	fax->eolc = 0;
+	return 1;
+}
+
+/* Copies what is left of a row, as far as there is room. */
+static unsigned char *
+copy_row(fz_faxd *fax, unsigned char *p, unsigned char *ep)
+{
+	const unsigned char *from = fax->rp;
+	size_t i, n = fz_minz(fax->wp - fax->rp, ep - p);
+	unsigned char flip = fax->black_is_1 ? 0 : 0xff;
+
+	for (i = 0; i < n; i++)
+		p[i] = from[i] ^ flip;
+	fax->rp += n;
+	return p + n;
+}
+
 static int
 next_faxd(fz_context *ctx, fz_stream *stm, size_t max)
 {
@@ -593,6 +798,9 @@ next_faxd(fz_context *ctx, fz_stream *stm, size_t max)
 		goto eol;
 
 loop:
+
+	if (fax->k < 0 && fax->a == -1 && fax->stage == STATE_NORMAL && quick_row(ctx, fax))
+		goto eol;
 
 	if (fill_bits(ctx, fax))
 	{
@@ -688,16 +896,7 @@ loop:
 eol:
 	fax->stage = STATE_EOL;
 
-	if (fax->black_is_1)
-	{
-		while (fax->rp < fax->wp && p < ep)
-			*p++ = *fax->rp++;
-	}
-	else
-	{
-		while (fax->rp < fax->wp && p < ep)
-			*p++ = *fax->rp++ ^ 0xff;
-	}
+	p = copy_row(fax, p, ep);
 
 	if (fax->rp < fax->wp)
 	{
@@ -713,6 +912,15 @@ eol:
 	fax->ref = fax->dst;
 	fax->dst = tmp;
 	memset(fax->dst, 0, fax->stride);
+
+	fax->ref_known = fax->dst_known;
+	if (fax->dst_known)
+	{
+		int *changes = fax->ref_changes;
+		fax->ref_changes = fax->dst_changes;
+		fax->dst_changes = changes;
+		fax->dst_known = 0;
+	}
 
 	fax->rp = fax->dst;
 	fax->wp = fax->dst + fax->stride;
@@ -758,16 +966,7 @@ eol:
 
 error:
 	/* decode the remaining pixels up to where the error occurred */
-	if (fax->black_is_1)
-	{
-		while (fax->rp < fax->wp && p < ep)
-			*p++ = *fax->rp++;
-	}
-	else
-	{
-		while (fax->rp < fax->wp && p < ep)
-			*p++ = *fax->rp++ ^ 0xff;
-	}
+	p = copy_row(fax, p, ep);
 	/* fallthrough */
 
 rtc:
@@ -787,13 +986,16 @@ close_faxd(fz_context *ctx, void *state_)
 	int i;
 
 	/* if we read any extra bytes, try to put them back */
+	/* Cove: there are none, and i is -1, when the data ends within a code. */
 	i = (32 - fax->bidx) / 8;
-	while (i--)
+	while (i-- > 0)
 		fz_unread_byte(ctx, fax->chain);
 
 	fz_drop_stream(ctx, fax->chain);
 	fz_free(ctx, fax->ref);
 	fz_free(ctx, fax->dst);
+	/* One piece of memory. */
+	fz_free(ctx, fax->ref_changes < fax->dst_changes ? fax->ref_changes : fax->dst_changes);
 	fz_free(ctx, fax);
 }
 

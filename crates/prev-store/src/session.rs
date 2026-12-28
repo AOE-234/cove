@@ -258,9 +258,10 @@ impl Store {
         let mut file = private_options().create_new(true).open(&temp)?;
         let result = (|| {
             file.write_all(text.as_bytes())?;
-            file.sync_all()?;
+            crate::atomic::flush(&file)?;
             let written = FileIdentity::from_metadata(&file.metadata()?);
             drop(file);
+            crate::atomic::require_read_back(&temp, text.as_bytes())?;
             if identity(path)? != self.expected {
                 return Err(invalid());
             }
@@ -342,5 +343,48 @@ pub mod restart {
     pub fn restored(path: &Path) -> io::Result<()> {
         paths::refuse_real_folder_in_tests(path);
         fs::remove_file(path)
+    }
+
+    const WAITING: &str = "relaunch.toml";
+    const TRIED: &str = "relaunch-tried.toml";
+
+    /// The list of windows an update left in `folder`, for one try: a file that
+    /// ends Cove while it opens must not do so at every start.
+    pub fn take(folder: &Path) -> Option<PathBuf> {
+        paths::refuse_real_folder_in_tests(folder);
+        let [waiting, tried] = [WAITING, TRIED].map(|name| folder.join(name));
+        if waiting.is_file() {
+            let renamed = fs::rename(&waiting, &tried).is_ok();
+            return Some(if renamed { tried } else { waiting });
+        }
+        let _ = fs::remove_file(tried);
+        None
+    }
+
+    /// Removes the folders of updates that came to nothing, such as one that was
+    /// ready when Cove quit. A folder stays for a day, while it is `wanted`, and
+    /// as long as it may hold the app from before an update or windows to open.
+    pub fn tidy(root: &Path, wanted: &[PathBuf]) {
+        paths::refuse_real_folder_in_tests(root);
+        let day = std::time::Duration::from_secs(86400);
+        let over_a_day = |meta: fs::Metadata| {
+            let age = meta.modified().ok().and_then(|at| at.elapsed().ok());
+            age.is_some_and(|age| age > day)
+        };
+        let missing = |path: PathBuf| matches!(path.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound);
+        for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+            let folder = entry.path();
+            if entry.file_name().as_encoded_bytes().starts_with(b"stage-")
+                && !wanted.contains(&folder)
+                && entry
+                    .metadata()
+                    .is_ok_and(|meta| meta.is_dir() && over_a_day(meta))
+                && ["recovery.json", WAITING, TRIED]
+                    .iter()
+                    .all(|name| missing(folder.join(name)))
+            {
+                let _ = fs::remove_dir_all(folder);
+            }
+        }
     }
 }

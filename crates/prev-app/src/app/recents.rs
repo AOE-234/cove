@@ -104,6 +104,11 @@ impl Prev {
                 prefs.checked.insert(new.clone());
             });
         }
+        if let Some(place) = self.places.get(old) {
+            // First, so a place still waiting to be written under the new name wins.
+            self.closing_places.insert(0, (new.clone(), place));
+            self.submit_places();
+        }
         self.previews.forget(old);
         self.recent_files.retain(|entry| entry.path != old);
         if let Some(metadata) = prev::recents_macos::note_rename(old, &new) {
@@ -151,6 +156,10 @@ impl Prev {
                     start.selected = None;
                     start.picked.clear();
                 }
+                // A file no longer listed shows nowhere that it is picked.
+                start
+                    .picked
+                    .retain(|path| kinds.iter().any(|file| file.path == *path));
             }
         }
         self.broadcast_recent_files();

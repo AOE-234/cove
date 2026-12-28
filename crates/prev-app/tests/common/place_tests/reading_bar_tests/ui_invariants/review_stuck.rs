@@ -63,13 +63,13 @@ fn case(mut app: App, name: &str, before: Before) -> Result<(), String> {
         ]);
         finish(&mut stage.app);
         idle(&mut stage, 12);
-        if before != Before::LeftClick {
-            let open = shift_diff(&rest, &picture(&mut stage));
-            println!("  {name} {before:?}: pixels changed while the button is down (menu): {open}");
-        }
         stage.frame(vec![Event::Mouse(mouse::Event::ButtonReleased(button))]);
         finish(&mut stage.app);
         idle(&mut stage, 12);
+        if before != Before::LeftClick {
+            let open = shift_diff(&rest, &picture(&mut stage));
+            assert!(open > 2_000, "{name} {before:?}: no menu ({open} pixels)");
+        }
         if before == Before::ControlClickEscape {
             modifiers(&mut stage, keyboard::Modifiers::empty());
         }
@@ -292,6 +292,8 @@ fn review_stuck_pdf_mid_stretch_unfocused_releases_hold() {
     push(&mut stage, grab, Touch::Fingers, &[9.; 18]);
     lift(&mut stage);
     idle(&mut stage, 4);
+    let stretched = shift(&settled, &picture(&mut stage), bounds);
+    assert!(stretched >= 15, "stretched only {stretched} pt");
     let at = iced::Point::new(
         bounds.x + bounds.width * 0.62,
         bounds.y + bounds.height * 0.55,

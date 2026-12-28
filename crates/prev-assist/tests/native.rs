@@ -162,6 +162,17 @@ fn done(rx: &Receiver<Event>) {
     assert!(matches!(e, Event::Done), "{e:?}");
 }
 
+/// Hands the chat to Helper, which answers "fine".
+fn claude_goes_on(chat: &Chat, rx: &Receiver<Event>, url: &str) {
+    chat.set_model(
+        choice(Provider::Anthropic, url),
+        Some("fixture-secret".into()),
+    );
+    chat.say("second");
+    text(rx, "fine");
+    done(rx);
+}
+
 fn results(rx: &Receiver<Event>) -> Vec<ToolResult> {
     let Event::ToolCalls(calls) = recv(rx) else {
         panic!("expected ToolCalls")
@@ -1076,4 +1087,255 @@ fn gemini_and_openai_replies_cut_off_at_the_limit_say_so() {
     text(&rx, "Half an answer");
     assert!(matches!(recv(&rx), Event::Failed(Problem::Refused)));
     s.join().unwrap();
+}
+
+fn lines(v: Value) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n{v}\n"
+    )
+}
+
+#[test]
+fn local_replies_cut_off_at_the_limit_say_so() {
+    let ollama =
+        |message: Value| lines(json!({"message":message,"done":true,"done_reason":"length"}));
+    let compatible =
+        |delta: Value| sse(&[json!({"choices":[{"delta":delta,"finish_reason":"length"}]})]) + DONE;
+    for (provider, words, thinking) in [
+        (
+            Provider::Ollama,
+            ollama(json!({"content":"Half an answer"})),
+            ollama(json!({"thinking":"hm"})),
+        ),
+        (
+            Provider::OpenAiCompatible,
+            compatible(json!({"content":"Half an answer"})),
+            compatible(json!({"reasoning_content":"hm"})),
+        ),
+    ] {
+        let (url, s) = serve(vec![words, thinking]);
+        let (chat, rx) = start(choice(provider, &url));
+        chat.say("test");
+        text(&rx, "Half an answer");
+        let note = recv(&rx);
+        assert!(
+            matches!(&note, Event::Text(t) if t.contains("cut off")),
+            "{provider:?}: {note:?}"
+        );
+        done(&rx);
+        chat.say("go on");
+        assert!(matches!(recv(&rx), Event::Reasoning(t) if t == "hm"));
+        let end = recv(&rx);
+        assert!(
+            matches!(&end, Event::Failed(Problem::Other(why)) if why.contains("length limit")),
+            "{provider:?}: {end:?}"
+        );
+        assert!(
+            s.join().unwrap()[1]
+                .body
+                .to_string()
+                .contains("Half an answer")
+        );
+    }
+
+    let (url, s) = serve(vec![compatible(
+        json!({"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"{\"p\":"}}]}),
+    )]);
+    let (chat, rx) = start(choice(Provider::OpenAiCompatible, &url));
+    chat.say("test");
+    assert!(
+        matches!(recv(&rx), Event::Failed(Problem::Other(why)) if why.contains("length limit"))
+    );
+    s.join().unwrap();
+}
+
+#[test]
+fn a_model_that_only_thinks_in_its_trial_can_be_added() {
+    let message = json!({"role":"assistant","content":"","reasoning_content":"hm"});
+    let (url, s) = serve(vec![
+        json_reply(
+            200,
+            json!({"message":{"content":"","thinking":"hm"},"done":true,"done_reason":"length"}),
+        ),
+        json_reply(
+            200,
+            json!({"choices":[{"message":message,"finish_reason":"length"}]}),
+        ),
+        json_reply(404, json!({"error":"no such model"})),
+    ]);
+    for provider in [Provider::Ollama, Provider::OpenAiCompatible] {
+        assert_eq!(prev_assist::test(&choice(provider, &url), None), Ok(()));
+    }
+    assert_eq!(
+        prev_assist::test(&choice(Provider::Ollama, &url), None),
+        Err(Problem::NoSuchModel)
+    );
+    s.join().unwrap();
+}
+
+#[test]
+fn a_summary_that_was_cut_off_does_not_replace_the_chat() {
+    let (url, s) = serve(vec![
+        call(),
+        answer("old answer"),
+        sse(&[
+            delta("recent answer"),
+            json!({"choices":[],"usage":{"prompt_tokens":81}}),
+        ]) + DONE,
+        json_reply(
+            200,
+            json!({"choices":[{"message":{"content":"half a summary"},"finish_reason":"length"}]}),
+        ),
+        answer("new answer"),
+    ]);
+    let mut c = choice(Provider::OpenAiCompatible, &url);
+    c.context = Some(100);
+    let (chat, rx) = start(c);
+    chat.say("old question");
+    chat.results(results(&rx));
+    text(&rx, "old answer");
+    done(&rx);
+    chat.say("recent question");
+    text(&rx, "recent answer");
+    done(&rx);
+    chat.say("new question");
+    assert!(matches!(recv(&rx), Event::Compacting));
+    let next = recv(&rx);
+    assert!(matches!(next, Event::Shortened), "{next:?}");
+    text(&rx, "new answer");
+    done(&rx);
+    let last = s.join().unwrap()[4].body.to_string();
+    assert!(last.contains("old question") && last.contains("old answer"));
+    assert!(!last.contains("half a summary"));
+}
+
+#[test]
+fn a_gemini_answer_its_filter_stopped_says_so() {
+    let frame = |parts: Value, end: Value| json!({"candidates":[{"content":{"parts":parts},"finishReason":end}]});
+    for reason in [
+        "SAFETY",
+        "PROHIBITED_CONTENT",
+        "RECITATION",
+        "BLOCKLIST",
+        "SPII",
+    ] {
+        let (url, s) = serve(vec![sse(&[
+            frame(json!([{"text":"Half an answer"}]), Value::Null),
+            frame(json!([]), json!(reason)),
+        ])]);
+        let (chat, rx) = start(choice(Provider::Gemini, &url));
+        chat.say("test");
+        text(&rx, "Half an answer");
+        let note = recv(&rx);
+        assert!(
+            matches!(&note, Event::Text(t) if t.contains("filter stopped")),
+            "{reason}: {note:?}"
+        );
+        done(&rx);
+        s.join().unwrap();
+    }
+
+    let call = json!([{"text":"Let me look."},{"functionCall":{"name":"read","args":{}}}]);
+    let (url, s) = serve(vec![sse(&[frame(call, json!("SAFETY"))])]);
+    let (chat, rx) = start(choice(Provider::Gemini, &url));
+    chat.say("test");
+    text(&rx, "Let me look.");
+    let end = recv(&rx);
+    assert!(matches!(end, Event::Failed(Problem::Refused)), "{end:?}");
+    s.join().unwrap();
+}
+
+fn no_blank_text(body: &Value) {
+    for message in body["messages"].as_array().unwrap() {
+        let blocks = message["content"].as_array().into_iter().flatten();
+        for block in blocks
+            .flat_map(|b| std::iter::once(b).chain(b["content"].as_array().into_iter().flatten()))
+        {
+            assert!(
+                block["type"] != "text" || !block["text"].as_str().unwrap().trim().is_empty(),
+                "{message}"
+            );
+        }
+        assert!(
+            message["role"] != "assistant" || message["content"] != json!([]),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn a_chat_goes_on_with_claude_after_gemini_or_a_local_model() {
+    let gemini = |parts: Value| {
+        sse(&[json!({"candidates":[{"content":{"parts":parts},"finishReason":"STOP"}]})])
+    };
+    let blank_then_call = sse(&[
+        delta("\n\n"),
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}),
+    ]) + DONE;
+    let claude_answer = claude(&[json!({"type":"text_delta","text":"fine"})], "end_turn");
+
+    for signed in [
+        json!([{"text":"ok"},{"text":"","thoughtSignature":"s"}]),
+        json!([{"text":"","thoughtSignature":"s"}]),
+    ] {
+        let words = signed[0]["text"] == "ok";
+        let (url, s) = serve(vec![gemini(signed), claude_answer.clone()]);
+        let (chat, rx) = start(choice(Provider::Gemini, &url));
+        chat.say("first");
+        if words {
+            text(&rx, "ok");
+        }
+        done(&rx);
+        claude_goes_on(&chat, &rx, &url);
+        let body = &s.join().unwrap()[1].body;
+        no_blank_text(body);
+        assert_eq!(body.to_string().contains(r#""text":"ok""#), words);
+    }
+
+    let (url, s) = serve(vec![blank_then_call, answer("read it"), claude_answer]);
+    let (chat, rx) = start(choice(Provider::OpenAiCompatible, &url));
+    chat.say("first");
+    text(&rx, "\n\n");
+    let mut empty = results(&rx);
+    empty[0].content = vec![Content::Text(String::new())];
+    chat.results(empty);
+    text(&rx, "read it");
+    done(&rx);
+    claude_goes_on(&chat, &rx, &url);
+    let body = &s.join().unwrap()[2].body;
+    no_blank_text(body);
+    assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
+    assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
+}
+
+#[test]
+fn pictures_of_the_chat_wait_while_a_model_cannot_see_them() {
+    let (url, s) = serve(vec![
+        call(),
+        answer("seen"),
+        answer("read"),
+        answer("seen again"),
+    ]);
+    let mut c = choice(Provider::OpenAiCompatible, &url);
+    let (chat, rx) = start(c.clone());
+    chat.say_with_images("look".into(), vec![b"\x04\x05\x06".as_slice().into()]);
+    chat.results(results(&rx));
+    text(&rx, "seen");
+    done(&rx);
+    for (vision, question, reply) in [(false, "second", "read"), (true, "third", "seen again")] {
+        c.vision = Some(vision);
+        chat.set_model(c.clone(), None);
+        chat.say(question);
+        text(&rx, reply);
+        done(&rx);
+    }
+    let requests = s.join().unwrap();
+    for (request, pictures) in requests[1..].iter().zip([true, false, true]) {
+        let body = request.body.to_string();
+        for encoded in ["AQID", "BAUG"] {
+            assert_eq!(body.contains(encoded), pictures, "{body}");
+        }
+        assert_eq!(body.contains("cannot see pictures"), !pictures);
+        assert_eq!(body.contains("image_url"), pictures);
+    }
 }

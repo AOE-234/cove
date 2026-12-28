@@ -11,7 +11,29 @@ mod rates;
 mod saved_pair;
 use saved_pair::SavedPair;
 
-fn viewer(app: &App, doc: DocId) -> &PdfViewer {
+#[test]
+fn full_screen_tab_can_split_at_a_page_edge_without_detaching() {
+    for at_edge in [true, false] {
+        let mut app = named_fixture(1120., "Rubric.pdf");
+        let other = app.doc();
+        let owner = add(&mut app, "Exam.pdf", &[(540, 790); 4]);
+        app.frame(0., Size::new(1180., 820.), true);
+        app.prev.settings.edge_split_delay = settings::EdgeSplitDelay::Instant;
+        let _ = reading_image(&mut app, false);
+        let row = app.window().strip.bounds.get().unwrap();
+        let from = iced::Point::new(row.x + row.width * 0.22, row.center_y());
+        let edge = app.window().split_targets(false).unwrap()[1].bounds();
+        let middle = iced::Point::new(590., 450.);
+        drag_mouse(&mut app, from, if at_edge { edge.center() } else { middle });
+        finish(&mut app);
+        let pair = app.window().pair().and_then(|pair| pair.other(owner));
+        assert_eq!(pair, at_edge.then_some(other));
+        assert!(app.window().fullscreen && app.prev.windows.len() == 1);
+        assert!(app.window().tabs.len() == 2 && app.prev.split_rails(app.id).is_none());
+    }
+}
+
+pub(super) fn viewer(app: &App, doc: DocId) -> &PdfViewer {
     let Content::Document(d) = &app.prev.tab(doc).unwrap().content else {
         panic!()
     };
@@ -123,7 +145,7 @@ fn paired_pdfs_scroll_link_zoom_gesture_drop_and_restore_positions() {
         viewer(&app, a).layout.zoom > z1 && viewer(&app, b).layout.zoom == z2 && app.doc() == b
     );
 
-    // Dragging a tab onto the split edge pairs it and keeps key across new responses.
+    // A new response keeps the key paired.
     let mut app = named_fixture(1060., "Key.pdf");
     let a = app.doc();
     let b = add(&mut app, "Response 1.pdf", &[(540, 790); 5]);
@@ -858,7 +880,7 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
             s.as_str(),
             "Done" | "Link Scroll" | "Unlink" | "Link Scrolling"
         )));
-        assert!(!geo.texts.iter().any(|(s, r)| s == "×" && r.y > 55.));
+        assert!(!close_signs(&mut app).iter().any(|r| r.y > 55.));
         click_split(&mut app);
         app.settle(vec![]);
         assert!(
@@ -883,7 +905,7 @@ fn ui_invariant_split_viewport_laser_exit_toolbar_state_and_off_target_page_move
         finish(&mut app);
         app.shortcut(Action::LaserPointer);
         draw_only(&mut app, &reading_theme(false));
-        assert!(label_bounds(&mut app, "×").is_none());
+        assert!(close_signs(&mut app).is_empty());
         click_split(&mut app);
         app.settle(vec![]);
         assert_eq!(app.prev.menu_state().split_active, None);

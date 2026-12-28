@@ -13,9 +13,7 @@ use iced_runtime::user_interface::{Cache, UserInterface};
 use prev::pdf::layout::ViewMode;
 use prev::pdf::viewer::PdfMessage;
 use prev::ui;
-use prev_pdf::engine::Engine;
 use prev_pdf::geometry::{Point, Rect, Size as PageSize};
-use prev_pdf::mupdf_engine::MupdfEngine;
 
 pub const TITLE_BAR: f32 = 28.0;
 pub const WINDOW: Size = Size::new(900.0, 700.0);
@@ -157,9 +155,8 @@ impl AppHarness {
         load_test_fonts();
         super::save::isolate_stores();
         let settings = Settings {
-            live_text_ocr: false,
             animations: false,
-            ..Settings::default()
+            ..crate::settings()
         };
         let mut prev = Prev::with_settings(settings, None, None);
         let opening = super::formats::open(&mut prev, &path);
@@ -213,7 +210,12 @@ impl AppHarness {
         self.wait_for_load(opening, "the file never loaded", &|_| true);
     }
 
-    fn wait_for_load(&mut self, opening: Task<Message>, never: &str, done: &dyn Fn(&App) -> bool) {
+    pub fn wait_for_load(
+        &mut self,
+        opening: Task<Message>,
+        never: &str,
+        done: &dyn Fn(&App) -> bool,
+    ) {
         use iced::futures::{FutureExt, StreamExt};
         use std::time::{Duration, Instant};
 
@@ -230,7 +232,14 @@ impl AppHarness {
         while !(done(self)
             && (streams.is_empty() || last.is_some_and(|l| l.elapsed() >= quiet_limit)))
         {
-            assert!(started.elapsed() < Duration::from_secs(30), "{never}");
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{never}: done={}, streams={}, ready={}, pending={}",
+                done(self),
+                streams.len(),
+                self.ready.len(),
+                self.pending.len()
+            );
             let mut outputs = Vec::new();
             streams.retain_mut(|stream| {
                 loop {
@@ -329,8 +338,11 @@ impl AppHarness {
             }
         }
         let mut messages = Vec::new();
-        iced_winit::input::note_button_events(events);
-        let _ = ui.update(events, *pointer, renderer, clipboard, &mut messages);
+        let mut batch = iced_winit::input::Batch::default();
+        for event in events {
+            batch.push(event.clone(), *pointer);
+        }
+        let _ = batch.update(&mut ui, *pointer, renderer, clipboard, &mut messages);
         *cache = Some(ui.into_cache());
         messages
     }
@@ -477,6 +489,7 @@ impl AppHarness {
     pub fn shortcut(&mut self, action: Action) {
         let task = self.prev.shortcut(self.doc(), action);
         self.absorb(task);
+        self.deliver(vec![Message::Nothing]);
         self.settle(vec![]);
     }
 
@@ -541,28 +554,21 @@ impl AppHarness {
         let task = prev::with_autosave_delay(std::time::Duration::from_millis(15), || {
             self.prev.update(msg)
         });
-        self.load(task);
+        self.wait_for_load(task, "the page change never ended", &|app| {
+            app.prev.save_state(app.doc()) != SaveState::Saving
+        });
         self.settle(vec![]);
     }
 
     pub fn saved_and_reopened(&mut self) -> Self {
-        let saved = self._dir.path().join("saved.pdf");
-        let to = saved.clone();
-        let save = self.viewer().handle.save(Box::new(move |bytes| {
-            std::fs::write(to, bytes).map_err(|e| e.to_string())
-        }));
-        iced::futures::executor::block_on(save).unwrap().unwrap();
-        // Nothing left to write: the app's own save has it, so its file must.
-        let from = if saved.exists() {
-            saved
-        } else {
-            let bytes = std::fs::read(self.pdf().path()).unwrap();
-            let on_disk = MupdfEngine.open_bytes(&bytes).unwrap();
-            assert_eq!(on_disk.page_count().unwrap(), self.viewer().page_count());
-            self.pdf().path().to_path_buf()
-        };
+        let save = self.prev.shortcut(self.doc(), Action::Save);
+        self.wait_for_load(save, "Cove never saved the file", &|app| {
+            app.prev.save_state(app.doc()) == SaveState::Saved
+        });
+        self.settle(vec![]);
+        let saved = self.pdf().path().to_path_buf();
         App::open_pdf("reopened.pdf", |path| {
-            std::fs::copy(&from, path).unwrap();
+            std::fs::copy(&saved, path).unwrap();
         })
     }
 
@@ -585,7 +591,7 @@ impl AppHarness {
             }
             panic!("nothing copied")
         });
-        App::open_pdf("copied.pdf", |path| std::fs::write(path, bytes).unwrap())
+        App::open_pdf("copied.pdf", |path| std::fs::write(path, &*bytes).unwrap())
     }
 
     pub fn exported(&mut self) -> Self {
@@ -1165,31 +1171,5 @@ pub fn actual_size_at_two(sizes: &[(u32, u32)]) -> App {
     app
 }
 
-pub fn find_text(app: &mut App, query: &str) {
-    let task = app.prev.update(Message::Pdf(
-        app.doc(),
-        pdf_window::Message::Viewer(PdfMessage::SearchChanged(query.into())),
-    ));
-    app.load(task);
-    app.settle(vec![]);
-}
-
-pub fn read_tool(app: &mut App, name: &str) -> serde_json::Value {
-    let (tx, rx) = std::sync::mpsc::channel();
-    let call = prev::control::Call::local(
-        "tools/call",
-        serde_json::json!({ "name": name, "arguments": {"window": tools::number(app.id)} }),
-        move |result| tx.send(result).unwrap(),
-    );
-    let task = app.prev.run_tool_for_user(call, "fixture reader".into());
-    if name == "page_text" {
-        app.load(task);
-    } else {
-        app.absorb(task);
-    }
-    app.settle(vec![]);
-    rx.recv_timeout(std::time::Duration::from_secs(4))
-        .unwrap()
-        .unwrap()["structuredContent"]
-        .clone()
-}
+mod requests;
+pub use requests::{find_text, read_tool};

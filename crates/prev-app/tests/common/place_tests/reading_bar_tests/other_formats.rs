@@ -260,33 +260,7 @@ fn an_external_photo_replacement_survives_pixel_and_metadata_writes() {
 
 #[test]
 fn photo_inspector_removes_gps_writes_xmp_and_reverts() {
-    let mut app = App::open_with(
-        "Camera.jpg",
-        |path| {
-            ImageFixture::rgb(path, 64, 48, [50, 90, 120]);
-            let jpeg = std::fs::read(path).unwrap();
-            let little_endian_exif = [
-                73u8, 73, 42, 0, 8, 0, 0, 0, 1, 0, 37, 136, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0,
-                0, 2, 0, 2, 0, 5, 0, 3, 0, 0, 0, 56, 0, 0, 0, 4, 0, 5, 0, 3, 0, 0, 0, 80, 0, 0, 0,
-                0, 0, 0, 0,
-            ];
-            let rationals = [52u32, 1, 30, 1, 0, 1, 13, 1, 24, 1, 0, 1];
-            let length = (little_endian_exif.len() + rationals.len() * 4 + 8) as u16;
-            let bytes: Vec<_> = jpeg[..2]
-                .iter()
-                .copied()
-                .chain([0xff, 0xe1])
-                .chain(length.to_be_bytes())
-                .chain(*b"Exif\0\0")
-                .chain(little_endian_exif)
-                .chain(rationals.into_iter().flat_map(u32::to_le_bytes))
-                .chain(jpeg[2..].iter().copied())
-                .collect();
-            assert!(prev_image::metadata::read(&bytes).location.is_some());
-            std::fs::write(path, bytes).unwrap();
-        },
-        held,
-    );
+    let mut app = App::open_with("Camera.jpg", photo_with_place, held);
     finish(&mut app);
     let path = app._dir.path().join("Camera.jpg");
     let before = std::fs::read(&path).unwrap();

@@ -295,19 +295,13 @@ impl ImageWindow {
                 self.items[index].visited = true;
                 return self.edit_at(index, edit);
             }
-            Message::Copied(file_path, result) => {
-                self.notice = result
-                    .and_then(|frame| {
-                        crate::paste::copy_image_file(
-                            file_path.as_deref(),
-                            &prev_pdf::engine::Bitmap {
-                                width: frame.width,
-                                height: frame.height,
-                                pixels: frame.pixels,
-                            },
-                        )
-                    })
-                    .err();
+            Message::Copied(copying, result) => {
+                let copied = result.and_then(|png| {
+                    crate::paste::copy_png(copying.path.as_deref(), &png, copying.turn)
+                });
+                if let Err(error) = copied {
+                    self.notice = Some(error);
+                }
             }
             Message::TogglePlayback => {
                 self.chrome.context = None;
@@ -411,9 +405,14 @@ impl ImageWindow {
         if self.chrome.versions != Some(bar::versions::Sheet::Saving) {
             return Task::none();
         }
-        if self.save_state() == crate::saving::SaveState::Failed {
-            self.chrome.versions = None;
-            return Task::none();
+        match self.save_state() {
+            crate::saving::SaveState::Failed => {
+                self.chrome.versions = None;
+                return Task::none();
+            }
+            // A caption waits for the pixels, and is written after them.
+            crate::saving::SaveState::Owed => return self.flush_rest(),
+            _ => {}
         }
         if !self.can_revert() || self.has_unsaved_metadata() {
             return Task::none();
@@ -473,8 +472,8 @@ impl ImageWindow {
                 {
                     return Task::none();
                 }
-                if self.share_status().stale {
-                    self.notice = Some(crate::fl!("rename-changed"));
+                if let Some(refusal) = self.file_refusal() {
+                    self.notice = Some(refusal);
                     return Task::none();
                 }
                 if !self.can_revert() {
@@ -491,7 +490,7 @@ impl ImageWindow {
                     &mut self.chrome.name,
                     &item.path,
                     opened,
-                    move |_, result| Message::ImageRenamed(index, load, result),
+                    move |_, result, problem| Message::ImageRenamed(index, load, result, problem),
                 ) {
                     Ok(Some(task)) => {
                         self.chrome.rename_target = Some((index, load));
@@ -502,7 +501,7 @@ impl ImageWindow {
                     Err(error) => self.notice = Some(error),
                 }
             }
-            Message::ImageRenamed(index, load, result) => {
+            Message::ImageRenamed(index, load, result, problem) => {
                 if self.chrome.rename_target != Some((index, load)) {
                     return Task::none();
                 }
@@ -516,16 +515,10 @@ impl ImageWindow {
                         if let Some(item) =
                             self.items.get_mut(index).filter(|item| item.load == load)
                         {
-                            let original = std::mem::replace(&mut item.path, path);
-                            if let Some(store) =
-                                prev_store::versions::VersionStore::default_location()
-                                && let Err(error) = store.relocate(&original, &item.path)
-                            {
-                                self.notice = Some(crate::fl!(
-                                    "rename-versions-failed",
-                                    error = error.to_string()
-                                ));
-                            }
+                            item.path = path;
+                        }
+                        if problem.is_some() {
+                            self.notice = problem;
                         }
                     }
                     failed => self.notice = prev_chrome::alerts_macos::rename_problem(failed),
@@ -753,7 +746,7 @@ impl ImageWindow {
         );
         let ask = command(
             Icon::SmartToy,
-            "Ask Assistant",
+            doc::without_ellipsis(&self.ask_destination.label()),
             Message::OpenReadingAssistant,
         );
         let mut groups = vec![vec![ask, copy]];
@@ -917,11 +910,14 @@ impl ImageWindow {
         let needs_copy = self.turned_svg(self.current)
             || self.markup().is_some_and(super::Markup::has_content)
             || (self.edited() && self.save_format().is_none());
+        if self.refuses_picture(self.current) {
+            return Some(Task::none());
+        }
         if !needs_copy {
             return None;
         }
-        if self.share_status().stale {
-            self.notice = Some(crate::fl!("rename-changed"));
+        if let Some(refusal) = self.file_refusal() {
+            self.notice = Some(refusal);
             return Some(Task::none());
         }
         if self.has_unsaved_metadata() || self.metadata_running > 0 {

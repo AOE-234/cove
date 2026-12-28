@@ -36,6 +36,7 @@
 typedef struct
 {
 	int type;
+	size_t stored; /* Cove: bytes in the file, 0 if not known */
 	union {
 		struct {
 			int color_transform; /* Use -1 for unset */

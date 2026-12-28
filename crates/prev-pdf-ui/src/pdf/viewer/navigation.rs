@@ -267,11 +267,7 @@ impl PdfViewer {
             };
             // A pinch supersedes both the old scroll direction and every
             // speculative tile queued for that scroll. Cancel before layout.
-            for key in self.ahead_in_flight.drain() {
-                if let Some((ticket, _)) = self.tiles_in_flight.remove(&key) {
-                    ticket.cancel();
-                }
-            }
+            self.cancel_ahead();
             self.zooming = Some((Instant::now(), rested));
             self.zoom_timer(ZOOM_STILL)
         } else {
@@ -642,11 +638,11 @@ impl PdfViewer {
             height: ((depth * scale).ceil() as u32).min(height.saturating_sub(y)),
         };
         peek.size = (size.width, area.height as f32 / scale);
-        let generation = peek.generation;
+        let (page, generation) = (peek.page, peek.generation);
         let display = paper::screen_images(
             Arc::clone(display),
             self.paper_mode,
-            self.enhancements.get(&peek.page).map_or(&[], Vec::as_slice),
+            self.screen_edits(page),
         );
         let receiver = self
             .pool

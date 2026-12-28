@@ -327,11 +327,14 @@ impl Prev {
             showing(&self.windows, &path).or_else(|| self.session.sleeping_owner(&path))
         {
             // An image tab may own a whole folder. Never change the owner's
-            // currently displayed photo to make a second file appear.
-            if self
-                .images_mut(doc)
-                .is_some_and(|images| prev_store::paths::canonical(images.current_path()) != path)
-            {
+            // currently displayed photo to make a second file appear. A tab
+            // still asleep wakes on the photo it was left on.
+            let other_photo = match self.images_mut(doc) {
+                Some(images) => prev_store::paths::canonical(images.current_path()) != path,
+                None => (self.session.sleeping.get(&doc))
+                    .is_some_and(|ready| ready.tab.files[ready.tab.current].path != path),
+            };
+            if other_photo {
                 self.tab_mut(ticket.owner).unwrap().notice =
                     Some("That photo belongs to an open group. Select it in its tab first.".into());
                 return Task::none();
@@ -471,7 +474,7 @@ impl Prev {
         let pair = win.pair()?;
         let other = pair.other(active)?;
         let peer = self.tab(other)?;
-        if win.live_pair_candidate(active).is_some() && win.live_pair_candidate(other).is_some() {
+        if win.comparing_pdfs() {
             // Retain the two-PDF canvas, pinch routing and linking controls.
             return None;
         }
@@ -500,13 +503,12 @@ impl Prev {
         };
         // Every format hears Command, so a pinch or Command-scroll zooms here
         // before this page is the one in use.
-        let page = ui::bound::Bound::new(other, page).viewport_only().observe(
-            move |event, cursor, bounds| {
-                let at = cursor.position_over(bounds)?;
-                let action = win.peer_press(d, event, self.modifiers, at)?;
-                Some((send(action), true))
-            },
-        );
+        let page = ui::bound::Bound::new(other, page)
+            .block_keyboard(true)
+            .observe(move |event, cursor, bounds| {
+                let (action, capture) = win.peer_event(d, event, win.modifiers, cursor, bounds)?;
+                Some((send(action), capture))
+            });
         Some(Companion {
             link: pair.scroll.enabled.then_some(bar::split::ScrollLink {
                 scroll: pair.scroll,

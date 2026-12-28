@@ -3,6 +3,7 @@
 use super::*;
 use prev_store::versions::{Version, VersionStore};
 
+mod late_answers;
 mod markdown_files;
 
 fn shown(driver: &Driver, id: window::Id) -> Option<Vec<Version>> {
@@ -123,7 +124,10 @@ fn pdfs_of_the_same_name_are_never_offered_each_others_versions() {
     let grace_before = std::fs::read(&grace_path).unwrap();
     // Ada's version means nothing to Grace's file.
     choose(&mut driver, grace, &list[0]);
-    driver.run_for(Duration::from_millis(300));
+    assert!(driver.run_until(LIMIT, |d| {
+        let notice = d.pdf(grace).unwrap().notice();
+        notice.is_some_and(|notice| notice.starts_with("Could not revert"))
+    }));
     assert_eq!(std::fs::read(&grace_path).unwrap(), grace_before);
 
     choose(&mut driver, ada, &list[0]);

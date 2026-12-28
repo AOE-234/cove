@@ -178,13 +178,9 @@ fn ui_invariant_page_crop_keeps_page_tools_open() {
     });
     assert!(app.pdf().can_crop());
     more(&mut app);
-    choices(
-        &mut app,
-        "Rotate Left",
-        &["Page Tools", "Crop to Selection"],
-    );
+    choices(&mut app, "Rotate Left", &["Page Tools", "Crop"]);
     finish(&mut app);
-    check(&mut app, "Crop to Selection", "Rotate Left");
+    check(&mut app, "Crop", "Rotate Left");
 }
 
 #[test]
@@ -434,5 +430,24 @@ fn ui_invariant_chooser_link_rates_follow_documents_and_active_layout_closes() {
             Action::SplitOrientation(Vertical),
         )));
         assert!(app.prev.menu_state().split_active.is_none());
+    }
+}
+
+#[test]
+fn ui_invariant_hand_and_cursor_work_from_more_in_every_reader() {
+    let mut small = fixture(900.);
+    small.prev.settings_path = Some(small._dir.path().join("menu.toml"));
+    for (index, mut app) in readers().into_iter().chain([small]).enumerate() {
+        more(&mut app);
+        let layout = if [2, 3].contains(&index) {
+            "Image Display"
+        } else {
+            "Page Layout"
+        };
+        choices(&mut app, "Slow", &[layout]);
+        for (label, hand) in [("Hand", true), ("Cursor", false), ("Hand", true)] {
+            choices(&mut app, "Slow", &[label]);
+            assert_eq!(app.prev.menu_state().hand, hand, "{index} {label}");
+        }
     }
 }

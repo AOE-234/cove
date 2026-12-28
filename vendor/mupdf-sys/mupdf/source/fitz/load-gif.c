@@ -22,6 +22,7 @@
 
 #include "mupdf/fitz.h"
 
+#include "image-imp.h"
 #include "pixmap-imp.h"
 
 #include <string.h>
@@ -50,6 +51,9 @@ struct info
 	int has_transparency;
 	unsigned int transparent;
 	unsigned char *mask;
+
+	/* Cove: how many dots all further frames may have together. */
+	size_t frame_dots;
 
 	fz_pixmap *pix;
 };
@@ -272,11 +276,16 @@ static const unsigned char *
 gif_read_tbid(fz_context *ctx, struct info *info, const unsigned char *p, const unsigned char *end)
 {
 	fz_stream *stm = NULL, *lzwstm = NULL;
-	unsigned int mincodesize, y;
-	fz_buffer *compressed = NULL, *uncompressed = NULL;
+	unsigned int mincodesize, y, pass;
+	fz_buffer *compressed = NULL;
 	const unsigned char *ct;
-	unsigned char *sp;
-	int ct_entries;
+	unsigned char *row = NULL;
+	int ct_entries, cut_off = 0;
+	size_t n, dots = (size_t)info->image_width * info->image_height;
+	static const unsigned char interlaced[4][2] = { { 0, 8 }, { 4, 8 }, { 2, 4 }, { 1, 2 } };
+	static const unsigned char plain[1][2] = { { 0, 1 } };
+	const unsigned char (*passes)[2] = info->image_interlaced ? interlaced : plain;
+	unsigned int last = info->image_interlaced ? nelem(interlaced) : nelem(plain);
 
 	if (end - p < 1)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "premature end in table based image data in gif image");
@@ -290,10 +299,14 @@ gif_read_tbid(fz_context *ctx, struct info *info, const unsigned char *p, const 
 		return p;
 	}
 
+	if (dots > info->frame_dots)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "too many dots in the frames of a gif image");
+	info->frame_dots -= dots;
+
 	fz_var(compressed);
 	fz_var(lzwstm);
 	fz_var(stm);
-	fz_var(uncompressed);
+	fz_var(row);
 
 	fz_try(ctx)
 	{
@@ -302,14 +315,6 @@ gif_read_tbid(fz_context *ctx, struct info *info, const unsigned char *p, const 
 
 		stm = fz_open_buffer(ctx, compressed);
 		lzwstm = fz_open_lzwd(ctx, stm, 0, mincodesize + 1, 1, 1);
-
-		uncompressed = fz_read_all(ctx, lzwstm, 0);
-		if (uncompressed->len < (size_t)info->image_width * info->image_height)
-		{
-			fz_warn(ctx, "premature end in compressed table based image data in gif image");
-			while (uncompressed->len < (size_t)info->image_width * info->image_height)
-				fz_append_byte(ctx, uncompressed, 0x00);
-		}
 
 		if (info->has_lct)
 		{
@@ -327,25 +332,25 @@ gif_read_tbid(fz_context *ctx, struct info *info, const unsigned char *p, const 
 			ct_entries = 256;
 		}
 
-		sp = uncompressed->data;
-		if (info->image_interlaced)
-		{
-			for (y = 0; y < info->image_height; y += 8, sp += info->image_width)
-				gif_read_line(ctx, info, ct_entries, ct, y, sp);
-			for (y = 4; y < info->image_height; y += 8, sp += info->image_width)
-				gif_read_line(ctx, info, ct_entries, ct, y, sp);
-			for (y = 2; y < info->image_height; y += 4, sp += info->image_width)
-				gif_read_line(ctx, info, ct_entries, ct, y, sp);
-			for (y = 1; y < info->image_height; y += 2, sp += info->image_width)
-				gif_read_line(ctx, info, ct_entries, ct, y, sp);
-		}
-		else
-			for (y = 0; y < info->image_height; y++, sp += info->image_width)
-				gif_read_line(ctx, info, ct_entries, ct, y, sp);
+		/* Cove: a row at a time, as a frame may be far larger than the picture. */
+		row = fz_malloc(ctx, (size_t)info->image_width + 1);
+		for (pass = 0; pass < last; pass++)
+			for (y = passes[pass][0]; y < info->image_height; y += passes[pass][1])
+			{
+				n = fz_read(ctx, lzwstm, row, info->image_width);
+				if (n < info->image_width)
+				{
+					cut_off = 1;
+					memset(row + n, 0x00, info->image_width - n);
+				}
+				gif_read_line(ctx, info, ct_entries, ct, y, row);
+			}
+		if (cut_off)
+			fz_warn(ctx, "premature end in compressed table based image data in gif image");
 	}
 	fz_always(ctx)
 	{
-		fz_drop_buffer(ctx, uncompressed);
+		fz_free(ctx, row);
 		fz_drop_buffer(ctx, compressed);
 		fz_drop_stream(ctx, lzwstm);
 		fz_drop_stream(ctx, stm);
@@ -497,6 +502,7 @@ gif_read_image(fz_context *ctx, struct info *info, const unsigned char *p, size_
 	const unsigned char *end = p + total;
 
 	memset(info, 0x00, sizeof (*info));
+	info->frame_dots = fz_picture_budget(total);
 
 	/* Read header */
 	p = gif_read_header(ctx, info, p, end);

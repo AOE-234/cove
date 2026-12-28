@@ -11,10 +11,29 @@ impl PdfWindow {
         if self.live_reload_pending.is_some() {
             return Task::none();
         }
+        let load = self.load_metadata(viewer);
         self.inspector = Some(None);
-        Task::perform(viewer.handle.metadata(), |result| {
-            Message::MetadataLoaded(result.unwrap_or_default())
+        load
+    }
+
+    pub(super) fn load_metadata(&self, viewer: &PdfViewer) -> Task<Message> {
+        let generation = self.viewer_generation;
+        Task::perform(viewer.handle.metadata(), move |result| {
+            Message::MetadataLoaded(generation, result.unwrap_or_default())
         })
+    }
+
+    /// The document was replaced: an open Inspector asks about the new one.
+    pub(super) fn reload_inspector(&mut self) -> Task<Message> {
+        if self.inspector.is_none() {
+            return Task::none();
+        }
+        let State::Ready(viewer) = &self.state else {
+            return Task::none();
+        };
+        let load = self.load_metadata(viewer);
+        self.inspector = Some(None);
+        load
     }
 
     /// Everything about the document: the file, its information entries,

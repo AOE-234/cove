@@ -78,6 +78,16 @@ static inline int iswhite(int ch)
 		ch == '\040';
 }
 
+static inline int isdelim(int ch)
+{
+	switch (ch)
+	{
+	case IS_DELIM:
+		return 1;
+	}
+	return 0;
+}
+
 static inline int fz_isprint(int ch)
 {
 	return ch >= ' ' && ch <= '~';
@@ -111,58 +121,11 @@ lex_comment(fz_context *ctx, fz_stream *f)
 	} while ((c != '\012') && (c != '\015') && (c != EOF));
 }
 
-/* Fast(ish) but inaccurate strtof, with Adobe overflow handling. */
-static float acrobat_compatible_atof(char *s)
-{
-	int neg = 0;
-	int i = 0;
-
-	while (*s == '-')
-	{
-		neg = 1;
-		++s;
-	}
-	while (*s == '+')
-	{
-		++s;
-	}
-
-	while (*s >= '0' && *s <= '9')
-	{
-		/* We deliberately ignore overflow here.
-		 * Tests show that Acrobat handles * overflows in exactly the same way we do:
-		 * 123450000000000000000678 is read as 678.
-		 */
-		i = i * 10 + (*s - '0');
-		++s;
-	}
-
-	if (*s == '.')
-	{
-		float v = i;
-		float n = 0;
-		float d = 1;
-		++s;
-		while (*s >= '0' && *s <= '9')
-		{
-			n = 10 * n + (*s - '0');
-			d = 10 * d;
-			++s;
-		}
-		v += n / d;
-		return neg ? -v : v;
-	}
-	else
-	{
-		return neg ? -i : i;
-	}
-}
-
 /* Fast but inaccurate atoi. */
 static int64_t fast_atoi(char *s)
 {
 	int neg = 0;
-	int64_t i = 0;
+	uint64_t i = 0;
 
 	while (*s == '-')
 	{
@@ -181,17 +144,114 @@ static int64_t fast_atoi(char *s)
 		++s;
 	}
 
-	return neg ? -i : i;
+	return (int64_t)(neg ? 0 - i : i);
+}
+
+/* Cove: reads a number that is written as they nearly all are, and is whole in
+ * the stream's buffer: a sign or not, digits, a point or not, and digits.
+ * Returns 0 and reads nothing if it is not, or if dividing might round it
+ * otherwise than fz_atof, which goes by the first nine digits too. */
+static int
+lex_plain_number(fz_stream *f, pdf_lexbuf *buf, int c)
+{
+	static const double tens[] = { 1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13 };
+	const unsigned char *p = f->rp;
+	const unsigned char *end = f->wp - p > 32 ? p + 32 : f->wp;
+	uint64_t value = 0, bits;
+	unsigned int decimals = 0;
+	int neg = (c == '-');
+	double quotient;
+
+	if (neg || c == '+')
+	{
+		if (p == end)
+			return 0;
+		c = *p++;
+	}
+	if ((c < '0' || c > '9') && (c != '.' || p == end || *p < '0' || *p > '9'))
+		return 0;
+
+	for (; c >= '0' && c <= '9'; c = *p++)
+	{
+		value = value * 10 + (c - '0');
+		if (p == end)
+			return 0;
+	}
+	if (c != '.')
+	{
+		if (!iswhite(c) && !isdelim(c))
+			return 0;
+		f->rp = (unsigned char *)p - 1;
+		buf->i = (int64_t)(neg ? 0 - value : value);
+		return PDF_TOK_INT;
+	}
+
+	if (value >= 1000000000 || p == end)
+		return 0;
+	buf->number = (const char *)f->rp - 1;
+	for (c = *p++; c >= '0' && c <= '9'; c = *p++)
+	{
+		if (value < 100000000)
+		{
+			value = value * 10 + (c - '0');
+			decimals++;
+		}
+		if (p == end)
+			return 0;
+	}
+	if ((!iswhite(c) && !isdelim(c)) || decimals >= nelem(tens))
+		return 0;
+
+	quotient = value / tens[decimals];
+	memcpy(&bits, &quotient, sizeof bits);
+	if ((bits & 0x1fffffff) == 0x10000000 || (neg && value == 0))
+		return 0; /* rounded to halfway between two floats, or minus nothing */
+	f->rp = (unsigned char *)p - 1;
+	buf->f = neg ? -quotient : quotient;
+	return PDF_TOK_REAL;
+}
+
+/* A number by its first 18 digits, without rounding it to a float. */
+static double
+exact_number(const char *s)
+{
+	int neg = *s == '-', digits = 0, decimals = 0, point = 0;
+	uint64_t value = 0;
+	double exact;
+
+	for (s += neg || *s == '+'; digits < 18 && ((*s >= '0' && *s <= '9') || (*s == '.' && !point)); s++)
+	{
+		if (*s == '.')
+			point = 1;
+		else
+		{
+			value = value * 10 + (*s - '0');
+			digits += value > 0;
+			decimals += point;
+		}
+	}
+	exact = value / pow(10, decimals);
+	return neg ? -exact : exact;
+}
+
+pdf_obj *
+pdf_new_lexed_real(fz_context *ctx, const pdf_lexbuf *buf)
+{
+	return pdf_new_exact_real(ctx, buf->f, exact_number(buf->number));
 }
 
 static int
 lex_number(fz_context *ctx, fz_stream *f, pdf_lexbuf *buf, int c)
 {
+	int plain = lex_plain_number(f, buf, c);
 	char *s = buf->scratch;
 	char *e = buf->scratch + buf->size - 1; /* leave space for zero terminator */
 	char *isreal = (c == '.' ? s : NULL);
 	int neg = (c == '-');
 	int isbad = 0;
+
+	if (plain)
+		return plain;
 
 	*s++ = c;
 
@@ -246,15 +306,11 @@ end:
 		return PDF_TOK_KEYWORD;
 	if (isreal)
 	{
-		/* We'd like to use the fastest possible atof
-		 * routine, but we'd rather match acrobats
-		 * handling of broken numbers. As such, we
-		 * spot common broken cases and call an
-		 * acrobat compatible routine where required. */
-		if (neg > 1 || isreal - buf->scratch >= 10)
-			buf->f = acrobat_compatible_atof(buf->scratch);
-		else
-			buf->f = fz_atof(buf->scratch);
+		/* Cove: with ten digits or more before the point, only their
+		 * last 32 bits were used, as Acrobat does. The format allows
+		 * numbers up to 3.4e38. */
+		buf->f = fz_atof(buf->scratch);
+		buf->number = buf->scratch;
 		return PDF_TOK_REAL;
 	}
 	else

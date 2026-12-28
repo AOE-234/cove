@@ -228,6 +228,11 @@ impl PdfWindow {
                 .into(),
             );
         }
+        // A field stays at its real place, and keeps the keyboard, when it is
+        // scrolled partly or wholly out of view.
+        let on_page = |element: Element<'a, Message>, (x, y): (f32, f32)| {
+            pin(element).x(x).y(y).width(Fill).height(Fill)
+        };
         let edit = viewer.edit.field.as_ref()?;
         let field = &edit.field;
         if matches!(field.kind, FieldKind::Checkbox | FieldKind::Radio) {
@@ -277,7 +282,7 @@ impl PdfWindow {
                     value: ink,
                     ..note_editor_style(theme, text_editor::Status::Active)
                 });
-            return Some(placed(input.into(), origin));
+            return Some(container(on_page(input.into(), origin)).clip(true).into());
         }
         let label = if !viewer.edit.choice_open
             && matches!(field.kind, FieldKind::Choice { editable: true, .. })
@@ -329,8 +334,13 @@ impl PdfWindow {
                 })
                 .into()
         };
-        let mut layers = stack![placed(input, origin)];
+        let mut layers = stack![on_page(input, origin)];
+        let in_view = origin.0 + width > 0.
+            && origin.0 < viewer.view.width
+            && origin.1 + height > 0.
+            && origin.1 < viewer.view.height;
         if viewer.edit.choice_open
+            && in_view
             && let FieldKind::Choice { options, .. } = &field.kind
         {
             let menu = dropdown::surface(
@@ -357,7 +367,7 @@ impl PdfWindow {
                 layers.push(placed(menu, (x, below)))
             };
         }
-        Some(layers.into())
+        Some(container(layers).clip(true).into())
     }
 }
 

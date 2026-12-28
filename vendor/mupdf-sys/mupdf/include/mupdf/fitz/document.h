@@ -420,12 +420,6 @@ typedef void *(fz_process_opened_page_fn)(fz_context *ctx, fz_page *page, void *
 void fz_register_document_handler(fz_context *ctx, const fz_document_handler *handler);
 
 /**
-	Register handlers for all the standard document types supported in
-	this build.
-*/
-void fz_register_document_handlers(fz_context *ctx);
-
-/**
 	Given a magic find a document handler that can handle a
 	document of this type.
 

@@ -538,6 +538,15 @@ OPJ_BOOL opj_t2_decode_packets(opj_tcd_t* tcd,
             l_current_data += l_nb_bytes_read;
             p_max_len -= l_nb_bytes_read;
 
+            /* Cove: a packet takes a byte or more. After the end of the data they
+             * would go on, up to 34 million for each of 65,535 tiles. */
+            if (l_nb_bytes_read == 0 && ++tcd->empty_packets > 1U << 22) {
+                opj_event_msg(p_manager, EVT_ERROR, "Too many packets without data\n");
+                opj_pi_destroy(l_pi, l_nb_pocs);
+                opj_free(first_pass_failed);
+                return OPJ_FALSE;
+            }
+
             /* INDEX >> */
 #ifdef TODO_MSD
             if (p_cstr_info) {

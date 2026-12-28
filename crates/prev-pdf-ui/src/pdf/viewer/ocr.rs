@@ -139,24 +139,25 @@ impl PdfViewer {
 
     /// Takes in a page's text, if read from the page as it now shows:
     /// text read from a page since edited is not kept, whatever order the
-    /// replies came in.
+    /// replies came in. An edit ends the request for its page's text, so the
+    /// answer to one still `asked` for counts, even if the parsed page was
+    /// let go meanwhile: a long Copy reads more pages than are held.
     pub(super) fn text_ready(
         &mut self,
         page: usize,
         read_from: &SharedDisplay,
         text: Option<Arc<TextLayout>>,
+        asked: bool,
     ) -> Task<PdfMessage> {
-        let shown = self
-            .displays
-            .get(&page)
-            .is_some_and(|display| Arc::ptr_eq(display, &read_from.0));
+        let shown = asked
+            || self
+                .displays
+                .get(&page)
+                .is_some_and(|display| Arc::ptr_eq(display, &read_from.0));
         if !shown {
             // Read from the page before an edit: a Copy waiting for it asks
             // again for the edited page's text.
-            return match self.pending_copy {
-                Some(selection) => self.copy_text(selection),
-                None => Task::none(),
-            };
+            return self.use_waiting_text();
         }
         match text {
             Some(text) => {
@@ -177,10 +178,7 @@ impl PdfViewer {
                 } else {
                     Task::none()
                 };
-                if let Some(selection) = self.pending_copy {
-                    return Task::batch([ocr_task, self.copy_text(selection)]);
-                }
-                return ocr_task;
+                return Task::batch([ocr_task, self.use_waiting_text()]);
             }
             None => {
                 // The page as it shows could not be read: asking again
@@ -188,10 +186,7 @@ impl PdfViewer {
                 self.copy_failed(page);
             }
         }
-        if let Some(selection) = self.pending_copy {
-            return self.copy_text(selection);
-        }
-        Task::none()
+        self.use_waiting_text()
     }
 
     pub fn set_live_text_enabled(&mut self, enabled: bool) -> Task<PdfMessage> {
@@ -279,6 +274,7 @@ impl PdfViewer {
         }
         self.ocr_forced_native.remove(&page);
         self.ocr_attempted.remove(&page);
+        self.ocr_wordless.remove(&page);
         if let Some(display) = self.displays.get(&page).cloned() {
             self.request_ocr(page, &display, true)
         } else {
@@ -324,6 +320,7 @@ impl PdfViewer {
         match result {
             Ok(text) => {
                 if text.is_empty() {
+                    self.ocr_wordless.insert(page);
                     if manual {
                         self.requests.push(Request::Notice(format!(
                             "No text found on page {}",
@@ -360,10 +357,7 @@ impl PdfViewer {
                 }
             }
         }
-        let copy = match self.pending_copy {
-            Some(selection) => self.copy_text(selection),
-            None => Task::none(),
-        };
-        Task::batch([copy, self.schedule()])
+        let uses = self.use_waiting_text();
+        Task::batch([uses, self.schedule()])
     }
 }

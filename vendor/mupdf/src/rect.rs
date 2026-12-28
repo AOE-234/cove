@@ -20,6 +20,16 @@ pub struct Rect {
     pub y1: f32,
 }
 
+impl IRect {
+    pub fn width(&self) -> usize {
+        self.x1.saturating_sub(self.x0).max(0) as usize
+    }
+
+    pub fn height(&self) -> usize {
+        self.y1.saturating_sub(self.y0).max(0) as usize
+    }
+}
+
 impl Rect {
     /// MuPDF's rectangle without edges, `fz_infinite_rect`.
     pub const INF: Self = Rect {
@@ -72,6 +82,11 @@ impl Rect {
             })
     }
 
+    /// The whole pixels this covers, give or take a thousandth of one.
+    pub fn round(&self) -> IRect {
+        unsafe { fz_round_rect((*self).into()) }.into()
+    }
+
     pub fn transform(&self, matrix: &Matrix) -> Self {
         unsafe { fz_transform_rect((*self).into(), matrix.into()) }.into()
     }
@@ -93,3 +108,4 @@ impl From<Rect> for Quad {
 }
 
 same_fields!(Rect, fz_rect, x0, y0, x1, y1);
+same_fields!(IRect, fz_irect, x0, y0, x1, y1);

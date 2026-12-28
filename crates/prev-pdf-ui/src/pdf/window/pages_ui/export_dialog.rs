@@ -1,4 +1,5 @@
 use super::{column, *};
+use crate::pdf::window::leaving::Leaving;
 
 impl ExportDialog {
     fn password_error(&self) -> Option<String> {
@@ -19,6 +20,7 @@ impl PdfWindow {
     ) -> Task<Message> {
         let message = match message {
             ExportMessage::Done(result) => {
+                self.exports_running = self.exports_running.saturating_sub(1);
                 self.notice = Some(
                     result.unwrap_or_else(|error| crate::fl!("pages-export-failed", error = error)),
                 );
@@ -101,12 +103,38 @@ impl PdfWindow {
             return Task::none();
         };
         let target = prev_store::atomic::ExportTarget::capture(target);
-        if self.pending_note_colors > 0 {
-            self.pending_exports_after_note_colors
-                .push((export, target));
-            return self.commit_typing();
+        self.leave(Leaving::Export(Box::new(export), target))
+    }
+
+    /// Follows the pages chosen for an export to their new places. One with
+    /// none of them left is given up.
+    pub(in crate::pdf::window) fn renumber_exports(
+        &mut self,
+        new_of: &std::collections::HashMap<usize, usize>,
+    ) {
+        let shown = self.viewer().map(PdfViewer::target_pages);
+        let mut lost = false;
+        let mut follow = |export: &mut ExportDialog| {
+            export.pages.retain_mut(|page| {
+                let new = new_of.get(page);
+                *page = new.copied().unwrap_or_default();
+                new.is_some()
+            });
+            export.pages.sort_unstable();
+            if export.pages.is_empty() && !export.selected_only {
+                export.pages = shown.clone().unwrap_or_default();
+            }
+            lost |= export.pages.is_empty();
+            !export.pages.is_empty()
+        };
+        self.leaving.retain_mut(|way| match way {
+            Leaving::Export(export, _) => follow(export),
+            Leaving::Print | Leaving::Copy(..) => true,
+        });
+        self.export_dialog.take_if(|export| !follow(export));
+        if lost {
+            self.notice = Some(crate::fl!("pages-export-pages-gone"));
         }
-        self.run_export_with(export, target)
     }
 
     pub(in crate::pdf::window) fn run_export_with(
@@ -131,7 +159,7 @@ impl PdfWindow {
             return save;
         };
         let pages = if export.selected_only {
-            viewer.target_pages()
+            export.pages.clone()
         } else {
             (0..viewer.page_count()).collect()
         };
@@ -148,7 +176,7 @@ impl PdfWindow {
                 marks: export.marks,
             };
             let destination = target;
-            let export_guard = self.start_export();
+            self.exports_running += 1;
             let receiver = viewer.handle.export(
                 options,
                 Box::new(move |bytes| {
@@ -160,20 +188,13 @@ impl PdfWindow {
                     destination.write(bytes).map_err(|error| error.to_string())
                 }),
             );
-            let exported = Task::perform(
-                async move {
-                    let result = receiver.await;
-                    drop(export_guard);
-                    result
-                },
-                move |result| {
-                    Message::Export(ExportMessage::Done(
-                        flatten(result)
-                            .map(|()| crate::fl!("pages-export-done", name = name.as_str()))
-                            .map_err(|error| error.describe()),
-                    ))
-                },
-            );
+            let exported = Task::perform(receiver, move |result| {
+                Message::Export(ExportMessage::Done(
+                    flatten(result)
+                        .map(|()| crate::fl!("pages-export-done", name = name.as_str()))
+                        .map_err(|error| error.describe()),
+                ))
+            });
             return Task::batch([save, exported]);
         }
         let displays: Vec<_> = pages
@@ -186,7 +207,7 @@ impl PdfWindow {
             })
             .collect();
         let (format, dpi, quality) = (export.format, export.dpi, export.quality);
-        let export_guard = self.start_export();
+        self.exports_running += 1;
         let exported = Task::perform(
             async move {
                 let mut rendered: Vec<Arc<dyn PageDisplay>> = Vec::new();
@@ -198,12 +219,9 @@ impl PdfWindow {
                         page.sharpened(&edits).map_err(|error| error.describe())?
                     });
                 }
-                let result =
-                    spawn(move || export::write_images(&target, &rendered, format, dpi, quality))
-                        .await
-                        .unwrap_or_else(|_| Err(crate::fl!("pages-export-stopped")));
-                drop(export_guard);
-                result
+                spawn(move || export::write_images(&target, &rendered, format, dpi, quality))
+                    .await
+                    .unwrap_or_else(|_| Err(crate::fl!("pages-export-stopped")))
             },
             move |result| {
                 Message::Export(ExportMessage::Done(result.map(
@@ -227,7 +245,7 @@ impl PdfWindow {
         let State::Ready(viewer) = &self.state else {
             return base;
         };
-        let selected = viewer.target_pages().len();
+        let selected = export.pages.len();
         let pages_label = crate::fl!("pages-export-selected-only", count = selected);
         let overlay = iced::widget::responsive(move |bounds| {
             let send = |message: ExportMessage| Message::Export(message);
@@ -243,9 +261,8 @@ impl PdfWindow {
                 let check = |label: String, checked: bool, message: fn(bool) -> ExportMessage| {
                     row![
                         container(ui::aligned(ui::styled(label, Type::BodyMedium))).width(Fill),
-                        iced::widget::toggler(checked)
+                        crate::ui::toggle(checked)
                             .size(20)
-                            .style(style::switch)
                             .on_toggle(move |value| send(message(value))),
                     ]
                     .spacing(12)

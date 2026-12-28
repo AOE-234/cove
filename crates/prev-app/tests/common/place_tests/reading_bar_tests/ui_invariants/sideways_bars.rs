@@ -138,3 +138,58 @@ fn ui_invariant_377_split_view_bars_drag_with_the_laser_in_every_reader() {
         }
     }
 }
+
+#[test]
+fn bars_inside_a_markdown_page_drag_with_the_laser() {
+    ui::motion::set_reduced(true);
+    load_ui_fonts();
+    let code = format!("```\nwide = {}\n```", "0123456789".repeat(30));
+    let row = |cell: &str| format!("|{}", format!("{cell}|").repeat(20));
+    let table = [row("Name"), row("---"), row("93")].join("\n");
+    for (name, block) in [("code", code), ("table", table)] {
+        for split in [false, true] {
+            let write = |path: &Path| {
+                let text = "Some words.\n\n".repeat(20);
+                std::fs::write(path, format!("{text}{block}\n\n{text}{text}")).unwrap();
+            };
+            let mut app = App::open_with("Guide.md", write, held);
+            app.frame(TITLE_BAR, Size::new(1100., 760.), false);
+            if split {
+                show_again(&mut app);
+            }
+            finish(&mut app);
+            app.shortcut(Action::LaserPointer);
+            let pages: Vec<_> = (app.scrollers().into_iter())
+                .filter(|(at, content, _)| content.height > at.height + 400.)
+                .map(|(at, ..)| at)
+                .collect();
+            assert_eq!(pages.len(), 1 + usize::from(split), "{name}");
+            for page in pages {
+                app.pointer = mouse::Cursor::Available(page.center());
+                app.shortcut(Action::LaserPointer);
+                app.settle(vec![Event::Mouse(mouse::Event::WheelScrolled {
+                    delta: mouse::ScrollDelta::Pixels { x: 0., y: -300. },
+                })]);
+                app.shortcut(Action::LaserPointer);
+                let scrollers = app.scrollers();
+                let down = scrollers.iter().find(|(at, ..)| *at == page).unwrap().2.y;
+                assert!(down > 200., "{name}: the page scrolled {down}");
+                let bar = (sideways(&mut app).into_iter())
+                    .find(|bar| page.contains(iced::Point::new(bar.center_x(), page.center_y())))
+                    .unwrap();
+                let bottom = bar.y + bar.height - down;
+                let label = format!("{name} in {page:?}");
+                let moved = drag_from_bar(
+                    &mut app,
+                    &label,
+                    bar.x,
+                    iced::Point::new(bar.center_x(), bottom + 60.),
+                    iced::Point::new(bar.x + 40., bottom - 5.),
+                    Vector::new(20., 0.),
+                    8,
+                );
+                assert!(moved > 100., "{label}: scrolled {moved}");
+            }
+        }
+    }
+}

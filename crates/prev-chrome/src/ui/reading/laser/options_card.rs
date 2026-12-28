@@ -208,9 +208,8 @@ pub fn options_card<'a>(state: &'a LaserState) -> Element<'a, Event> {
         .push(section_heading(crate::fl!("laser-edge-bounce")))
         .push(space::horizontal())
         .push(
-            iced::widget::toggler(state.gravity)
+            crate::ui::toggle(state.gravity)
                 .size(18)
-                .style(ui::style::switch)
                 .on_toggle(Event::SetGravity),
         );
     panel = panel.push(bar::popover::explanation(

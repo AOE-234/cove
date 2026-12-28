@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::read::{Shown, display, failed, invalid, off_thread, page_num};
 use super::{Answer, DocId, Kind, Output, Tool, tool, window_schema};
-use crate::app::{Message, Prev};
+use crate::app::{Content, Message, Prev};
 
 pub(super) fn tools() -> Vec<Tool> {
     vec![
@@ -225,6 +225,11 @@ impl Prev {
                 return Err(invalid(
                     "The pages are changing. Wait for the page change to finish, check the page number, then add this again.",
                 ));
+            }
+            if let Some(Content::Document(document)) = self.tab(id).map(|tab| &tab.content)
+                && document.pdf.as_ref().is_some_and(|pdf| pdf.refuses_edits())
+            {
+                return Err(invalid(prev::fl!("pages-redact-wait")));
             }
         }
         Ok(())
@@ -440,6 +445,17 @@ fn add_note(app: &mut Prev, input: AddNote, answer: &Answer) -> Result<Task<Mess
     let chosen = input.color.as_deref().map(color).transpose()?.flatten();
     let size = markup::NOTE_SIZE;
     let at = Point::new(input.x * target.unit, input.y * target.unit);
+    let sheet = target.viewer.info.page_sizes[target.page];
+    if !Rect::new(0.0, 0.0, sheet.width, sheet.height).contains(at) {
+        return Err(invalid(format!(
+            "Page {} is {} wide and {} high, and x {}, y {} is not on it. The note was not added.",
+            target.page + 1,
+            (sheet.width / target.unit).round(),
+            (sheet.height / target.unit).round(),
+            input.x,
+            input.y,
+        )));
+    }
     let rect = Rect::new(at.x, at.y - size, at.x + size, at.y);
     let mut annotation = Annotation::new(new_id(), AnnotationKind::Note, rect);
     annotation.style.color = Some(chosen.unwrap_or_else(|| target.viewer.edit.note_color()));

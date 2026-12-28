@@ -17,7 +17,7 @@ pub use outgoing::*;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::RwLock;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
@@ -43,7 +43,6 @@ type Handler = Box<dyn Fn(DragEvent) + Send + Sync>;
 
 static HANDLER: RwLock<Option<Handler>> = RwLock::new(None);
 static ACCEPTED: RwLock<Vec<String>> = RwLock::new(Vec::new());
-static PREFER_MOVE: AtomicBool = AtomicBool::new(false);
 static DRAGGING_FILE_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SURFACE_DRAGS: RwLock<Option<HashMap<usize, DragPayloadInfo>>> = RwLock::new(None);
 static BLOCKED_SURFACES: RwLock<Option<HashSet<usize>>> = RwLock::new(None);
@@ -93,10 +92,6 @@ pub fn set_accepted_mimes(mimes: Vec<String>) {
     *ACCEPTED
         .write()
         .unwrap_or_else(|poison| poison.into_inner()) = mimes;
-}
-
-pub fn set_prefer_move(prefer: bool) {
-    PREFER_MOVE.store(prefer, Ordering::Relaxed);
 }
 
 /// Number of local file URLs carried by the active macOS drag, or 0 if none.

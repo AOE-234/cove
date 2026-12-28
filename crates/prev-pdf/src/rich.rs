@@ -2,6 +2,9 @@
 //! as PDF rich text, the `/RC` entry's XHTML, beside `/DS`, the default
 //! style the runs build on. MuPDF lays rich text out with its HTML engine
 //! when it draws the box, and Acrobat edits it.
+//!
+//! A file can nest tags without end, so [`from_xhtml`] gives up on text more
+//! than [`MOST_NESTED`] levels deep, and the plain contents stand.
 
 use crate::annotation::{Align, Font, Rgb, Style, TextRun};
 
@@ -72,7 +75,8 @@ pub fn from_xhtml(xhtml: &str) -> Option<Vec<TextRun>> {
         Look::default(),
         &mut runs,
         &mut paragraphs,
-    );
+        MOST_NESTED,
+    )?;
     Some(merge(runs))
 }
 
@@ -239,12 +243,15 @@ impl Look {
     }
 }
 
+const MOST_NESTED: usize = 100;
+
 fn walk(
     node: roxmltree::Node<'_, '_>,
     look: Look,
     runs: &mut Vec<TextRun>,
     paragraphs: &mut usize,
-) {
+    room: usize,
+) -> Option<()> {
     if node.is_text() {
         if let Some(text) = node.text() {
             // Whitespace between block tags is layout, not text.
@@ -256,10 +263,10 @@ fn walk(
                 runs.push(look.run(text.to_owned()));
             }
         }
-        return;
+        return Some(());
     }
     if !node.is_element() {
-        return;
+        return Some(());
     }
     let name = node.tag_name().name();
     let mut look = look;
@@ -272,7 +279,7 @@ fn walk(
                 text: "\n".into(),
                 ..TextRun::default()
             });
-            return;
+            return Some(());
         }
         _ => {}
     }
@@ -292,8 +299,9 @@ fn walk(
         *paragraphs += 1;
     }
     for child in node.children() {
-        walk(child, look, runs, paragraphs);
+        walk(child, look, runs, paragraphs, room.checked_sub(1)?)?;
     }
+    Some(())
 }
 
 fn apply_css(css: &str, look: &mut Look) {
@@ -498,5 +506,15 @@ mod tests {
                 .iter()
                 .any(|run| !run.bold && run.color == Some(red) && run.text == " three")
         );
+    }
+
+    #[test]
+    fn tags_nested_without_end_are_not_followed() {
+        let nested = |depth: usize| {
+            let (open, close) = ("<b>".repeat(depth), "</b>".repeat(depth));
+            from_xhtml(&format!("<body>{open}Good{close}</body>"))
+        };
+        assert_eq!(plain(&nested(50).unwrap()), "Good");
+        assert_eq!(nested(1000), None);
     }
 }

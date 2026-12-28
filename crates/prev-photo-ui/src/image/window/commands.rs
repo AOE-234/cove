@@ -174,11 +174,27 @@ impl ImageWindow {
     /// asks: true when it can't. Its markup is exported to a
     /// copy or discarded, which only the person can choose.
     pub fn explain_trash_refusal(&mut self) -> bool {
-        if self.item_has_drawn_markup(self.current) {
-            self.notice = Some(MARKUP_BEFORE_TRASH.into());
-            return true;
+        let refusal = self.edits_before_trash(self.current);
+        let refused = refusal.is_some();
+        if refused {
+            self.notice = refusal;
         }
-        false
+        refused
+    }
+
+    /// Edits here, on their way or in another tab that the photo must not
+    /// leave behind.
+    fn edits_before_trash(&self, index: usize) -> Option<String> {
+        if self.item_has_drawn_markup(index) {
+            return Some(MARKUP_BEFORE_TRASH.into());
+        }
+        if self.arrives_at(index) {
+            return Some(crate::fl!("image-mark-arriving"));
+        }
+        let another_tab = self.shared_files.get(&index);
+        another_tab
+            .is_some_and(|file| file.another_writer())
+            .then(|| siblings::EDITED_IN_ANOTHER_TAB.into())
     }
 
     pub(super) fn trash_current(&mut self) -> Task<Message> {
@@ -186,16 +202,14 @@ impl ImageWindow {
         if self.order.is_empty()
             || index >= self.items.len()
             || self.chrome.name.is_some()
-            || self.export_dialog_open()
-            || self.reverting()
-            || self.close_prompt
+            || self.sheet_open()
             || self.cropping
             || self.is_early_preview()
         {
             return Task::none();
         }
-        if self.item_has_drawn_markup(index) {
-            self.notice = Some(MARKUP_BEFORE_TRASH.into());
+        if let Some(refusal) = self.edits_before_trash(index) {
+            self.notice = Some(refusal);
             return Task::none();
         }
         // Markup still being set up: the photo moves once it is ready, or
@@ -217,7 +231,7 @@ impl ImageWindow {
             let changed_on_disk = self.items[index]
                 .known_revision
                 .as_ref()
-                .is_none_or(|rev| !rev.matches(&self.items[index].path));
+                .is_none_or(|rev| rev.on_disk(&self.items[index].path) == OnDisk::Changed);
             self.notice = Some(if changed_on_disk {
                 "This file changed on disk, so Cove did not move it to Trash.".into()
             } else {
@@ -349,10 +363,8 @@ impl ImageWindow {
     pub fn blocks_shortcut_input(&self) -> bool {
         self.chrome.search.focused
             || self.blocks_title_bar_drag()
-            || self.tips
             || self.cropping
             || matches!(self.panel, Some(Panel::Inspector | Panel::AdjustSize))
-            || self.export_dialog_open()
             || self
                 .markup()
                 .is_some_and(|m| m.window.blocks_shortcut_input())
@@ -366,6 +378,14 @@ impl ImageWindow {
     }
 
     pub fn shortcut(&mut self, action: Action) -> Option<Task<Message>> {
+        if self.sheet_open() {
+            if action != Action::Escape {
+                return (!action.is_window_action()).then(Task::none);
+            }
+            if let Some(closed) = self.escape_sheet() {
+                return Some(closed);
+            }
+        }
         if let Action::Tool(tool) = action {
             if !tool.photo() {
                 return None;
@@ -378,20 +398,10 @@ impl ImageWindow {
                 }
                 return Some(opening);
             }
-            // A tool change must never replace a pending paste or drop.
             if markup::preparing(&self.items[index]) {
-                let pending = &mut self.items[index].on_open;
-                if matches!(
-                    pending,
-                    None | Some(dnd::OnOpen::Tool(_) | dnd::OnOpen::Carry(_))
-                ) {
-                    *pending = Some(dnd::OnOpen::Tool(action));
-                }
+                self.items[index].on_open = Some(dnd::OnOpen::Tool(action));
                 return Some(Task::none());
             }
-        }
-        if action == Action::Escape && self.close_prompt {
-            return Some(self.close_choice(CloseChoice::Cancel));
         }
         if matches!(action, Action::Undo | Action::Redo) {
             return Some(self.update(if action == Action::Redo {
@@ -429,8 +439,13 @@ impl ImageWindow {
         if action == Action::Print {
             return Some(self.print());
         }
-        if action == Action::Paste && self.items[self.current].markup.is_none() {
-            return Some(self.paste_into_new_markup());
+        if action == Action::Paste {
+            if let Some(files) = crate::paste::copied_files() {
+                return Some(Task::done(Message::PasteFiles(files)));
+            }
+            if self.markup().is_none_or(|m| m.window.viewer().is_none()) {
+                return Some(self.mark_once_open(dnd::Waiting::Paste));
+            }
         }
         if self.marked() && !action.zooms() {
             let index = self.current;
@@ -469,14 +484,8 @@ impl ImageWindow {
             Action::ActualSize => self.update(Message::ActualSize),
             Action::ZoomToFit => self.update(Message::FitToWindow),
             Action::FitWidth => self.update(Message::FitWidth),
-            Action::HideSidebar => {
-                self.sidebar = false;
-                Task::none()
-            }
-            Action::Thumbnails => {
-                self.sidebar = true;
-                self.load_next()
-            }
+            Action::HideSidebar => self.hide_filmstrip(),
+            Action::Thumbnails => self.show_filmstrip(),
             Action::NextPage => self.step_photo(1),
             Action::PreviousPage => self.step_photo(-1),
             Action::FirstPage | Action::LastPage => {
@@ -518,6 +527,29 @@ impl ImageWindow {
         Some(task)
     }
 
+    /// Closes the sheet drawn in front. The Mac's own save window takes its
+    /// Escape itself.
+    fn escape_sheet(&mut self) -> Option<Task<Message>> {
+        let cancel = if self.close_prompt {
+            Message::Close(CloseChoice::Cancel)
+        } else if self.unsaved_prompt {
+            // As from its button: the app also hears that closing stopped.
+            let cancel = Message::Unsaved(pdf_window::UnsavedChoice::Cancel);
+            return Some(Task::done(cancel));
+        } else if self.pending_export.take().is_some() {
+            return Some(Task::none());
+        } else if self.export_dialog_open() {
+            Message::ExportCancel
+        } else if self.reverting() {
+            Message::CancelRevert
+        } else if self.tips {
+            Message::Tips(false)
+        } else {
+            return None;
+        };
+        Some(self.update(cancel))
+    }
+
     fn escape_shortcut(&mut self) -> Option<Task<Message>> {
         if self.chrome.name.is_some() {
             return Some(self.update(Message::Named(false)));
@@ -527,14 +559,10 @@ impl ImageWindow {
             return Some(self.update(Message::Laser(laser::Event::CloseOptions)));
         } else if self.laser.active {
             return Some(self.update(Message::Laser(laser::Event::SetActive(false))));
-        } else if self.export_dialog_open() {
-            return Some(self.update(Message::ExportCancel));
         } else if self.overflow {
             return Some(self.update(Message::CloseOverflow));
-        } else if self.reverting() {
-            return Some(self.update(Message::CancelRevert));
-        } else if self.tips {
-            return Some(self.update(Message::Tips(false)));
+        } else if self.chrome.narrow.get() && self.filmstrip_shown() {
+            self.chrome.filmstrip_overlay = false;
         } else if self.cropping {
             return Some(self.update(Message::CancelCrop));
         } else if self.selection.is_some() || self.selecting {
@@ -555,19 +583,28 @@ impl ImageWindow {
         self.cropping || self.laser.active || self.laser.options_open || self.panel.is_some()
     }
 
-    pub(super) fn modal_blocks_key(&self) -> bool {
-        self.export_dialog_open()
-            || self.chrome.name.is_some()
+    /// Whether a sheet asks for an answer first. Every reader of what is
+    /// open asks here, so that a new sheet stops them all.
+    pub(super) fn sheet_open(&self) -> bool {
+        self.close_prompt
+            || self.unsaved_prompt
+            || self.pending_export.is_some()
+            || self.export_dialog_open()
+            || self.export_picker_open > 0
             || self.reverting()
             || self.tips
+    }
+
+    pub(super) fn modal_blocks_key(&self) -> bool {
+        self.sheet_open()
+            || self.chrome.name.is_some()
             || self.overflow
             || self.reading.split_options
-            || self.close_prompt
     }
 
     /// Arrow keys step through the images; Delete removes selected markup.
     pub fn key(&mut self, key: &Key, modifiers: Modifiers) -> Option<Task<Message>> {
-        if self.chrome.search.focused {
+        if self.chrome.search.focused || self.sheet_open() {
             return None;
         }
         let index = self.current;
@@ -577,9 +614,6 @@ impl ImageWindow {
             return Some(task.map(markup::wrap(index)));
         }
         let plain_command = modifiers.command() && !modifiers.shift() && !modifiers.alt();
-        if plain_command && matches!(key.as_ref(), Key::Character("s" | "S")) {
-            return Some(self.update(Message::Save));
-        }
         if plain_command
             && matches!(key.as_ref(), Key::Named(Named::Backspace | Named::Delete))
             && !self.modal_blocks_key()

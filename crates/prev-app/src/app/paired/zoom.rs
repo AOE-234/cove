@@ -70,6 +70,26 @@ pub(in crate::app) fn bar_zoom(message: &Message) -> Option<(DocId, Action)> {
 }
 
 impl Prev {
+    /// The text size box in the bar of `doc` is for the note pointed at now,
+    /// wherever the pointer is when a size has been typed.
+    pub(in crate::app) fn open_size_box(&mut self, doc: DocId) {
+        let window = self.locate(doc).map(|(id, _)| &self.windows[&id]);
+        let beside = window.and_then(|w| w.zoom_peer(doc)).map(|tab| tab.id);
+        if let Some(document) = self.document_mut(doc) {
+            document.size_beside = beside;
+        }
+    }
+
+    /// Gives a size typed in the bar of `doc` to the note its box was for.
+    pub(in crate::app) fn hand_over_size(&mut self, doc: DocId) -> Option<Task<Message>> {
+        let document = self.document_mut(doc)?;
+        let size = document.markdown.as_deref_mut()?.take_size_beside()?;
+        let beside = document.size_beside.take()?;
+        Some(self.update_markdown(beside, |note| {
+            note.update(markdown::Message::ContextTextSize(size))
+        }))
+    }
+
     /// Zooms the page beside tab `doc`, the one in use, when the reader
     /// points at that one. The other stays in use.
     pub(in crate::app) fn zoom_beside(

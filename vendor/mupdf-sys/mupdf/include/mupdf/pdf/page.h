@@ -235,11 +235,6 @@ void pdf_run_page_widgets_with_usage(fz_context *ctx, pdf_page *page, fz_device 
 void pdf_filter_page_contents(fz_context *ctx, pdf_document *doc, pdf_page *page, pdf_filter_options *options);
 void pdf_filter_annot_contents(fz_context *ctx, pdf_document *doc, pdf_annot *annot, pdf_filter_options *options);
 
-fz_pixmap *pdf_new_pixmap_from_page_contents_with_usage(fz_context *ctx, pdf_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha, const char *usage, fz_box_type box);
-fz_pixmap *pdf_new_pixmap_from_page_with_usage(fz_context *ctx, pdf_page *page, fz_matrix ctm, fz_colorspace *cs, int alpha, const char *usage, fz_box_type box);
-fz_pixmap *pdf_new_pixmap_from_page_contents_with_separations_and_usage(fz_context *ctx, pdf_page *page, fz_matrix ctm, fz_colorspace *cs, fz_separations *seps, int alpha, const char *usage, fz_box_type box);
-fz_pixmap *pdf_new_pixmap_from_page_with_separations_and_usage(fz_context *ctx, pdf_page *page, fz_matrix ctm, fz_colorspace *cs, fz_separations *seps, int alpha, const char *usage, fz_box_type box);
-
 enum {
 	/* Do not change images at all */
 	PDF_REDACT_IMAGE_NONE,
@@ -299,13 +294,15 @@ typedef struct
 
 int pdf_redact_page(fz_context *ctx, pdf_document *doc, pdf_page *page, pdf_redact_options *opts);
 
+/* Cove: an error if a page has something that cannot be read, and that a
+ * redaction would lose. */
+void pdf_check_page_is_read(fz_context *ctx, pdf_page *page);
+
 fz_transition *pdf_page_presentation(fz_context *ctx, pdf_page *page, fz_transition *transition, float *duration);
 
 fz_default_colorspaces *pdf_load_default_colorspaces(fz_context *ctx, pdf_document *doc, pdf_page *page);
 
 void pdf_clip_page(fz_context *ctx, pdf_page *page, fz_rect *clip);
-
-void pdf_vectorize_page(fz_context *ctx, pdf_page *page);
 
 /*
 	Update default colorspaces for an xobject.
@@ -323,9 +320,10 @@ struct pdf_page
 	pdf_obj *obj;
 
 	int transparency;
-	int overprint;
+	int overprint; /* Cove: -1 until somebody asks */
 
 	fz_link *links;
+	int links_pending; /* Cove: not read yet, see pdf_read_pending_links */
 	pdf_annot *annots, **annot_tailp;
 	pdf_annot *widgets, **widget_tailp;
 };
@@ -334,6 +332,7 @@ struct pdf_page
 void pdf_sync_open_pages(fz_context *ctx, pdf_document *doc);
 void pdf_sync_page(fz_context *ctx, pdf_page *page);
 void pdf_sync_links(fz_context *ctx, pdf_page *page);
+void pdf_read_pending_links(fz_context *ctx, pdf_page *page);
 void pdf_sync_annots(fz_context *ctx, pdf_page *page);
 void pdf_nuke_page(fz_context *ctx, pdf_page *page);
 void pdf_nuke_links(fz_context *ctx, pdf_page *page);

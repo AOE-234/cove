@@ -120,8 +120,10 @@ impl ImageWindow {
     }
 
     /// Adds another file from the same open request without moving any index
-    /// already held by a decoder, editor or save task.
+    /// already held by a decoder, editor or save task. `position` counts the
+    /// photos of the request, some of which may be in the Trash by now.
     pub fn add_photo(&mut self, position: usize, path: PathBuf, source: Source) -> Task<Message> {
+        let position = position.min(self.order.len());
         self.order.insert(position, self.items.len());
         self.items.push(Item::new(path, source));
         if self.items.len() == 2 {

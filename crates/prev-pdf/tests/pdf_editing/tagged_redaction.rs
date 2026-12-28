@@ -7,7 +7,7 @@ use prev_pdf::annotation::{Annotation, Kind, new_id};
 use prev_pdf::engine::Engine;
 use prev_pdf::geometry::Rect;
 use prev_pdf::mupdf_engine::MupdfEngine;
-use prev_pdf::worker::PageEdit;
+use prev_pdf::worker::{Edit, PageEdit, PageOutcome};
 
 /// One line of the page: its content, and the entries of its tag.
 struct Line {
@@ -111,7 +111,7 @@ fn redacted_words_are_gone_from_every_tag_of_the_saved_file() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, _, path) = open_handle(&dir, "tagged.pdf", &tagged());
     let left_column = Annotation::new(new_id(), Kind::Redact, Rect::new(60., 60., 280., 480.));
-    edit_doc(&handle, 0, prev_pdf::worker::Edit::Add(left_column, None));
+    edit_doc(&handle, 0, Edit::Add(left_column, None));
     page_edit(&handle, PageEdit::ApplyRedactions);
     save_handle(&handle, &path);
 
@@ -134,4 +134,43 @@ fn redacted_words_are_gone_from_every_tag_of_the_saved_file() {
     for words in ["keptwords", "shown", "end", "still described"] {
         assert!(shown.contains(words), "{shown}");
     }
+}
+
+#[test]
+fn redaction_removes_the_words_that_stand_in_for_letters() {
+    let pdf = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 6 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /StructParents 0 \
+/Resources << /Font << /F1 5 0 R >> /Properties << /MC0 << /ActualText (SECRET-2) >> >> >> >>"
+            .to_vec(),
+        stream_object(
+            "",
+            b"BT /F1 18 Tf 72 700 Td (Visible text) Tj ET\n\
+/Span << /ActualText (SECRET-1) /Alt (SECRET-1) /E (SECRET-1) >> BDC BT /F1 18 Tf 72 640 Td (SECRET-1) Tj ET EMC\n\
+/Span /MC0 BDC BT /F1 18 Tf 72 620 Td (SECRET-2) Tj ET EMC\n\
+/P << /MCID 0 >> BDC BT /F1 18 Tf 72 600 Td (SECRET-3) Tj ET EMC\n",
+        ),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        b"<< /Type /StructTreeRoot /K 7 0 R /ParentTree << /Nums [0 [7 0 R]] >> >>".to_vec(),
+        b"<< /Type /StructElem /S /P /P 6 0 R /Pg 3 0 R /K 0 /ActualText (SECRET-3) >>".to_vec(),
+    ]);
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, path) = open_handle(&dir, "tagged.pdf", &pdf);
+    edit_doc(
+        &handle,
+        0,
+        Edit::Add(
+            Annotation::new(new_id(), Kind::Redact, Rect::new(60., 130., 300., 200.)),
+            None,
+        ),
+    );
+    assert_eq!(
+        page_edit(&handle, PageEdit::ApplyRedactions).outcome,
+        PageOutcome::Redacted(1)
+    );
+    save_handle(&handle, &path);
+    let written = qpdf_whole_file(&path);
+    assert!(!written.contains("SECRET"), "{written}");
+    assert!(written.contains("Visible text"));
 }

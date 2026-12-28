@@ -41,6 +41,9 @@ intermediate results rather than ints.
 #include <string.h>
 #include <assert.h>
 #include <limits.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 /* Do we special case handling of single pixel high/wide images? The
  * 'purest' handling is given by not special casing them, but certain
@@ -324,6 +327,10 @@ insert_weight(fz_weights *weights, int j, int i, int weight)
 	}
 	if (i-min >= len)
 	{
+		/* Cove: in a picture of more than 2^18 dots across, rounding can add
+		 * one at the edge that hardly counts. A row holds max_len. */
+		if (i-min >= weights->max_len)
+			return;
 		/* The usual case */
 		while (i-min >= ++len)
 		{
@@ -332,7 +339,6 @@ insert_weight(fz_weights *weights, int j, int i, int weight)
 		assert(len-1 == i-min);
 		weights->index[index+i-min] = weight;
 		weights->index[index-1] = len;
-		assert(len <= weights->max_len);
 	}
 	else
 	{
@@ -1310,6 +1316,171 @@ scale_row_from_temp_alpha(unsigned char * FZ_RESTRICT dst, const unsigned char *
 }
 #endif
 
+#ifdef __ARM_NEON
+/* Cove: the C functions above keep bits 8 to 15 of 128 + sum(sample * weight),
+ * so sums that wrap around at 16 bits give the very same bytes, whatever the
+ * weights. These add eight samples at a time.
+ *
+ * The weights of the columns are laid out again for that: every output pixel
+ * gets the same number of weights, a multiple of 8 with zeros at the end, or
+ * at the start where the row would end too soon. */
+typedef struct
+{
+	int len;
+	int *start; /* first source pixel of each output pixel, count of them */
+	uint16_t *weight; /* len weights for each output pixel */
+} neon_columns;
+
+static int
+new_neon_columns(fz_context *ctx, neon_columns *cols, const fz_weights *weights, int src_w)
+{
+	const int *contrib = &weights->index[weights->index[0]];
+	int i, k, longest = 0;
+
+	cols->start = NULL;
+	if (weights->n > 4)
+		return 0;
+	for (i = 0; i < weights->count; i++)
+	{
+		longest = fz_maxi(longest, contrib[1]);
+		contrib += 2 + contrib[1];
+	}
+	cols->len = (longest + 7) & ~7;
+	if (cols->len == 0 || cols->len > src_w)
+		return 0;
+
+	cols->start = fz_malloc_no_throw(ctx, weights->count * (sizeof(int) + cols->len * sizeof(uint16_t)));
+	if (!cols->start)
+		return 0;
+	cols->weight = (uint16_t *)(cols->start + weights->count);
+	memset(cols->weight, 0, weights->count * (size_t)cols->len * sizeof(uint16_t));
+
+	contrib = &weights->index[weights->index[0]];
+	for (i = 0; i < weights->count; i++)
+	{
+		int min = *contrib++;
+		int len = *contrib++;
+		int start = fz_mini(min, src_w - cols->len);
+		uint16_t *weight = &cols->weight[i * (size_t)cols->len + (min - start)];
+		cols->start[i] = start;
+		for (k = 0; k < len; k++)
+			weight[k] = (uint16_t)*contrib++;
+	}
+	return 1;
+}
+
+/* One output pixel of N samples: LOAD16 and LOAD8 split them by channel. */
+#define NEON_ROW(N, LOAD16, LOAD8, LANE) \
+	for (i = 0; i < count; i++) \
+	{ \
+		const unsigned char *s = src + cols->start[i] * (size_t)N; \
+		const uint16_t *w = cols->weight + i * (size_t)len; \
+		uint16x8_t lo[N], hi[N]; \
+		for (c = 0; c < N; c++) \
+			lo[c] = hi[c] = vdupq_n_u16(0); \
+		for (k = 0; k + 16 <= len; k += 16, s += 16 * N, w += 16) \
+		{ \
+			uint16x8_t w0 = vld1q_u16(w), w1 = vld1q_u16(w + 8); \
+			LOAD16; \
+			for (c = 0; c < N; c++) \
+			{ \
+				lo[c] = vmlaq_u16(lo[c], vmovl_u8(vget_low_u8(LANE(p, c))), w0); \
+				hi[c] = vmlaq_u16(hi[c], vmovl_high_u8(LANE(p, c)), w1); \
+			} \
+		} \
+		if (k < len) \
+		{ \
+			uint16x8_t w0 = vld1q_u16(w); \
+			LOAD8; \
+			for (c = 0; c < N; c++) \
+				lo[c] = vmlaq_u16(lo[c], vmovl_u8(LANE(q, c)), w0); \
+		} \
+		for (c = 0; c < N; c++) \
+			dst[c] = (uint16_t)(128 + vaddvq_u16(vaddq_u16(lo[c], hi[c]))) >> 8; \
+		dst += step; \
+	}
+#define NEON_ONLY(p, c) (p)
+#define NEON_LANE(p, c) ((p).val[c])
+
+static void
+scale_row_to_temp_neon(unsigned char * FZ_RESTRICT dst, const unsigned char * FZ_RESTRICT src, const neon_columns *cols, int count, int n, int flip)
+{
+	int i, k, c, len = cols->len;
+	int step = flip ? -n : n;
+
+	if (flip)
+		dst += (count - 1) * (size_t)n;
+	switch (n)
+	{
+	case 1: NEON_ROW(1, uint8x16_t p = vld1q_u8(s), uint8x8_t q = vld1_u8(s), NEON_ONLY) break;
+	case 2: NEON_ROW(2, uint8x16x2_t p = vld2q_u8(s), uint8x8x2_t q = vld2_u8(s), NEON_LANE) break;
+	case 3: NEON_ROW(3, uint8x16x3_t p = vld3q_u8(s), uint8x8x3_t q = vld3_u8(s), NEON_LANE) break;
+	case 4: NEON_ROW(4, uint8x16x4_t p = vld4q_u8(s), uint8x8x4_t q = vld4_u8(s), NEON_LANE) break;
+	}
+}
+
+static void
+scale_row_from_temp_neon(unsigned char * FZ_RESTRICT dst, const unsigned char * FZ_RESTRICT src, const fz_weights * FZ_RESTRICT weights, int w, int n, int row)
+{
+	const int *contrib = &weights->index[weights->index[row]] + 1; /* Skip min */
+	int len = *contrib++;
+	size_t x = 0, width = (size_t)w * n;
+	int k;
+
+	for (; x + 32 <= width; x += 32)
+	{
+		const unsigned char *s = src + x;
+		uint16x8_t a = vdupq_n_u16(128), b = a, c = a, d = a;
+		for (k = 0; k < len; k++, s += width)
+		{
+			uint8x16_t p, q;
+			if (contrib[k] == 0)
+				continue;
+			p = vld1q_u8(s);
+			q = vld1q_u8(s + 16);
+			a = vmlaq_n_u16(a, vmovl_u8(vget_low_u8(p)), (uint16_t)contrib[k]);
+			b = vmlaq_n_u16(b, vmovl_high_u8(p), (uint16_t)contrib[k]);
+			c = vmlaq_n_u16(c, vmovl_u8(vget_low_u8(q)), (uint16_t)contrib[k]);
+			d = vmlaq_n_u16(d, vmovl_high_u8(q), (uint16_t)contrib[k]);
+		}
+		vst1q_u8(dst + x, vshrn_high_n_u16(vshrn_n_u16(a, 8), b, 8));
+		vst1q_u8(dst + x + 16, vshrn_high_n_u16(vshrn_n_u16(c, 8), d, 8));
+	}
+	for (; x + 8 <= width; x += 8)
+	{
+		const unsigned char *s = src + x;
+		uint16x8_t a = vdupq_n_u16(128);
+		for (k = 0; k < len; k++, s += width)
+			a = vmlaq_n_u16(a, vmovl_u8(vld1_u8(s)), (uint16_t)contrib[k]);
+		vst1_u8(dst + x, vshrn_n_u16(a, 8));
+	}
+	for (; x < width; x++)
+	{
+		int val = 128;
+		for (k = 0; k < len; k++)
+			val += src[x + k * width] * contrib[k];
+		dst[x] = (unsigned char)(val>>8);
+	}
+}
+
+static void
+scale_row_from_temp_alpha_neon(unsigned char * FZ_RESTRICT dst, const unsigned char * FZ_RESTRICT src, const fz_weights * FZ_RESTRICT weights, int w, int n, int row)
+{
+	/* The samples go to the end of the row, then forwards into place
+	 * with the alpha between them. */
+	const unsigned char *s = dst + w;
+	int x, k;
+
+	scale_row_from_temp_neon(dst + w, src, weights, w, n, row);
+	for (x = 0; x < w; x++)
+	{
+		for (k = 0; k < n; k++)
+			*dst++ = *s++;
+		*dst++ = 255;
+	}
+}
+#endif
+
 #ifdef SINGLE_PIXEL_SPECIALS
 static void
 duplicate_single_pixel(unsigned char * FZ_RESTRICT dst, const unsigned char * FZ_RESTRICT src, int n, int forcealpha, int w, int h, int stride)
@@ -1582,8 +1753,22 @@ fz_scale_pixmap(fz_context *ctx, fz_pixmap *src, float x, float y, float w, floa
 	return fz_scale_pixmap_cached(ctx, src, x, y, w, h, clip, NULL, NULL);
 }
 
+static fz_pixmap *scale_rows(fz_context *ctx, const fz_pixmap *src, float x, float y, float w, float h, const fz_irect *clip, int row0, int row1, fz_scale_cache *cache_x, fz_scale_cache *cache_y);
+
 fz_pixmap *
 fz_scale_pixmap_cached(fz_context *ctx, const fz_pixmap *src, float x, float y, float w, float h, const fz_irect *clip, fz_scale_cache *cache_x, fz_scale_cache *cache_y)
+{
+	return scale_rows(ctx, src, x, y, w, h, clip, 0, INT_MAX, cache_x, cache_y);
+}
+
+fz_pixmap *
+fz_scale_pixmap_rows(fz_context *ctx, const fz_pixmap *src, int w, int h, int row0, int row1, fz_scale_cache *cache_x, fz_scale_cache *cache_y)
+{
+	return scale_rows(ctx, src, 0, 0, w, h, NULL, fz_maxi(row0, 0), row1, cache_x, cache_y);
+}
+
+static fz_pixmap *
+scale_rows(fz_context *ctx, const fz_pixmap *src, float x, float y, float w, float h, const fz_irect *clip, int row0, int row1, fz_scale_cache *cache_x, fz_scale_cache *cache_y)
 {
 	fz_scale_filter *filter = &fz_scale_filter_simple;
 	fz_weights *contrib_rows = NULL;
@@ -1807,6 +1992,10 @@ fz_scale_pixmap_cached(fz_context *ctx, const fz_pixmap *src, float x, float y, 
 		void (*row_scale_in)(unsigned char * FZ_RESTRICT dst, const unsigned char * FZ_RESTRICT src, const fz_weights * FZ_RESTRICT weights);
 		void (*row_scale_out)(unsigned char * FZ_RESTRICT dst, const unsigned char * FZ_RESTRICT src, const fz_weights * FZ_RESTRICT weights, int w, int n, int row);
 
+#ifdef __ARM_NEON
+		neon_columns cols;
+#endif
+
 		temp_span = contrib_cols->count * src->n;
 		temp_rows = contrib_rows->max_len;
 		if (temp_span <= 0 || temp_rows > INT_MAX / temp_span)
@@ -1842,9 +2031,16 @@ fz_scale_pixmap_cached(fz_context *ctx, const fz_pixmap *src, float x, float y, 
 			row_scale_in = scale_row_to_temp4;
 			break;
 		}
+#ifdef __ARM_NEON
+		row_scale_out = forcealpha ? scale_row_from_temp_alpha_neon : scale_row_from_temp_neon;
+		if (new_neon_columns(ctx, &cols, contrib_cols, src->w))
+			row_scale_in = NULL;
+#else
 		row_scale_out = forcealpha ? scale_row_from_temp_alpha : scale_row_from_temp;
-		max_row = contrib_rows->index[contrib_rows->index[0]];
-		for (row = 0; row < contrib_rows->count; row++)
+#endif
+		row1 = fz_mini(row1, contrib_rows->count);
+		max_row = row0 < row1 ? contrib_rows->index[contrib_rows->index[row0]] : 0;
+		for (row = row0; row < row1; row++)
 		{
 			/*
 			Which source rows do we need to have scaled into the
@@ -1858,13 +2054,23 @@ fz_scale_pixmap_cached(fz_context *ctx, const fz_pixmap *src, float x, float y, 
 			{
 				/* Scale another row */
 				assert(max_row < src->h);
-				(*row_scale_in)(&temp[temp_span*(max_row % temp_rows)], &src->samples[(flip_y ? (src->h-1-max_row): max_row)*src->stride], contrib_cols);
+				unsigned char *out = &temp[temp_span*(max_row % temp_rows)];
+				const unsigned char *in = &src->samples[(flip_y ? (src->h-1-max_row): max_row)*src->stride];
+#ifdef __ARM_NEON
+				if (!row_scale_in)
+					scale_row_to_temp_neon(out, in, &cols, contrib_cols->count, src->n, flip_x);
+				else
+#endif
+				(*row_scale_in)(out, in, contrib_cols);
 				max_row++;
 			}
 
 			(*row_scale_out)(&output->samples[row*output->stride], temp, contrib_rows, contrib_cols->count, src->n, row);
 		}
 		fz_free(ctx, temp);
+#ifdef __ARM_NEON
+		fz_free(ctx, cols.start);
+#endif
 
 		if (forcealpha)
 			adjust_alpha_edges(output, contrib_rows, contrib_cols);

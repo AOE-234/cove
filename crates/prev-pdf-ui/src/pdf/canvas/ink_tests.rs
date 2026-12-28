@@ -3,15 +3,14 @@ use super::lookup_tests::two_page_pdf_with_word;
 use super::*;
 use iced::advanced::renderer::Headless;
 use iced_runtime::user_interface::{Cache, State as UiState, UserInterface};
-use std::time::Instant;
 
-struct Rig {
-    cache: Cache,
-    renderer: iced::Renderer,
+pub(super) struct Rig {
+    pub(super) cache: Cache,
+    pub(super) renderer: iced::Renderer,
 }
 
 impl Rig {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             cache: Cache::default(),
             renderer: iced::futures::executor::block_on(iced::Renderer::new(
@@ -206,7 +205,6 @@ fn live_ink_long_stroke_and_window_exit_redraw() {
         rig.draw(&v);
         for i in n..n + 5 {
             let (x, y) = point(i);
-            let _start = Instant::now();
             let _ = v.update(PdfMessage::Drag { x, y });
             rig.draw(&v);
         }
@@ -315,10 +313,9 @@ fn recorded_path(shape: usize, speed: f32) -> (Trace, Trace) {
 }
 
 #[test]
-fn recorded_pen_paths_replay_through_the_canvas_and_picture() {
+fn recorded_pen_paths_replay_through_the_canvas() {
     // Each stroke stays on the pointer's path, which the pointer itself
-    // reports up to 0.71 pt off in whole points. How evenly it bends is
-    // printed for the record.
+    // reports up to 0.71 pt off in whole points.
     let mut worst = vec![];
     for zoom in [1.0, 2.0] {
         for speed in [300., 700.] {
@@ -346,12 +343,8 @@ fn recorded_pen_paths_replay_through_the_canvas_and_picture() {
                         (x - x0, y - y0)
                     })
                     .collect();
-                let (off, bumpy) = (strays(&drawn, &truth), bumps(&drawn));
-                eprintln!(
-                    "ink zoom {zoom} speed {speed} shape {shape}: strays {off:.2} pt, bumps {bumpy:.1}, path {:.1}",
-                    bumps(&truth)
-                );
-                worst.push((off < 1.5, off, bumpy));
+                let off = strays(&drawn, &truth);
+                worst.push((off < 1.5, off));
                 let _ = v.update(PdfMessage::Release {
                     x: x0 + end.0,
                     y: y0 + end.1,
@@ -371,28 +364,6 @@ fn strays(drawn: &[(f32, f32)], truth: &[(f32, f32)]) -> f32 {
             .fold(f32::INFINITY, f32::min)
     };
     drawn.iter().map(near).fold(0., f32::max)
-}
-
-/// How unevenly the line bends: the change in direction from each point
-/// to the next, measured along it every point, summed, in radians.
-fn bumps(line: &[(f32, f32)]) -> f32 {
-    let mut even = vec![line[0]];
-    for &next in &line[1..] {
-        let mut at = *even.last().unwrap();
-        while (next.0 - at.0).hypot(next.1 - at.1) >= 1. {
-            let gap = (next.0 - at.0).hypot(next.1 - at.1);
-            at = (at.0 + (next.0 - at.0) / gap, at.1 + (next.1 - at.1) / gap);
-            even.push(at);
-        }
-    }
-    let turns: Vec<f32> = (even.windows(3))
-        .map(|w| {
-            let a = (w[1].1 - w[0].1).atan2(w[1].0 - w[0].0);
-            let b = (w[2].1 - w[1].1).atan2(w[2].0 - w[1].0);
-            (b - a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
-        })
-        .collect();
-    turns.windows(2).map(|t| (t[1] - t[0]).abs()).sum()
 }
 
 #[test]

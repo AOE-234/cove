@@ -5,6 +5,12 @@ use prev::markdown::edit::EditPane;
 #[path = "markdown_editing/pictures.rs"]
 mod pictures;
 pub(super) use pictures::{audit, split};
+#[path = "markdown_editing/front.rs"]
+mod front;
+#[path = "markdown_editing/missing.rs"]
+mod missing;
+#[path = "markdown_editing/shown.rs"]
+mod shown;
 
 const SIZES: [(f32, f32, bool); 3] = [
     (420., 680., false),

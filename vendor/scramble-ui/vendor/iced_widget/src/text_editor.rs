@@ -1279,7 +1279,10 @@ impl<Message> Binding<Message> {
             }
             keyboard::Key::Named(key::Named::Escape) => Some(Self::Unfocus),
             _ => {
-                if let Some(text) = text {
+                // A Command shortcut types nothing.
+                if let Some(text) = text
+                    && !modifiers.macos_command()
+                {
                     let mut typed = text
                         .chars()
                         .filter(|c| !c.is_control())

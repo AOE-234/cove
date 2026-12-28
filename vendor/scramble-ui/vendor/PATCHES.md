@@ -50,6 +50,13 @@ over a zoomable view scrolled instead of zooming.
   without a selection changes nothing, and a double click takes one word.
 - `iced_widget/src/text_input.rs`: a secure field measures its dots, not the
   letters behind them, as soon as something is typed.
+- `iced_widget/src/text_input.rs`: a line longer than its box keeps the place
+  it is scrolled to until the cursor would leave the box, and stays still
+  while the button is down, so a click lands on the letter shown there.
+- `iced_widget/src/text_input.rs` and `src/text_editor.rs`: a letter pressed
+  with Command types nothing and is left for the app's shortcuts.
+- `iced_widget/src/markdown.rs`: quotes and lists go 24 deep; what lies
+  deeper stays at that depth, so a hostile file cannot use up the stack.
 - `iced_widget/src/slider.rs`: a change by arrow key, wheel or Command-click
   sends `on_release` too, since no release follows it.
 - `iced_graphics/src/text.rs` slants Roboto Flex for italics, which the font
@@ -133,6 +140,8 @@ over a zoomable view scrolled instead of zooming.
   in parts reads its last two blocks again and ends up as the whole would.
   A minus sign in a power or an index is raised or lowered with its number.
   The reader gets images from the parsed items.
+  A tag of one letter is hidden also with a bare word HTML knows, as in
+  `<a href="x" download>`; `a <b and c> d` stays as it is written.
 
 **Left out:** Cove is for the Mac only and draws only some of iced's
 widgets. These are deleted from the copies:

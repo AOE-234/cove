@@ -349,6 +349,7 @@ fn signatures_moving_marks_eraser_and_drag_paper_switch() {
             assert!(rev.pictures.unwrap().is(&viewer.pictures));
             let PdfMessage::Editing(EditMessage::Lifted(
                 _,
+                _,
                 Some((Handle::Rgba { pixels, .. }, mark, _)),
             )) = *reply
             else {
@@ -463,6 +464,7 @@ fn sharpen_worker_tiles_restore_exactly_at_the_same_zoom() {
 mod review_321 {
     use super::*;
     use crate::pdf::markup::{Shape, Tool};
+    use prev_pdf::sharpen::{Enhancement, Enhancements};
 
     fn profile() -> Vec<u8> {
         std::fs::read("/System/Library/ColorSync/Profiles/Display P3.icc").unwrap()
@@ -533,6 +535,128 @@ mod review_321 {
                 .all(|(a, b)| a.abs_diff(*b) <= 3),
             "page {page:?} but the saved magnifier holds {magnified:?}"
         );
+    }
+
+    /// Stripes in Display P3 on a page of 160 by 80, sharpened.
+    fn sharpened_stripes() -> (tempfile::TempDir, PdfViewer) {
+        let stripes: Vec<u8> = (0..160 * 80)
+            .flat_map(|i| [245, [234, 196, 110, 72, 110, 196, 234, 245][i % 8], 60])
+            .collect();
+        let bytes = fixture::assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 160 80] /Contents 4 0 R /Resources << /XObject << /I 6 0 R >> >> >>".to_vec(),
+            fixture::stream_object("", b"160 0 0 80 0 0 cm /I Do"),
+            fixture::stream_object("/N 3", &profile()),
+            fixture::stream_object(
+                "/Type /XObject /Subtype /Image /Width 160 /Height 80 /BitsPerComponent 8 /ColorSpace [/ICCBased 5 0 R]",
+                &stripes,
+            ),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stripes.pdf");
+        std::fs::write(&path, bytes).unwrap();
+        let (handle, ready) = DocumentHandle::open(Arc::new(MupdfEngine), path);
+        let Opened::Ready(info) = flatten(block_on(ready)).unwrap() else {
+            panic!("locked")
+        };
+        let mut viewer = PdfViewer::new(handle, info, RenderPool::new(1));
+        viewer.live_text_enabled = false;
+        let display = flatten(block_on(viewer.handle.display(0))).unwrap();
+        let Some(prev_pdf::engine::Figure::Image(image)) =
+            display.figure_at(Point::new(50., 30.), None)
+        else {
+            panic!("no picture there")
+        };
+        viewer.displays.insert(0, display);
+        let settings = Default::default();
+        let edits = Enhancements::from([(0, vec![Enhancement { image, settings }])]);
+        let drawn = outputs(viewer.set_enhancements(edits));
+        apply(&mut viewer, drawn);
+        (dir, viewer)
+    }
+
+    #[test]
+    fn an_area_of_a_sharpened_page_is_copied_sharp_and_in_the_pages_own_colors() {
+        let (_dir, mut viewer) = sharpened_stripes();
+        let page = viewer.displays[&0].clone();
+        let sharp = page.sharpened(viewer.image_edits(0)).unwrap();
+        let area = Rect::new(8., 8., 72., 40.);
+        let scale = viewer.render_scale() * 2.;
+        let pixels = PixelRect {
+            x: (8. * scale).round() as i32,
+            y: (8. * scale).round() as i32,
+            width: (64. * scale).round() as u32,
+            height: (32. * scale).round() as u32,
+        };
+        let expected = sharp.render(scale, pixels).unwrap();
+        assert!(expected != page.render(scale, pixels).unwrap());
+        for compare in [false, true] {
+            let _ = viewer.compare(compare);
+            let copied = block_on(viewer.render_area(0, area).unwrap()).unwrap();
+            assert!(copied == expected, "Compare: {compare}");
+        }
+    }
+
+    #[test]
+    fn a_look_at_a_link_shows_the_pictures_as_compare_does() {
+        let (_dir, mut viewer) = sharpened_stripes();
+        let page = viewer.displays[&0].clone();
+        let mut look = |compare: bool| {
+            let redrawn = outputs(viewer.compare(compare));
+            apply(&mut viewer, redrawn);
+            viewer.peek = Some(Peek {
+                page: 0,
+                point: None,
+                anchor: (0., 0.),
+                size: (0., 0.),
+                image: None,
+                generation: 7,
+            });
+            let drawn = outputs(viewer.render_peek(&page));
+            apply(&mut viewer, drawn);
+            let peek = viewer.peek.take().unwrap();
+            let Some(Handle::Rgba { pixels, .. }) = peek.image else {
+                panic!("nothing drawn")
+            };
+            pixels
+        };
+        let sharp = look(false);
+        assert!(look(true) != sharp);
+        assert!(look(false) == sharp);
+    }
+
+    fn magnified(viewer: &mut PdfViewer) -> Bitmap {
+        viewer.edit.tool = Tool::Shape(Shape::Loupe);
+        let (x, y) = viewer.layout.to_document(0, Point::new(20., 20.)).unwrap();
+        let press = viewer.editing_press(x, y, 1).expect("press");
+        apply(viewer, outputs(press));
+        let (x, y) = viewer.layout.to_document(0, Point::new(60., 60.)).unwrap();
+        assert!(viewer.editing_drag(x, y));
+        let release = viewer.editing_release(x, y).expect("release");
+        apply(viewer, outputs(release));
+        let mark = viewer.markup[&0].annotations[0].id.clone();
+        let lifted = flatten(block_on(viewer.handle.lift(0, mark))).unwrap();
+        let area = PixelRect {
+            x: 60,
+            y: 60,
+            width: 120,
+            height: 120,
+        };
+        lifted.alone.render(3., area).unwrap()
+    }
+
+    #[test]
+    fn a_magnifier_on_a_sharpened_page_holds_the_sharpened_picture() {
+        let (_dir, mut viewer) = sharpened_stripes();
+        let sharp = magnified(&mut viewer);
+        let (_dir, mut viewer) = sharpened_stripes();
+        let _ = viewer.compare(true);
+        assert!(magnified(&mut viewer) == sharp, "Compare changed the file");
+        let (_dir, mut viewer) = sharpened_stripes();
+        let plain = outputs(viewer.set_enhancements(Enhancements::new()));
+        apply(&mut viewer, plain);
+        assert!(magnified(&mut viewer) != sharp);
     }
 
     /// A tiled pattern drawn for the screen first must not change what a

@@ -18,6 +18,9 @@ pub static FONT_FILE: &[u8] = include_bytes!("../../../prev/assets/fonts/Dancing
 /// Height of stored signature images, in pixels: enough to stay sharp
 /// when a signature is placed large or the page is zoomed in.
 const HEIGHT: f32 = 480.0;
+/// The widest a stored signature gets. A flat line is all width: at full
+/// height it would come out a hundred times as wide as tall.
+const WIDEST: f32 = 4096.0;
 /// The default ink, a dark blue as from a pen.
 pub const INK: [u8; 3] = [0x10, 0x18, 0x40];
 /// Ink colors to sign with, as (color, name).
@@ -201,9 +204,9 @@ pub fn from_strokes(strokes: &[Vec<(f32, f32)>], line_width: f32, ink: [u8; 3]) 
     }
     let pad = line_width * 2.0;
     let (width, height) = ((x1 - x0) + pad * 2.0, (y1 - y0) + pad * 2.0);
-    let scale = HEIGHT / height.max(1.0);
+    let scale = (HEIGHT / height.max(1.0)).min(WIDEST / width.max(1.0));
     let mut pixmap = tiny_skia::Pixmap::new(
-        (width * scale).ceil().max(1.0) as u32,
+        (width * scale).ceil().clamp(1.0, WIDEST) as u32,
         (height * scale).ceil().max(1.0) as u32,
     )?;
     draw_strokes(
@@ -221,6 +224,27 @@ fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
+}
+
+/// The letters of `text` the handwriting font lacks, each once. It would
+/// draw an empty box for each.
+pub fn missing_letters(text: &str) -> String {
+    let Ok(font) = ttf_parser::Face::parse(FONT_FILE, 0) else {
+        return String::new();
+    };
+    let mut missing = String::new();
+    for letter in text.chars() {
+        let unseen = letter.is_whitespace()
+            || letter.is_control()
+            || matches!(
+                letter,
+                '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{fe0e}' | '\u{fe0f}'
+            );
+        if !unseen && font.glyph_index(letter).is_none() && !missing.contains(letter) {
+            missing.push(letter);
+        }
+    }
+    missing
 }
 
 /// Renders a typed name in the handwriting font as a PNG.
@@ -249,11 +273,11 @@ pub fn from_text(text: &str, ink: [u8; 3]) -> Option<Vec<u8>> {
     // Size the canvas to the shaped name. Wide initials can overrun an
     // estimate based on the number of letters.
     let bounds = tree.root().abs_bounding_box();
-    let mut pixmap = tiny_skia::Pixmap::new(
-        bounds.width().ceil() as u32 + 16,
-        bounds.height().ceil() as u32 + 16,
-    )?;
-    let shift = tiny_skia::Transform::from_translate(8. - bounds.x(), 8. - bounds.y());
+    let scale = (WIDEST / (bounds.width().ceil() + 16.0)).min(1.0);
+    let side = |length: f32| ((length.ceil() + 16.0) * scale).ceil().min(WIDEST) as u32;
+    let mut pixmap = tiny_skia::Pixmap::new(side(bounds.width()), side(bounds.height()))?;
+    let shift = tiny_skia::Transform::from_translate(8. - bounds.x(), 8. - bounds.y())
+        .post_scale(scale, scale);
     resvg::render(&tree, shift, &mut pixmap.as_mut());
     let cropped = crop_transparent(&pixmap)?;
     cropped.encode_png().ok()
@@ -391,6 +415,20 @@ mod tests {
     }
 
     #[test]
+    fn a_flat_or_endless_signature_stays_a_sensible_width() {
+        for pen in [*PEN_WIDTHS.start(), PEN_WIDTH, *PEN_WIDTHS.end()] {
+            let flat = vec![vec![(5.0, 80.0), (230.0, 80.0), (455.0, 80.0)]];
+            let bitmap = decode(&from_strokes(&flat, pen, INK).unwrap()).unwrap();
+            assert!(bitmap.width as f32 <= WIDEST, "{}", bitmap.width);
+            assert!(bitmap.width > bitmap.height * 10);
+            assert!(ink_coverage(&bitmap) > 0.05);
+        }
+        let name = decode(&from_text(&"Ada ".repeat(40), INK).unwrap()).unwrap();
+        assert!(name.width as f32 <= WIDEST, "{}", name.width);
+        assert!(ink_coverage(&name) > 0.02);
+    }
+
+    #[test]
     fn strokes_thin_out_at_the_end() {
         let mut pixmap = tiny_skia::Pixmap::new(220, 40).unwrap();
         let stroke = vec![(10.0, 20.0), (110.0, 20.0), (210.0, 20.0)];
@@ -432,6 +470,21 @@ mod tests {
                 .all(|row| row.last() == Some(&0)),
             "last letter clipped"
         );
+    }
+
+    #[test]
+    fn letters_the_handwriting_font_lacks_are_named() {
+        assert_eq!(missing_letters("Иванов"), "Ивано", "each one once");
+        assert_eq!(missing_letters("Ada Иванна"), "Иван");
+        assert_eq!(missing_letters("李明"), "李明");
+        for name in [
+            "Zoë Nguyễn",
+            "Łukasz O’Brien-Çelik",
+            "Zoe\u{308}",
+            "J. R. & Sons",
+        ] {
+            assert_eq!(missing_letters(name), "", "{name}");
+        }
     }
 
     #[test]

@@ -160,6 +160,34 @@ fn a_saved_student_page_deleted_leaves_no_earlier_copy_in_the_file() {
 }
 
 #[test]
+fn find_updates_both_pages_of_a_shared_answer() {
+    use futures::StreamExt;
+    use prev_pdf::worker::{SearchEvent, Ticket};
+    let dir = tempfile::tempdir().unwrap();
+    let (handle, _, _) = open_handle(&dir, "shared.pdf", &two_page_form());
+    let pages = |word: &str| {
+        let events = block_on(
+            handle
+                .search(word.into(), Ticket::new())
+                .collect::<Vec<_>>(),
+        );
+        assert!(matches!(events.last(), Some(SearchEvent::Finished)));
+        events
+            .into_iter()
+            .filter_map(|event| match event {
+                SearchEvent::Matches { page, .. } => Some(page),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    set_field(&handle, 0, "name", "Zebra");
+    assert_eq!(pages("Zebra"), [0, 1]);
+    set_field(&handle, 1, "name", "Gazelle");
+    assert!(pages("Zebra").is_empty());
+    assert_eq!(pages("Gazelle"), [0, 1]);
+}
+
+#[test]
 fn a_field_also_on_a_kept_page_stays_and_one_only_on_the_deleted_page_goes() {
     let dir = tempfile::tempdir().unwrap();
     let (handle, _, path) = open_handle(&dir, "Form.pdf", &two_page_form());

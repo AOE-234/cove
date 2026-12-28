@@ -18,7 +18,7 @@ use iced::mouse::{self, Cursor};
 use iced::widget::text::LineHeight;
 use iced::{
     Background, Border, Color, Element, Event, Fill, Font, Length, Pixels, Point, Rectangle, Size,
-    Theme, Vector, keyboard,
+    Theme, Vector, keyboard, window,
 };
 
 use super::button::Size as Height;
@@ -60,6 +60,7 @@ pub struct Dropdown<Message> {
     /// Whether the menu is open, kept by the app, and the message asking
     /// to open or close it; the drop-down keeps it itself without.
     open: Option<(bool, OnToggle<Message>)>,
+    top_room: f32,
 }
 
 type OnToggle<Message> = std::sync::Arc<dyn Fn(bool) -> Message + Send + Sync>;
@@ -92,6 +93,7 @@ where
         text: None,
         detail: None,
         open: None,
+        top_room: 0.0,
     }
 }
 
@@ -107,6 +109,7 @@ pub fn menu<Message>(label: impl Into<String>, entries: Vec<Entry<Message>>) -> 
         text: None,
         detail: None,
         open: None,
+        top_room: 0.0,
     }
 }
 
@@ -139,6 +142,13 @@ impl<Message> Dropdown<Message> {
         on_toggle: impl Fn(bool) -> Message + Send + Sync + 'static,
     ) -> Self {
         self.open = Some((open, std::sync::Arc::new(on_toggle)));
+        self
+    }
+
+    /// The room to keep free at the top of the window, such as for its
+    /// title bar: a menu opening upward stops short of it.
+    pub fn top_room(mut self, room: f32) -> Self {
+        self.top_room = room;
         self
     }
 
@@ -177,6 +187,7 @@ impl<'a, Message: Clone + 'a> From<Dropdown<Message>> for Element<'a, Message> {
             natural,
             detail: dropdown.detail,
             open: dropdown.open,
+            top_room: dropdown.top_room,
             menu,
         })
     }
@@ -225,6 +236,7 @@ struct DropdownWidget<'a, Message> {
     natural: f32,
     detail: Option<String>,
     open: Option<(bool, OnToggle<Message>)>,
+    top_room: f32,
     menu: Element<'a, Pick<Message>>,
 }
 
@@ -561,6 +573,7 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer>
             on_toggle,
             natural: self.natural,
             anchor: bounds + translation,
+            top_room: self.top_room,
         })))
     }
 }

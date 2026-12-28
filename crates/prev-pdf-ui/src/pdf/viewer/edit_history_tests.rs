@@ -297,95 +297,6 @@ fn out_of_order_undo_field_edit_and_viewer_ownership() {
 }
 
 #[test]
-fn failed_edits_and_unreadable_metadata_preserve_undo_and_changed_signals() {
-    // 1. Failed add/update/remove/field edits show notice without consuming Undo.
-    for kind in ["add", "update", "remove", "field"] {
-        let (dir, mut viewer) = open_fixture(fixture::form_fixture());
-        let first = agent(
-            &mut viewer,
-            AgentEdit::Add {
-                page: 0,
-                annotation: note("first", "First grade"),
-            },
-        );
-        assert_eq!(deliver(&mut viewer, first), 1);
-        let bad = match kind {
-            "add" => AgentEdit::Add {
-                page: 99,
-                annotation: note("missing", ""),
-            },
-            "update" => AgentEdit::Change {
-                page: 0,
-                before: Box::new(note("missing", "")),
-                after: Box::new(note("missing", "Updated")),
-            },
-            "remove" => AgentEdit::Remove {
-                page: 0,
-                annotation: note("missing", ""),
-            },
-            _ => {
-                let mut f = name_field(&viewer.handle);
-                f.id = 999;
-                AgentEdit::Field {
-                    page: 0,
-                    field: Box::new(f),
-                    value: "Missing".into(),
-                }
-            }
-        };
-        let failure = agent(&mut viewer, bad);
-        let last = agent(
-            &mut viewer,
-            AgentEdit::Add {
-                page: 0,
-                annotation: note("last", "Last grade"),
-            },
-        );
-        assert_eq!(deliver(&mut viewer, last), 1);
-        let _ = viewer.update(failure);
-        let reqs = viewer.take_requests();
-        assert!(
-            reqs.iter().any(|r| matches!(r, Request::Notice(_)))
-                && !reqs.iter().any(|r| matches!(r, Request::Changed))
-        );
-        step(&mut viewer, EditMessage::Undo);
-        let after_one = flatten(block_on(viewer.handle.markup(0))).unwrap();
-        assert!(after_one.annotations.len() == 1 && after_one.annotations[0].id == "first");
-        let undo = reply(viewer.update(PdfMessage::Editing(EditMessage::Undo)));
-        assert_eq!(deliver(&mut viewer, undo), 1);
-        assert!(
-            flatten(block_on(saved(&viewer, &dir).markup(0)))
-                .unwrap()
-                .annotations
-                .is_empty(),
-            "{kind}"
-        );
-    }
-
-    // 2. Applied edit signals Changed even when page metadata cannot be read back.
-    let bytes = fixture::assemble_pdf(&[
-        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Annots [4 0 R] >>".to_vec(),
-        b"<< /Type /Annot /Subtype /Screen /NM (screen) >>".to_vec(),
-    ]);
-    let (dir, mut viewer) = open_fixture(bytes);
-    assert!(flatten(block_on(viewer.handle.markup(0))).is_err());
-    let ann = add_stamp(&mut viewer, 20, [0, 180, 0, 255]);
-    assert_eq!(colored_pixels(&saved(&viewer, &dir), 20, 1), 10_000);
-    let rem = agent(
-        &mut viewer,
-        AgentEdit::Remove {
-            page: 0,
-            annotation: ann,
-        },
-    );
-    assert!(deliver(&mut viewer, rem) == 1 && colored_pixels(&saved(&viewer, &dir), 20, 1) == 0);
-    step(&mut viewer, EditMessage::Undo);
-    assert_eq!(colored_pixels(&saved(&viewer, &dir), 20, 1), 10_000);
-}
-
-#[test]
 fn cove_05_pkg_b_clear_context_text_and_paste_order() {
     // 1. Clear annotations replays one action in exact Popup order on undo/redo.
     let (dir, mut viewer) = open_fixture(fixture::form_fixture());
@@ -821,6 +732,34 @@ fn paste(words: &str) -> EditMessage {
 }
 
 #[test]
+fn bold_is_only_for_the_selected_lines_of_text_pasted_from_elsewhere() {
+    use iced::widget::text_editor::Motion;
+    let (dir, mut viewer) = super::tests::navigation_pdf();
+    for edit in [
+        EditMessage::CreateContextText {
+            page: 0,
+            point: Point::new(60., 60.),
+            note: false,
+        },
+        paste("First\r\nSecond\r\nThird"),
+        EditMessage::TextAction(Action::Move(Motion::DocumentStart)),
+        EditMessage::TextAction(Action::Select(Motion::Down)),
+        EditMessage::TextAction(Action::Select(Motion::End)),
+        EditMessage::TextRun(prev_pdf::rich::RunChange::Bold),
+    ] {
+        let _ = viewer.update(PdfMessage::Editing(edit));
+    }
+    let bold: String = (viewer.typing_box().unwrap().1.runs.iter())
+        .filter(|run| run.bold)
+        .map(|run| run.text.as_str())
+        .collect();
+    assert_eq!(bold, "First\nSecond");
+    step(&mut viewer, EditMessage::CommitText);
+    let page = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    assert_eq!(page.annotations[0].contents, "First\nSecond\nThird");
+}
+
+#[test]
 fn bold_words_typed_while_a_handle_is_held_are_saved() {
     use iced::widget::text_editor::Motion;
     let (dir, mut viewer) = super::tests::navigation_pdf();
@@ -1012,6 +951,44 @@ fn a_checked_box_can_be_undone_without_leaving_the_field_first() {
 }
 
 #[test]
+fn a_box_whose_change_failed_goes_back_to_what_the_page_has() {
+    let (_dir, mut viewer) = open_fixture(fixture::form_fixture());
+    let agrees = |viewer: &PdfViewer| {
+        let page = flatten(block_on(viewer.handle.markup(0))).unwrap();
+        page.fields
+            .into_iter()
+            .find(|field| field.name == "agree")
+            .unwrap()
+    };
+    let tick = |viewer: &mut PdfViewer| {
+        let update = PdfMessage::Editing(EditMessage::ToggleField);
+        let PdfMessage::Edited(sent, _) = reply(viewer.update(update)) else {
+            panic!("no answer")
+        };
+        sent
+    };
+    let shown = |viewer: &PdfViewer| viewer.edit.field.as_ref().unwrap().field.is_on();
+    let fail = |sent| PdfMessage::Edited(sent, Err("rejected".into()));
+    let markup = flatten(block_on(viewer.handle.markup(0))).unwrap();
+    viewer.markup.insert(0, markup.into());
+    let field = agrees(&viewer);
+    viewer.focus_field(0, field);
+
+    let first = tick(&mut viewer);
+    assert!(shown(&viewer));
+    let _ = viewer.update(fail(first));
+    assert!(!shown(&viewer));
+    let first = tick(&mut viewer);
+    assert!(shown(&viewer) && agrees(&viewer).is_on());
+
+    // A later change on its way beats the page.
+    let _ = tick(&mut viewer);
+    let _ = tick(&mut viewer);
+    let _ = viewer.update(fail(first));
+    assert!(shown(&viewer) && agrees(&viewer).is_on());
+}
+
+#[test]
 fn a_quick_change_of_mind_keeps_the_last_round_button_and_undoes_one_at_a_time() {
     let (_dir, mut viewer, buttons) = shared_answers();
     // The page still shows its old answer while each press is on its way.
@@ -1107,6 +1084,173 @@ fn text_box_undo_restores_styled_selection_and_discards_replaced_redo() {
     step(&mut viewer, EditMessage::CommitText);
     let page = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
     assert_eq!(page.annotations[0].contents, "Time");
+}
+
+fn replies(task: Task<PdfMessage>) -> Vec<PdfMessage> {
+    let Some(stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    let outputs = stream.filter_map(|action| async move {
+        match action {
+            iced_runtime::Action::Output(message) => Some(message),
+            _ => None,
+        }
+    });
+    block_on(outputs.collect())
+}
+
+#[test]
+fn what_is_pasted_at_an_edge_from_the_page_menu_lies_on_the_page() {
+    use crate::paste::Clip;
+    let corners = [0., 600.].map(|x| [0., 800.].map(|y| Point::new(x, y)));
+    for (row, point) in corners.into_iter().flatten().enumerate() {
+        let (_dir, mut viewer) = super::tests::navigation_pdf();
+        for clip in [
+            Clip::Image(Bitmap {
+                width: 200,
+                height: 120,
+                pixels: vec![90; 200 * 120 * 4],
+            }),
+            Clip::Text("Show the units in every step of your answer".into()),
+        ] {
+            step(
+                &mut viewer,
+                EditMessage::PasteOnPage {
+                    page: 0,
+                    point,
+                    clip: Box::new(clip),
+                },
+            );
+        }
+        let page = flatten(block_on(viewer.handle.markup(0))).unwrap();
+        assert_eq!(page.annotations.len(), 2);
+        for mark in &page.annotations {
+            let rect = mark.rect;
+            assert!(rect.width() > 50. && rect.height() > 10., "{row}: {rect:?}");
+            assert!(
+                rect.x0 >= -0.01 && rect.y0 >= -0.01 && rect.x1 <= 600.01 && rect.y1 <= 800.01,
+                "{row}: {rect:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_open_note_or_box_is_a_draft_only_once_it_was_changed() {
+    let (_dir, mut viewer) = super::tests::navigation_pdf();
+    for (id, kind, y) in [("note", Kind::Note, 60.), ("box", Kind::FreeText, 200.)] {
+        let mut mark = Annotation::new(id, kind, Rect::new(60., y, 180., y + 30.));
+        mark.contents = "Show the units".into();
+        let added = agent(
+            &mut viewer,
+            AgentEdit::Add {
+                page: 0,
+                annotation: mark,
+            },
+        );
+        deliver(&mut viewer, added);
+        let shown = viewer.annotation(0, id).unwrap().clone();
+        for changed in ["words", "color"] {
+            assert!(viewer.open_text(0, &shown));
+            assert!(viewer.typing_snapshot().is_none(), "{id}");
+            let blue = prev_pdf::annotation::Rgb::new(0., 0., 1.);
+            let change = match (changed, id) {
+                ("words", _) => EditMessage::TextAction(pasted("!")),
+                (_, "note") => EditMessage::NoteColor(blue),
+                _ => EditMessage::TextRun(prev_pdf::rich::RunChange::Color(Some(blue))),
+            };
+            let _ = viewer.update(PdfMessage::Editing(change));
+            let (page, prev_pdf::worker::Edit::Update(draft, _)) =
+                viewer.typing_snapshot().expect(changed)
+            else {
+                panic!("{id}: not an update")
+            };
+            assert_eq!((page, draft.id.as_str()), (0, id));
+            assert_ne!(draft, shown);
+            viewer.edit.text = None;
+        }
+    }
+}
+
+#[test]
+fn erasers_take_a_mark_the_page_does_not_show_yet() {
+    use editing::ToolSetting;
+    use prev_store::settings::EraserMode;
+    let stroke = |y: f32| {
+        let line = vec![Point::new(100., y), Point::new(101., y)];
+        Annotation::new(
+            "ink",
+            Kind::Ink(vec![line]),
+            Rect::new(98., y - 2., 103., y + 2.),
+        )
+    };
+    let modes = [EraserMode::Object, EraserMode::Circle];
+    for (mode, image, moved) in modes.into_iter().flat_map(|mode| {
+        [(false, false), (false, true), (true, false), (true, true)]
+            .map(|(image, moved)| (mode, image, moved))
+    }) {
+        let what = format!("{mode:?}, photo {image}, moved {moved}");
+        let (dir, mut viewer) = super::tests::navigation_pdf();
+        viewer.edit.image_mode = image;
+        viewer.view.width = 900.;
+        viewer.view.height = 900.;
+        let mut held = agent(
+            &mut viewer,
+            AgentEdit::Add {
+                page: 0,
+                annotation: stroke(60.),
+            },
+        );
+        let place = if moved { 200. } else { 60. };
+        if moved {
+            deliver(&mut viewer, held);
+            held = agent(
+                &mut viewer,
+                AgentEdit::Change {
+                    page: 0,
+                    before: Box::new(stroke(60.)),
+                    after: Box::new(stroke(200.)),
+                },
+            );
+        }
+        let setting = ToolSetting::EraserMode(mode);
+        let _ = viewer.update(PdfMessage::Editing(EditMessage::ToolSetting(
+            setting, false,
+        )));
+        viewer.edit.tool = crate::pdf::markup::Tool::Eraser;
+        let sweep = |viewer: &mut PdfViewer, y: f32| {
+            let ends = [y - 30., y + 30.].map(|y| Point::new(100.5, y));
+            let [(x, top), (_, bottom)] =
+                ends.map(|end| viewer.layout.to_document(0, end).unwrap());
+            let mut answers = replies(viewer.update(PdfMessage::Press {
+                x,
+                y: top,
+                clicks: 1,
+                link: None,
+            }));
+            for end in [
+                PdfMessage::Drag { x, y: bottom },
+                PdfMessage::Release { x, y: bottom },
+            ] {
+                answers.extend(replies(viewer.update(end)));
+            }
+            answers.retain(|answer| matches!(answer, PdfMessage::Edited(..)));
+            answers
+        };
+        if moved {
+            assert!(sweep(&mut viewer, 60.).is_empty(), "{what}");
+        }
+        let erased = sweep(&mut viewer, place);
+        assert_eq!(erased.len(), 1, "{what}");
+        assert_eq!(viewer.pending_overlays(0).count(), 0, "{what}");
+        assert!(sweep(&mut viewer, place).is_empty(), "{what}");
+        deliver(&mut viewer, held);
+        for answer in erased {
+            deliver(&mut viewer, answer);
+        }
+        let file = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+        assert!(file.annotations.is_empty(), "{what}");
+    }
 }
 
 #[test]

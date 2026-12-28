@@ -252,8 +252,7 @@ fn ui_invariant_photo_link_and_repeated_document_divider_behavior() {
         app.deliver(vec![Message::Choose(ticket, paired::Choice::Again)]);
         finish(&mut app);
         assert!(
-            app.prev.menu_state().enabled_for("swap-sides")
-                && label_bounds(&mut app, "×").is_none()
+            app.prev.menu_state().enabled_for("swap-sides") && close_signs(&mut app).is_empty()
         );
         assert_eq!(app.prev.menu_state().reading.pane, Second);
         app.deliver(vec![match i {
@@ -267,9 +266,7 @@ fn ui_invariant_photo_link_and_repeated_document_divider_behavior() {
         finish(&mut app);
         assert!(label_bounds(&mut app, "Swap Panes").is_some());
         dispatch_real_escape(&mut app);
-        assert!(
-            label_bounds(&mut app, "Swap Panes").is_none() && label_bounds(&mut app, "×").is_none()
-        );
+        assert!(label_bounds(&mut app, "Swap Panes").is_none() && close_signs(&mut app).is_empty());
         assert_eq!(app.prev.menu_state().reading.pane, First);
         click_split(&mut app);
         assert!(

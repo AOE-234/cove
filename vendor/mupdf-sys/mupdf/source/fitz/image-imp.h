@@ -43,6 +43,10 @@ void fz_load_bmp_info(fz_context *ctx, const unsigned char *data, size_t size, i
 void fz_load_pnm_info(fz_context *ctx, const unsigned char *data, size_t size, int *w, int *h, int *xres, int *yres, fz_colorspace **cspace);
 void fz_load_jbig2_info(fz_context *ctx, const unsigned char *data, size_t size, int *w, int *h, int *xres, int *yres, fz_colorspace **cspace);
 
+/* Cove: the most memory that decoding one picture may take, by its size in the
+ * file. */
+size_t fz_picture_budget(size_t stored);
+
 /*
  * The defcs parameter is used as a default colorspace if the image doesn't
  * have one (this is used to apply a colorspace defined in the PDF for the

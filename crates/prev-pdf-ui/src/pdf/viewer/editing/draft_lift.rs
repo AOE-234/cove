@@ -1,5 +1,21 @@
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
+impl Lift {
+    /// Whether images at `scale` are still wanted.
+    pub(super) fn awaits(&self, scale: f32) -> bool {
+        self.images.is_none() && self.scale == scale
+            || self.sharper.is_some_and(|(wanted, _)| wanted == scale)
+    }
+
+    /// The scale and area of images that came to replace these.
+    pub(super) fn take_sharper(&mut self, scale: f32) -> Option<(f32, Rect)> {
+        self.sharper.take_if(|(wanted, _)| *wanted == scale)
+    }
+}
+
 impl PdfViewer {
     /// Renders the page without `annotation`, and `annotation` alone, over
     /// its area at the current zoom.
@@ -7,23 +23,50 @@ impl PdfViewer {
         self.lift_inner(page, annotation, true)
     }
 
-    /// The page without the box being typed in, for behind its words.
+    /// The page without the box being typed in, for behind its words, drawn
+    /// anew once a zoom has come to rest.
     pub(in crate::pdf::viewer) fn typing_background(&mut self) -> Task<PdfMessage> {
         let Some(edit) = self.edit.text.as_ref() else {
             return Task::none();
         };
-        if self
-            .edit
-            .lift
-            .as_ref()
-            .is_none_or(|lift| lift.id != edit.annotation.id || lift.placed.is_some())
-            && edit.annotation.kind == Kind::FreeText
-            && let Some(original) = self.annotation(edit.page, &edit.annotation.id)
-            && !original.contents.is_empty()
+        let page = edit.page;
+        let Some(original) = self
+            .annotation(page, &edit.annotation.id)
+            .filter(|old| edit.annotation.kind == Kind::FreeText && !old.contents.is_empty())
+        else {
+            return Task::none();
+        };
+        let Some(lift) = (self.edit.lift.as_ref())
+            .filter(|lift| lift.id == original.id && lift.placed.is_none())
+        else {
+            return self.lift_background_only(page, &original.clone());
+        };
+        let full = self.render_scale();
+        let area = markup::expand(lift.original, lift_margin(original));
+        let good = [full, within_pixels(full, area)];
+        if self.zooming.is_some() || (lift.sharper).is_some_and(|(scale, _)| good.contains(&scale))
         {
-            return self.lift_background_only(edit.page, &original.clone());
+            return Task::none();
+        }
+        if !good.contains(&lift.scale) {
+            return self.sharpen_lift(&original.clone(), area, good[1]);
+        }
+        if let Some(lift) = &mut self.edit.lift {
+            lift.sharper = None;
         }
         Task::none()
+    }
+
+    /// Asks for the background of the lifted text box anew, and keeps the one
+    /// it has until then: without any, the old words would show.
+    fn sharpen_lift(&mut self, original: &Annotation, area: Rect, scale: f32) -> Task<PdfMessage> {
+        let (pixels, area) = whole_pixels(area, scale);
+        let Some(lift) = &mut self.edit.lift else {
+            return Task::none();
+        };
+        lift.sharper = Some((scale, area));
+        let page = lift.page;
+        self.lift_images_of(page, original, scale, pixels, false)
     }
 
     /// Lightweight lift for Circle Eraser: renders ONLY the page background
@@ -43,6 +86,12 @@ impl PdfViewer {
         annotation: &Annotation,
         render_alone: bool,
     ) -> Task<PdfMessage> {
+        let mut area = markup::expand(annotation.rect, lift_margin(annotation));
+        let mut scale = self.render_scale();
+        if render_alone {
+            // Even large, it has to follow the pointer at once.
+            scale = within_pixels(scale, area);
+        }
         // The same annotation, unchanged, at the same zoom: its images are
         // still good.
         let text = annotation.kind == Kind::FreeText;
@@ -53,16 +102,19 @@ impl PdfViewer {
             && kept.id == annotation.id
             && kept.original == annotation.rect
             && kept.generation == self.generation(page)
-            && kept.scale == self.render_scale()
+            && (kept.scale == scale || !render_alone)
             && kept
                 .images
                 .as_ref()
                 .is_none_or(|(_, alone)| alone.is_some() || !render_alone)
         {
+            let sharp = kept.scale == scale;
             self.edit.lift = Some(kept);
-            return Task::none();
+            if sharp {
+                return Task::none();
+            }
+            return self.sharpen_lift(annotation, area, scale);
         }
-        let mut area = markup::expand(annotation.rect, lift_margin(annotation));
         // Words that scroll back into view must still be hidden.
         if !render_alone
             && !text
@@ -73,7 +125,6 @@ impl PdfViewer {
                 area = clipped;
             }
         }
-        let scale = self.render_scale();
         // Drawn exactly over the pixels it was rendered from, so the page
         // and the lifted annotation line up when the page takes over.
         let (pixels, area) = whole_pixels(area, scale);
@@ -84,6 +135,7 @@ impl PdfViewer {
             area,
             original: annotation.rect,
             scale,
+            sharper: None,
             images: None,
             uploaded: None,
             placed: None,
@@ -94,6 +146,17 @@ impl PdfViewer {
             circle: None,
             source: None,
         });
+        self.lift_images_of(page, annotation, scale, pixels, render_alone)
+    }
+
+    fn lift_images_of(
+        &self,
+        page: usize,
+        annotation: &Annotation,
+        scale: f32,
+        pixels: PixelRect,
+        render_alone: bool,
+    ) -> Task<PdfMessage> {
         let receiver = self.handle.lift(page, annotation.id.clone());
         let pool = std::sync::Arc::clone(&self.pool);
         let id = annotation.id.clone();
@@ -116,7 +179,7 @@ impl PdfViewer {
                     Some((handle(without), None, Source(lifted.without)))
                 }
             },
-            move |images| PdfMessage::Editing(EditMessage::Lifted(id, images)),
+            move |images| PdfMessage::Editing(EditMessage::Lifted(id, scale, images)),
         )
     }
 
@@ -187,6 +250,7 @@ impl PdfViewer {
     /// a stamp, which would add an image to the document at every step.
     fn draft_loupe(
         &self,
+        page: usize,
         shaped: Annotation,
         source: Arc<dyn PageDisplay>,
         scale: f32,
@@ -215,6 +279,7 @@ impl PdfViewer {
             top + pixels.height as f32 / scale,
         );
         let border = LOUPE_BORDER_WIDTH * scale;
+        let source = paper::with_images(source, self.image_edits(page));
         let receiver = self
             .pool
             .render(source, magnified, pixels, 1, Ticket::new());
@@ -280,7 +345,8 @@ impl PdfViewer {
                 return Task::none();
             };
             lift.drafting = true;
-            return self.draft_loupe(shaped, source, scale);
+            let page = lift.page;
+            return self.draft_loupe(page, shaped, source, scale);
         }
         lift.drafting = true;
         let fresh = !lift.drafted;
@@ -415,13 +481,33 @@ impl PdfViewer {
         &mut self,
         page: usize,
         annotation: Annotation,
-        before: Option<Annotation>,
+        mut before: Option<Annotation>,
         source: Option<Arc<dyn PageDisplay>>,
     ) -> Task<PdfMessage> {
+        let ticket = Ticket::new();
+        if let Some(before) = &mut before {
+            // Moved again before the last picture came: that one is given up.
+            if let Some((older, in_file)) = self.edit.loupes.remove(&annotation.id) {
+                older.cancel();
+                *before = in_file;
+            }
+            let owed = (ticket.clone(), before.clone());
+            self.edit.loupes.insert(annotation.id.clone(), owed);
+        }
+        let mut render = LoupeRender {
+            ticket,
+            _arrival: self.edit.history.arrival(),
+            page,
+            annotation,
+            before,
+            image: None,
+        };
         let Some(display) = source.or_else(|| self.displays.get(&page).cloned()) else {
+            self.loupe_missed(render);
             return Task::none();
         };
-        let rect = annotation.rect;
+        let display = paper::with_images(display, self.image_edits(page));
+        let rect = render.annotation.rect;
         let center = rect.center();
         let (width, height) = (rect.width() / LOUPE_ZOOM, rect.height() / LOUPE_ZOOM);
         let scale = LOUPE_RESOLUTION * LOUPE_ZOOM;
@@ -436,14 +522,44 @@ impl PdfViewer {
             .pool
             .render_portable(display, scale, area, 2, Ticket::new());
         self.current(receiver, move |result| {
-            PdfMessage::Editing(EditMessage::LoupeRendered(Box::new(LoupeRender {
-                page,
-                annotation: annotation.clone(),
-                before: before.clone(),
-                image: result.ok().and_then(Result::ok).map(Arc::new),
-            })))
+            render.image = result.ok().and_then(Result::ok).map(Arc::new);
+            PdfMessage::Editing(EditMessage::LoupeRendered(Box::new(render)))
         })
     }
+
+    /// Whether `render` is the latest for its magnifier, which then waits no
+    /// more.
+    pub(super) fn loupe_due(&mut self, render: &LoupeRender) -> bool {
+        let due = !render.ticket.is_cancelled();
+        if due {
+            self.edit.loupes.remove(&render.annotation.id);
+        }
+        due
+    }
+
+    /// The magnifier goes back to how the file has it, wherever its page is
+    /// by now, and a notice says so.
+    pub(in crate::pdf::viewer) fn loupe_missed(&mut self, render: LoupeRender) {
+        if !self.loupe_due(&render) {
+            return;
+        }
+        let id = &render.annotation.id;
+        if let Some(before) = render.before
+            && let Some(shown) = (self.markup.values_mut())
+                .flat_map(|markup| &mut markup.annotations)
+                .find(|shown| shown.id == *id)
+        {
+            *shown = before;
+        }
+        self.edit.lift.take_if(|lift| lift.id == *id);
+        self.requests
+            .push(Request::Notice(crate::fl!("markup-loupe-failed")));
+    }
+}
+
+/// `scale`, or less where `area` would make a picture of more than 256 MB.
+pub(super) fn within_pixels(scale: f32, area: Rect) -> f32 {
+    scale.min((64e6 / (area.width() * area.height())).sqrt())
 }
 
 /// The whole pixels that hold `area` at `scale`, and where they lie.

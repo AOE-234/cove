@@ -67,11 +67,6 @@ pub(crate) fn follow(list: &DisplayList, id: ImageId, by: Follow) -> Option<Imag
 pub(crate) fn whole_figure(list: &DisplayList, id: Option<ImageId>) -> Result<Vec<ImageId>> {
     let sources = sources(list)?;
     let mut chosen: Vec<ImageId> = Vec::new();
-    let mut add = |id: ImageId| {
-        if !chosen.iter().any(|c| c.matches(id)) {
-            chosen.push(id);
-        }
-    };
     let plain: Vec<ImageId> = (sources.iter())
         .filter(|s| s.id.kind == ImageUse::Picture && s.image.mask().is_none())
         .map(|s| s.id)
@@ -86,11 +81,17 @@ pub(crate) fn whole_figure(list: &DisplayList, id: Option<ImageId>) -> Result<Ve
             }
             _ => {}
         }
-        for part in restored::joined(&plain, source.id) {
-            add(part);
-        }
-        for &mask in &source.masks {
-            add(mask);
+        // The first strip of a scan brings all the others.
+        let mut found = if chosen.iter().any(|c| c.matches(source.id)) {
+            Vec::new()
+        } else {
+            restored::joined(&plain, source.id)
+        };
+        found.extend(&source.masks);
+        for id in found {
+            if !chosen.iter().any(|c| c.matches(id)) {
+                chosen.push(id);
+            }
         }
     }
     Ok(chosen)

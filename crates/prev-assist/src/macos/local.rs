@@ -2,7 +2,7 @@
 //! argument encoding, image placement, and the end of a stream.
 use super::*;
 use std::collections::BTreeMap;
-use stream::{Pending, finish_pending, invalid};
+use stream::{Cut, Pending, finish_pending, invalid};
 
 fn user_with_images(text: &str, images: &[&str], ollama: bool) -> Value {
     if images.is_empty() {
@@ -135,6 +135,7 @@ pub(super) fn ollama(v: &Value, r: &mut Reply, emit: &dyn Fn(Event)) -> Result<(
     }
     if v["done"] == true {
         r.done = true;
+        r.cut = (v["done_reason"] == "length").then_some(Cut::Length);
         r.usage.merge(
             v["prompt_eval_count"].as_u64(),
             None,
@@ -199,8 +200,11 @@ impl Calls {
             }
         }
         if choice["finish_reason"].is_string() || (!streaming && choice["message"].is_object()) {
-            if choice["finish_reason"] == "length" && !self.0.is_empty() {
-                return Err(invalid());
+            if choice["finish_reason"] == "length" {
+                if !self.0.is_empty() {
+                    return Err(Cut::Length.problem());
+                }
+                r.cut = Some(Cut::Length);
             }
             r.done = true;
         }

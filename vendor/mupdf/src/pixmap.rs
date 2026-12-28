@@ -78,6 +78,30 @@ impl Pixmap {
         unsafe { (*self.inner).n }
     }
 
+    /// Whether its numbers are those of a spot color or Lab, which a picture that
+    /// MuPDF adds to a PDF cannot have.
+    pub fn has_spot_or_lab_colors(&self) -> bool {
+        // SAFETY: a pixmap's color space is valid or null, which has no kind.
+        let kind = unsafe { fz_colorspace_type(context(), (*self.inner).colorspace) };
+        kind == FZ_COLORSPACE_SEPARATION || kind == FZ_COLORSPACE_LAB
+    }
+
+    /// What MuPDF calls the color space, empty without one.
+    pub fn color_space_name(&self) -> String {
+        // SAFETY: a pixmap's color space is valid or null, and so is its name.
+        unsafe {
+            let space = (*self.inner).colorspace;
+            if space.is_null() {
+                return String::new();
+            }
+            let name = fz_colorspace_name(context(), space);
+            if name.is_null() {
+                return String::new();
+            }
+            std::ffi::CStr::from_ptr(name).to_string_lossy().into_owned()
+        }
+    }
+
     /// Indicates whether the pixmap contains transparency information.
     pub fn alpha(&self) -> bool {
         unsafe { (*self.inner).alpha > 0 }

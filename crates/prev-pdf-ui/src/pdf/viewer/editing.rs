@@ -8,9 +8,11 @@ mod forms;
 mod history_updates;
 mod pointer;
 mod text_field;
+mod text_marks;
 mod transfer;
 mod types;
 
+pub(in crate::pdf) use text_marks::PAGES_CHANGING;
 pub use types::{AgentEdit, EditMessage, StyleChange};
 
 use std::collections::HashMap;
@@ -59,7 +61,7 @@ const CLICK_DISTANCE: f32 = 3.0;
 /// moves it: the wobble of a click (a trackpad press moves a point or two)
 /// opens or selects the mark instead of nudging it. As far as a tab or a
 /// toolbar item must go before it lifts.
-const MOVE_SLOP: f32 = 4.0;
+pub(in crate::pdf) const MOVE_SLOP: f32 = 4.0;
 
 /// A FreeText box or note whose text is being typed.
 pub struct TextEdit {
@@ -223,6 +225,16 @@ pub(in crate::pdf) struct OpenText {
     clean: Option<String>,
 }
 
+/// A mark as last sent to a page that does not show the edit yet.
+#[derive(Clone)]
+pub(super) struct SentMark {
+    pub page: usize,
+    pub order: u64,
+    pub id: String,
+    /// None once the mark was taken off the page.
+    pub mark: Option<Annotation>,
+}
+
 pub struct Editing {
     pub tool: Tool,
     /// Style for new shapes and lines.
@@ -237,11 +249,14 @@ pub struct Editing {
     pen_color_chosen: bool,
     pub(crate) image_mode: bool,
     pub selected: Option<(usize, String)>,
+    answered_selection: Option<(u64, (usize, String))>,
+    previewed: Option<ToolSetting>,
     pub(super) drag: Option<Drag>,
     circle: Option<CircleSwipe>,
-    /// An annotation may still have its previous geometry in the page
-    /// snapshot while an edit is waiting for acknowledgement.
+    /// The page can still show the previous geometry until acknowledgement.
     pending_annotations: HashMap<u64, (usize, String)>,
+    /// Use the latest sent mark until the page acknowledges its edit number.
+    pub(super) sent_marks: Vec<SentMark>,
     /// Pages whose accepted edit deferred tile/thumbnail refresh while a
     /// subsequent edit for the same page was still in flight, so even if the
     /// later edit fails or arrives stale, the accepted edit still refreshes.
@@ -258,6 +273,9 @@ pub struct Editing {
     pending_fields: HashMap<i32, (u64, String)>,
     /// The page and field left last, where Tab carries on.
     pub(super) last_field: Option<(usize, i32)>,
+    /// The page beside was pressed after this one, or this one was only
+    /// brought into use, so Tab opens no field that nobody chose.
+    pub(in crate::pdf) nothing_chosen: bool,
     pub(in crate::pdf) field_content: text_editor::Content,
     pub(in crate::pdf) field_size: f32,
     pub(in crate::pdf) choice_open: bool,
@@ -270,6 +288,9 @@ pub struct Editing {
     /// The images of the annotation last clicked without moving it, kept
     /// so dragging it next starts with them ready.
     lift_kept: Option<Lift>,
+    /// Magnifiers moved whose pictures are being drawn, and each as the file
+    /// has it.
+    loupes: HashMap<String, (Ticket, Annotation)>,
 }
 
 /// A picture and where on the page it goes.
@@ -292,6 +313,9 @@ pub struct Lift {
     original: Rect,
     /// Device pixels per point the images were rendered at.
     scale: f32,
+    /// The scale and area of images on their way to take the place of these,
+    /// which stay until then.
+    sharper: Option<(f32, Rect)>,
     pub images: Option<(ImageHandle, Option<ImageHandle>)>,
     /// Keeps the images on the GPU while they are shown.
     uploaded: Option<(Allocation, Option<Allocation>)>,
@@ -444,6 +468,9 @@ impl Default for Editing {
             drag: None,
             circle: None,
             pending_annotations: HashMap::new(),
+            sent_marks: Vec::new(),
+            answered_selection: None,
+            previewed: None,
             deferred_refresh_pages: std::collections::HashSet::new(),
             last_paint: None,
             preview_tiles: None,
@@ -454,6 +481,7 @@ impl Default for Editing {
             field: None,
             pending_fields: HashMap::new(),
             last_field: None,
+            nothing_chosen: false,
             field_content: text_editor::Content::new(),
             field_size: 0.,
             choice_open: false,
@@ -461,6 +489,7 @@ impl Default for Editing {
             area: None,
             lift: None,
             lift_kept: None,
+            loupes: HashMap::new(),
         }
     }
 }
@@ -468,6 +497,8 @@ impl Default for Editing {
 /// A loupe's magnified image, ready to add or replace.
 #[derive(Debug, Clone)]
 pub struct LoupeRender {
+    ticket: Ticket,
+    _arrival: crate::pdf::arrivals::Arrival,
     page: usize,
     annotation: Annotation,
     before: Option<Annotation>,
@@ -486,10 +517,13 @@ pub struct Sent {
     /// An undo or redo acts on a change that already happened.
     replay: Option<Replay>,
     select: Option<String>,
+    selected: Option<(usize, String)>,
     /// The page as seen when sending a single local edit. A later reply
     /// might include other changes (even a stamp with unchanged geometry).
     from_generation: Option<u32>,
     moved: Option<Rect>,
+    /// The owner of the form field it fills in.
+    field: Option<i32>,
     /// The edit's number, in the order edits were sent; 0 for none.
     order: u64,
 }
@@ -503,8 +537,10 @@ impl Sent {
             box_entries: Vec::new(),
             replay: None,
             select: None,
+            selected: viewer.edit.selected.clone(),
             from_generation: None,
             moved: None,
+            field: None,
             order: 0,
         }
     }

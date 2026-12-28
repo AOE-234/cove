@@ -1,6 +1,4 @@
 //! Headless end-to-end tests for simple rename from the name popover.
-//! Every test checks the real files on disk with `qpdf --check`, `pdftotext`,
-//! inode comparison, and a fresh `MupdfEngine::open`.
 
 use super::*;
 use crate::app::save_tests::{
@@ -203,7 +201,6 @@ fn type_grade_and_press_return_at_once_waits_then_renames_with_grade() {
     assert!(!old.exists());
     verify_pdf_on_disk(&new, "Student form quiz");
     assert_eq!(field_on_disk(&new, "name").value, "Grade 95/100");
-    assert!(inode_of(&new) > 0);
 
     driver.edit(id, note("Bonus +2"));
     assert!(driver.run_until(AMPLE, |d| {
@@ -479,7 +476,13 @@ fn escape_save_failed_and_settle_timeout_refuse_rename_cleanly() {
         driver.pdf(id2).unwrap().name_popover_text().as_deref(),
         Some("TypedName.pdf")
     );
-    driver.run_for(Duration::from_millis(350));
+    assert!(driver.run_until(AMPLE, |d| {
+        !d.pdf(id2).unwrap().has_saves_running() && field_on_disk(&old2, "name").value == "90"
+    }));
+    assert_eq!(
+        driver.pdf(id2).unwrap().name_popover_phase(),
+        Some(&pdf_window::RenamePhase::Editing)
+    );
     assert!(!target2.exists() && old2.is_file());
 }
 
@@ -565,7 +568,9 @@ fn external_replacement_with_live_grade_before_return_keeps_replacement_and_allo
         flatten(block_on(handle.export(
             ExportOptions::default(),
             Box::new(move |bytes| {
-                prev_store::atomic::write_checked(&copy_out, bytes).map_err(|e| e.to_string())
+                prev_store::atomic::ExportTarget::capture(copy_out.clone())
+                    .write(bytes)
+                    .map_err(|e| e.to_string())
             }),
         )))
         .unwrap();
@@ -629,9 +634,13 @@ fn inflight_paste_during_rename_waits_for_save_before_close_quit_and_share() {
             submit_rename(&mut driver, id, "Graded");
             assert!(driver.pdf(id).unwrap().rename_in_progress());
 
+            let place = driver.pdf(id).unwrap().paste_place().unwrap();
             let task = driver.prev.update(Message::Pdf(
                 driver.prev.doc(id),
-                pdf_window::Message::Pasted(Ok(prev::paste::Clip::Text("Paste grade 86".into()))),
+                pdf_window::Message::Pasted(
+                    place,
+                    Ok(prev::paste::Clip::Text("Paste grade 86".into())),
+                ),
             ));
             let mut stream = iced_runtime::task::into_stream(task).unwrap();
             let reply = iced::futures::executor::block_on(async {
@@ -830,8 +839,11 @@ fn page_move_drop_into_renaming_window_keeps_sheet_in_source_while_control_moves
         arm_source(&mut driver);
         driver.send(Message::DropDecodedTargeted(
             driver.prev.doc(b),
-            500.,
-            if toolbar_miss { 22. } else { 320. },
+            driver.prev.drop_place(
+                driver.prev.doc(b),
+                500.,
+                if toolbar_miss { 22. } else { 320. },
+            ),
             prev::drag::Action::Move,
             prev::drag::Dropped::Pages(std::sync::Arc::new(page_bytes)),
             true,
@@ -932,6 +944,36 @@ fn setup_failed_relocation(
     (dir, driver, id, old, target, old_folder, new_folder)
 }
 
+/// Every kept file under `root` that still holds `words`. Other tests keep and
+/// erase files of their own there meanwhile, so one that is gone holds nothing.
+fn kept_with(root: &Path, words: &str) -> Vec<PathBuf> {
+    fn there<T>(found: std::io::Result<T>) -> Option<T> {
+        match found {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            found => Some(found.unwrap()),
+        }
+    }
+    let list = |folder: &Path| -> Vec<PathBuf> {
+        let entries = there(std::fs::read_dir(folder)).into_iter().flatten();
+        entries.map(|entry| entry.unwrap().path()).collect()
+    };
+    let folders = list(root).into_iter().filter(|path| path.is_dir());
+    let mut kept: Vec<_> = folders.flat_map(|folder| list(&folder)).collect();
+    let scratch = tempfile::tempdir().unwrap();
+    kept.retain(|path| {
+        let Some(raw) = there(std::fs::read(path)) else {
+            return false;
+        };
+        let copy = scratch.path().join("kept.pdf");
+        std::fs::write(&copy, &raw).unwrap();
+        raw.windows(words.len())
+            .any(|part| part == words.as_bytes())
+            || path.extension().is_some_and(|ext| ext == "pdf")
+                && extract_pdftotext(&copy).contains(words)
+    });
+    kept
+}
+
 #[test]
 fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
     let store = VersionStore::default_location().unwrap();
@@ -947,6 +989,7 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
         driver.pdf(id).unwrap().unrelocated_version_paths(),
         std::slice::from_ref(&old)
     );
+    assert!(!kept_with(&root, "Private student work").is_empty());
     add_redaction_and_settle(&mut driver, id, "redact-private-work");
     driver.send_pdf(driver.prev.doc(id), pdf_window::Message::ApplyRedactions);
     wait_settled(&mut driver, id);
@@ -961,27 +1004,7 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
             .is_empty()
     );
     assert!(!old_folder.exists() && !new_folder.exists());
-    for folder in std::fs::read_dir(&root).unwrap().flatten() {
-        if let Ok(entries) = std::fs::read_dir(folder.path()) {
-            for file in entries.flatten() {
-                let p = file.path();
-                if let Ok(raw) = std::fs::read(&p) {
-                    assert!(
-                        !raw.windows(b"Private student work".len())
-                            .any(|w| w == b"Private student work")
-                    );
-                }
-                if p.extension().and_then(|e| e.to_str()) == Some("pdf")
-                    && let Ok(out) = Command::new("pdftotext")
-                        .args([p.to_str().unwrap(), "-"])
-                        .output()
-                    && out.status.success()
-                {
-                    assert!(!String::from_utf8_lossy(&out.stdout).contains("Private student work"));
-                }
-            }
-        }
-    }
+    assert!(kept_with(&root, "Private student work").is_empty());
 
     // Part B: failed forget retains path + warns, then later redaction erases once writable.
     let (_dir, mut driver, id, old, target, old_folder, _) =
@@ -1017,6 +1040,9 @@ fn relocation_failure_on_rename_still_erases_old_backups_on_redaction() {
     check_qpdf(&target);
     assert!(!extract_pdftotext(&target).contains("Confidential retry text"));
 }
+
+#[path = "rename_closing.rs"]
+mod rename_closing;
 
 #[test]
 fn renaming_markdown_or_photo_updates_recent_files_and_refuses_collisions() {

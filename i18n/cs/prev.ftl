@@ -227,7 +227,6 @@ pages-paste = { $count ->
     [many] Vložit { $count } stránky
    *[other] Vložit { $count } stránek
 }
-pages-crop = Oříznout podle výběru
 pages-select-all = Vybrat všechny stránky
 pages-delete = { $count ->
     [one] Smazat stránku
@@ -259,10 +258,10 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Starší verze se nepodařilo smazat: { $error }
 pages-redact-title = Použít začernění?
 pages-redact-body = { $count ->
-    [one] Text, obrázky a kresby pod značkou budou z dokumentu trvale odstraněny a značka se změní v černý obdélník. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
-    [few] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
-    [many] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
-   *[other] Text, obrázky a kresby pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
+    [one] Text, obrázky, kresby, anotace a pole formulářů pod značkou budou z dokumentu trvale odstraněny a značka se změní v černý obdélník. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
+    [few] Text, obrázky, kresby, anotace a pole formulářů pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
+    [many] Text, obrázky, kresby, anotace a pole formulářů pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
+   *[other] Text, obrázky, kresby, anotace a pole formulářů pod { $count } značkami budou z dokumentu trvale odstraněny a značky se změní v černé obdélníky. Tuto akci nelze vrátit zpět a starší verze tohoto souboru, které Cove uchovává, budou smazány.
 }
 pages-redact-apply = Použít
 
@@ -644,6 +643,7 @@ menu-zoom-to-fit = Přizpůsobit oknu
 menu-inspector = Zobrazit inspektor
 menu-slideshow = Prezentace
 menu-full-screen = Přejít do režimu celé obrazovky
+menu-exit-full-screen = Ukončit režim celé obrazovky
 menu-go = Přejít
 menu-next-page = Další stránka
 menu-previous-page = Předchozí stránka

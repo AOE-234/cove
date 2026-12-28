@@ -1,8 +1,8 @@
 //! Universal Color Picker popover and conic spectrum swatch slot.
 //!
 //! Shared across Settings ▸ Appearance ▸ Custom, PDF Pen / Highlight / Note /
-//! Shape / Text, and Photo markup. Offers a 240×150 saturation–brightness
-//! square, a 240×12 hue spectrum slider, native macOS `NSColorSampler`
+//! Shape / Text, and Photo markup. Offers a saturation–brightness
+//! square, a hue spectrum slider, native macOS `NSColorSampler`
 //! eyedropper, validated `#RRGGBB` hex input, recent custom colors, and a
 //! progressive-disclosure "Replace a Swatch…" flow.
 

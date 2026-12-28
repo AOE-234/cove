@@ -655,6 +655,18 @@
           op1 = cf2_cmdRESERVED_0;
       }
 
+      /* check for errors once per loop; */
+      /* Cove: before the skip below, so skipped commands count too */
+      if ( *error )
+        goto exit;
+
+      instructionLimit--;
+      if ( instructionLimit == 0 )
+      {
+        lastError = FT_THROW( Invalid_Glyph_Format );
+        goto exit;
+      }
+
       if ( font->isT1 )
       {
         if ( !initial_map_ready           &&
@@ -692,17 +704,6 @@
 
           large_int = FALSE;
         }
-      }
-
-      /* check for errors once per loop */
-      if ( *error )
-        goto exit;
-
-      instructionLimit--;
-      if ( instructionLimit == 0 )
-      {
-        lastError = FT_THROW( Invalid_Glyph_Format );
-        goto exit;
       }
 
       switch( op1 )

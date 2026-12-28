@@ -539,3 +539,29 @@ fn default_paper_and_pdf_layout_survive_a_reload_and_older_files_keep_today() {
         assert!(!read.open_in_tabs);
     }
 }
+
+#[test]
+fn settings_that_were_read_stay_when_the_file_cannot_be_completed() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let mode = |mode| {
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let (path, legacy) = (dir.path().join("prev.toml"), dir.path().join("old.toml"));
+    let chosen = dir.path().join("my versions");
+    let text = format!("open-in-tabs = false\nversions = {chosen:?}\n");
+    std::fs::write(&legacy, &text).unwrap();
+    for file in [&path, &legacy] {
+        std::fs::write(file, &text).unwrap();
+        if file == &legacy {
+            std::fs::remove_file(&path).unwrap();
+        }
+        mode(0o555);
+        let loaded = Settings::load_or_create(&path, Some(&legacy));
+        mode(0o755);
+        let loaded = loaded.unwrap();
+        assert!(!loaded.open_in_tabs);
+        assert_eq!(loaded.locations().versions, chosen);
+        assert_eq!(std::fs::read_to_string(file).unwrap(), text);
+    }
+}

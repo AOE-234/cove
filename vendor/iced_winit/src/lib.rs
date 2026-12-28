@@ -251,7 +251,10 @@ where
                 return;
             }
 
-            self.sender.start_send(event).expect("Send event");
+            if !send_event(&mut self.sender, event) {
+                event_loop.exit();
+                return;
+            }
 
             loop {
                 let poll = self.instance.as_mut().poll(&mut self.context);
@@ -639,6 +642,7 @@ async fn run_instance<P>(
                             continue;
                         };
                         if let Some(tick) = refresh {
+                            window.link_redraw = true;
                             prev_frame_timing::display_tick(
                                 id,
                                 tick.tick,
@@ -790,8 +794,11 @@ async fn run_instance<P>(
                             continue;
                         };
 
-                        if pass == Pass::Ordinary && window.raw.document_link_running() {
-                            continue;
+                        if pass == Pass::Ordinary {
+                            window.link_redraw = window.raw.document_link_running();
+                            if window.link_redraw {
+                                continue;
+                            }
                         }
                         if let Some(cache) = ui_caches.remove(&id) {
                             window.state.synchronize(&program, id, &window.raw);
@@ -1242,6 +1249,15 @@ async fn run_instance<P>(
                         }
                     }
                     event::Event::AboutToWait => {
+                        // AppKit drains pending scroll before this turn. A link can
+                        // expire without a final tick, even with no input left.
+                        for (_, window) in window_manager.iter_mut() {
+                            if take_link_redraw(&mut window.link_redraw, || {
+                                !window.raw.document_link_running()
+                            }) {
+                                window.raw.request_redraw();
+                            }
+                        }
                         if actions > 0 {
                             proxy.free_slots(actions);
                             actions = 0;
@@ -1323,6 +1339,8 @@ async fn run_instance<P>(
                                 }
                                 user_interface::State::Outdated => {
                                     uis_stale = true;
+                                    // The scope below can name other windows only.
+                                    window.raw.request_redraw();
                                 }
                             }
 
@@ -2096,4 +2114,32 @@ fn paced_redraw(
         }
         _ => request,
     }
+}
+
+fn send_event<T>(sender: &mut mpsc::UnboundedSender<T>, event: T) -> bool {
+    sender.start_send(event).is_ok()
+}
+
+fn take_link_redraw(owed: &mut bool, stopped: impl FnOnce() -> bool) -> bool {
+    if *owed && stopped() {
+        *owed = false;
+        true
+    } else {
+        false
+    }
+}
+
+#[test]
+fn a_closed_runner_rejects_the_next_event() {
+    let (mut sender, receiver) = mpsc::unbounded();
+    drop(receiver);
+    assert!(!send_event(&mut sender, ()));
+}
+
+#[test]
+fn a_stopped_display_link_owes_one_final_frame() {
+    let mut owed = true;
+    assert!(!take_link_redraw(&mut owed, || false));
+    assert!(take_link_redraw(&mut owed, || true));
+    assert!(!take_link_redraw(&mut owed, || true));
 }

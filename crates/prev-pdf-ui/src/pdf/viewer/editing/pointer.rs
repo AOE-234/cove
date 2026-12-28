@@ -2,21 +2,8 @@ use super::*;
 
 impl PdfViewer {
     /// Points per logical pixel at the current zoom.
-    pub(super) fn points_per_pixel(&self) -> f32 {
+    pub(in crate::pdf::viewer) fn points_per_pixel(&self) -> f32 {
         1.0 / layout::points_to_pixels(self.layout.zoom)
-    }
-
-    pub fn annotation(&self, page: usize, id: &str) -> Option<&Annotation> {
-        self.markup
-            .get(&page)?
-            .annotations
-            .iter()
-            .find(|annotation| annotation.id == id)
-    }
-
-    pub fn selected_annotation(&self) -> Option<(usize, &Annotation)> {
-        let (page, id) = self.edit.selected.as_ref()?;
-        Some((*page, self.annotation(*page, id)?))
     }
 
     /// Whether the annotation being pressed on has moved far enough to
@@ -240,7 +227,7 @@ impl PdfViewer {
         )
     }
 
-    fn field_at(&self, page: usize, point: Point) -> Option<&Field> {
+    pub(in crate::pdf::viewer) fn field_at(&self, page: usize, point: Point) -> Option<&Field> {
         self.markup
             .get(&page)?
             .fields
@@ -248,21 +235,35 @@ impl PdfViewer {
             .find(|field| field.rect.contains(point) && field.fillable())
     }
 
-    pub(in crate::pdf::viewer) fn pending_erase(&self, page: usize, id: &str) -> bool {
-        self.edit
-            .pending_annotations
-            .values()
-            .any(|(p, pending)| *p == page && pending == id)
-    }
-
-    /// Annotations on `page` currently queued for deletion/update on the PDF
-    /// worker so Object Eraser can give immediate 0 ms visual feedback.
+    /// Annotations `page` still shows although their removal was sent, so the
+    /// eraser can give feedback at once.
     pub fn pending_erase_annotations(&self, page: usize) -> impl Iterator<Item = &Annotation> {
         self.markup.get(&page).into_iter().flat_map(move |data| {
-            data.annotations
-                .iter()
-                .filter(move |annotation| self.pending_erase(page, &annotation.id))
+            data.annotations.iter().filter(move |annotation| {
+                self.sent_mark(page, &annotation.id)
+                    .is_some_and(|sent| sent.mark.is_none())
+            })
         })
+    }
+
+    /// What an eraser sweep from `a` to `b` takes off `page`, going by the
+    /// marks as they were last left, shown there yet or not.
+    fn erased_by(
+        &self,
+        page: usize,
+        a: Point,
+        b: Point,
+    ) -> impl DoubleEndedIterator<Item = &Annotation> {
+        let slop = markup::HIT_SLOP * self.points_per_pixel();
+        let shown = self.markup.get(&page).into_iter();
+        shown
+            .flat_map(move |data| data.erased_by(a, b, slop))
+            .filter(move |mark| self.sent_mark(page, &mark.id).is_none())
+            .chain(
+                self.sent_on(page)
+                    .filter(move |mark| markup::eraser_hits(mark, a, b, slop)),
+            )
+            .filter(move |mark| self.can_erase(mark))
     }
 
     fn can_erase(&self, annotation: &Annotation) -> bool {
@@ -275,14 +276,8 @@ impl PdfViewer {
 
     pub fn eraser_at(&self, x: f32, y: f32) -> Option<(usize, &Annotation)> {
         let (page, point) = self.layout.hit(x, y)?;
-        self.markup
-            .get(&page)?
-            .erased_by(point, point, markup::HIT_SLOP * self.points_per_pixel())
-            .rev()
-            .find(|annotation| {
-                self.can_erase(annotation) && !self.pending_erase(page, &annotation.id)
-            })
-            .map(|annotation| (page, annotation))
+        let topmost = self.erased_by(page, point, point).next_back()?;
+        Some((page, topmost))
     }
 
     fn erase(&mut self, page: usize, id: String) -> Task<PdfMessage> {
@@ -302,18 +297,13 @@ impl PdfViewer {
         if a == b {
             return Task::none();
         }
-        let slop = markup::HIT_SLOP * self.points_per_pixel();
         let mut hits = Vec::new();
         for page in self.layout.visible_pages(&self.view) {
-            let Some(data) = self.markup.get(&page) else {
-                continue;
-            };
             let Some((a, b)) = self.page_segment(page, a, b) else {
                 continue;
             };
             hits.extend(
-                data.erased_by(a, b, slop)
-                    .filter(|note| self.can_erase(note) && !self.pending_erase(page, &note.id))
+                self.erased_by(page, a, b)
                     .map(|note| (page, note.id.clone())),
             );
         }
@@ -456,7 +446,7 @@ impl PdfViewer {
                         markup
                             .hit(point, slop)
                             .filter(|annotation| annotation.kind == Kind::Note)
-                            .cloned()
+                            .map(|annotation| self.latest(page, annotation).clone())
                     }) {
                         self.edit.selected = Some((page, existing.id.clone()));
                         self.open_text(page, &existing);
@@ -529,7 +519,8 @@ impl PdfViewer {
             let found = self
                 .markup
                 .get(&page)
-                .and_then(|markup| markup.hit(point, slop).cloned());
+                .and_then(|markup| markup.hit(point, slop))
+                .map(|annotation| self.latest(page, annotation).clone());
             if let Some(annotation) = found {
                 self.edit.selected = Some((page, annotation.id.clone()));
                 // A note moves when dragged, and opens when clicked, once
@@ -689,7 +680,7 @@ impl PdfViewer {
         }
         let (page, point) = self.layout.hit(x, y)?;
         let slop = markup::HIT_SLOP * per_pixel.max(1.0);
-        let mark = self.markup.get(&page)?.hit(point, slop)?;
+        let mark = self.latest(page, self.markup.get(&page)?.hit(point, slop)?);
         (mark.kind == *kind).then_some((page, mark, Handle::Body, point))
     }
 
@@ -909,8 +900,14 @@ impl PdfViewer {
                     return Task::none();
                 };
                 let width = height * image.width as f32 / image.height as f32;
-                let at = self.layout.to_document(page, start);
-                self.place_stamp(page, Arc::new(image), "Stamp".into(), text, width, at)
+                self.place_stamp(
+                    page,
+                    Arc::new(image),
+                    "Stamp".into(),
+                    text,
+                    width,
+                    Some(start),
+                )
             }
             Creation::Shape(shape) => {
                 let (start, end) = if dragged {
@@ -964,7 +961,7 @@ impl PdfViewer {
             }
             Creation::Note => {
                 let size = markup::NOTE_SIZE;
-                let rect = self.placed(page, size, size, self.layout.to_document(page, start));
+                let rect = self.placed(page, size, size, Some(start));
                 self.open_new_note(page, rect);
                 self.edit.prefill_favorite();
                 Task::none()

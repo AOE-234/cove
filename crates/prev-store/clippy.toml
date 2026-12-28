@@ -1,0 +1,6 @@
+# File operations live here.
+disallowed-methods = [
+    { path = "iced_widget::helpers::scrollable", reason = "Use Cove's styled scrolling controls" },
+    { path = "iced_widget::helpers::tooltip", reason = "Use Cove's hover help" },
+    { path = "iced_widget::helpers::toggler", reason = "Use Cove's switch" },
+]

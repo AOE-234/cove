@@ -31,7 +31,7 @@ fn choose_mime(offered: &[String]) -> Option<String> {
 
 /// Reads local file URIs from `pasteboard` across modern `public.file-url`
 /// items, `NSURL` objects, and legacy `NSFilenamesPboardType` property lists.
-fn read_file_urls(pasteboard: &NSPasteboard) -> Vec<String> {
+pub(crate) fn read_file_urls(pasteboard: &NSPasteboard) -> Vec<String> {
     let from_items: Vec<String> = pasteboard
         .pasteboardItems()
         .map(|items| {
@@ -90,28 +90,14 @@ fn read_file_urls(pasteboard: &NSPasteboard) -> Vec<String> {
 /// Whether `uri` points to a local raster image file (rather than a PDF or
 /// document), used so Markup mode keeps photo-stamping while PDF drags still
 /// show the Two-Card Drop Overlay.
-fn is_raster_image_uri(uri: &str) -> bool {
+pub(super) fn is_raster_image_uri(uri: &str) -> bool {
     let Some(path) = crate::dialog::file_uri_to_path(uri) else {
         return false;
     };
-    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-        return false;
-    };
-    matches!(
-        ext.to_ascii_lowercase().as_str(),
-        "png"
-            | "jpg"
-            | "jpeg"
-            | "webp"
-            | "avif"
-            | "tif"
-            | "tiff"
-            | "bmp"
-            | "gif"
-            | "heic"
-            | "heif"
-            | "jxl"
-    )
+    let ext = path.extension().and_then(|ext| ext.to_str());
+    ext.is_some_and(|ext| {
+        (crate::dialog::photos().iter()).any(|photo| ext.eq_ignore_ascii_case(photo))
+    })
 }
 
 pub(super) fn payload_info(pasteboard: &NSPasteboard, chosen: Option<&str>) -> DragPayloadInfo {
@@ -225,14 +211,11 @@ fn surface(window: &NSWindow) -> usize {
         .map_or(0, |view| Retained::as_ptr(&view) as usize)
 }
 
-/// Whether Shift or Command, the keys that move, is held: by the event
-/// AppKit is handling, which carries the keys of remote and synthetic
-/// input too, or by the keyboard.
+/// Whether Shift or Command, the keys that move, is held now. Moving takes
+/// pages out of a PDF, so no earlier event or key message counts: Cove
+/// hears no key changes during a drag.
 pub(super) fn move_held() -> bool {
-    let current = MainThreadMarker::new()
-        .and_then(|mtm| NSApplication::sharedApplication(mtm).currentEvent())
-        .is_some_and(|event| move_modifiers(event.modifierFlags()));
-    current || move_modifiers(NSEvent::modifierFlags_class())
+    move_modifiers(NSEvent::modifierFlags_class())
 }
 
 pub(super) fn move_modifiers(flags: NSEventModifierFlags) -> bool {
@@ -255,14 +238,17 @@ pub(super) fn sidebar_modifiers(flags: NSEventModifierFlags) -> bool {
 /// is held (Control to a link, Command to a generic operation); prev
 /// takes those as copies, since it reads what is dropped either way.
 fn operation(info: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-    let allowed = info.draggingSourceOperationMask();
-    // Finder owns the keyboard during an external drag. Cove's last key
-    // event may still have Command down after switching to Finder.
-    let moving = if info.draggingSource().is_none() {
-        move_modifiers(NSEvent::modifierFlags_class())
-    } else {
-        move_held() || PREFER_MOVE.load(Ordering::Relaxed)
-    };
+    choose_operation(info.draggingSourceOperationMask(), move_held())
+}
+
+/// Whether pages offered to be moved would be, if dropped now.
+#[cfg(feature = "test-support")]
+pub fn drop_moves_pages() -> bool {
+    let offered = source_mask(NSDraggingContext::WithinApplication, true, false, || true);
+    choose_operation(offered, move_held()) == NSDragOperation::Move
+}
+
+fn choose_operation(allowed: NSDragOperation, moving: bool) -> NSDragOperation {
     [
         (moving, NSDragOperation::Move),
         (true, NSDragOperation::Copy),

@@ -9,14 +9,14 @@ use iced::Task;
 use prev_pdf::engine::{Error, WriteStop};
 use prev_pdf::geometry::{Rect, Size};
 use prev_pdf::pages;
-use prev_pdf::worker::{PageEdit, PageOutcome, Restructured};
+use prev_pdf::worker::{PageEdit, PageOutcome, Restructured, flatten};
 
 use super::turning::{rotate_preview_handle, turned};
-use super::{PdfMessage, PdfViewer, Request, TileKey};
+use super::{PdfMessage, PdfViewer, Redaction, Request, TileKey};
 use crate::i18n::Describe;
 use crate::pdf::history::{Change, Entry, Insertion, PageChange, Replay};
 
-/// How a click on a thumbnail changes the page selection.
+/// Page selection after a thumbnail click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick {
     /// Only this page, as a plain click.
@@ -95,6 +95,14 @@ impl PdfViewer {
         self.search.cancel_pending_jump();
         self.pinned_page = None;
         self.result_highlights.clear();
+        let from = match pick {
+            Pick::Only | Pick::Toggle => page,
+            Pick::Extend => self
+                .page_anchor
+                .filter(|page| self.selected_pages.contains(page))
+                .unwrap_or(self.current),
+        };
+        self.page_anchor = Some(from);
         match pick {
             Pick::Only => {
                 self.selected_pages.clear();
@@ -109,7 +117,6 @@ impl PdfViewer {
                 }
             }
             Pick::Extend => {
-                let from = self.current;
                 let (first, last) = (from.min(page), from.max(page));
                 self.selected_pages.extend(first..=last);
             }
@@ -385,7 +392,6 @@ impl PdfViewer {
         self.page_changes_in_flight += 1;
         #[cfg(test)]
         crate::pdf::window::tests::trace_step(|| crate::pdf::history::Step::Pages(edit.clone()));
-        let sharpened = !self.enhancements.is_empty();
         let receiver = self.handle.pages(edit.clone());
         let sent = PagesSent {
             edit,
@@ -394,25 +400,14 @@ impl PdfViewer {
             select,
         };
         Task::perform(receiver, move |result| {
-            let result = match result {
-                Ok(Ok(restructured)) => Ok(restructured),
-                Ok(Err(error)) => {
-                    let mut said = error.describe();
-                    if sharpened && matches!(error, Error::WritesStopped(WriteStop::Failed)) {
-                        said += " A recovery copy will leave out image sharpening because the page order is uncertain.";
-                    }
-                    Err(said)
-                }
-                Err(_) => Err(crate::fl!("pdf-document-closed")),
-            };
-            PdfMessage::Restructured(sent.clone(), result)
+            PdfMessage::Restructured(sent.clone(), flatten(result))
         })
     }
 
     pub(super) fn restructured(
         &mut self,
         sent: PagesSent,
-        result: Result<Restructured, String>,
+        result: Result<Restructured, Error>,
     ) -> Task<PdfMessage> {
         self.page_changes_in_flight = self.page_changes_in_flight.saturating_sub(1);
         self.edits_in_flight = self.edits_in_flight.saturating_sub(1);
@@ -422,9 +417,19 @@ impl PdfViewer {
                 if let Some(entry) = sent.entry {
                     self.edit.history.failed(entry, sent.replay);
                 }
+                if error == Error::WritesStopped(WriteStop::HalfRedacted) {
+                    self.redaction = Redaction::Half;
+                    self.requests.push(Request::HalfRedacted);
+                    return Task::none();
+                }
+                let mut said = error.describe();
+                if error == Error::WritesStopped(WriteStop::Failed) && !self.enhancements.is_empty()
+                {
+                    said += " A recovery copy will leave out image sharpening because the page order is uncertain.";
+                }
                 self.requests.push(Request::Notice(crate::fl!(
                     "pages-change-failed",
-                    error = error
+                    error = said
                 )));
                 return Task::none();
             }
@@ -716,7 +721,7 @@ impl PdfViewer {
                     && let Some(page) = new_of.get(&page)
                 {
                     self.keep_in_view(*page, point);
-                } else if self.mode == super::ViewMode::Continuous && self.selected_pages.is_empty()
+                } else if self.mode != super::ViewMode::SinglePage && self.selected_pages.is_empty()
                 {
                     // The anchor was removed. The scroller keeps its offset
                     // up to the new end without needing a scroll command.
@@ -767,7 +772,7 @@ impl PdfViewer {
     }
 
     fn keep_in_view(&mut self, page: usize, point: prev_pdf::geometry::Point) {
-        if self.mode != super::ViewMode::Continuous {
+        if self.mode == super::ViewMode::SinglePage {
             self.scroll_to(0.0, 0.0);
             return;
         }
@@ -837,6 +842,7 @@ impl PdfViewer {
         moved(&mut self.links, keep);
         moved_set(&mut self.ocr_pages, keep);
         moved_set(&mut self.ocr_attempted, keep);
+        moved_set(&mut self.ocr_wordless, keep);
         moved_set(&mut self.ocr_forced_native, keep);
         // Its tile generations go with the page.
         let follow = |old: &usize| new_of.get(old).copied();
@@ -850,6 +856,7 @@ impl PdfViewer {
         }
         moved(&mut self.markup, keep);
         self.edit.pending_overlays.clear();
+        self.edit.sent_marks.clear();
         self.edit.last_paint = None;
         self.edit.preview_tiles = None;
         let mut tile_bytes = 0;
@@ -876,7 +883,11 @@ impl PdfViewer {
         self.ocr_manual_waiting.clear();
         self.links_requested.clear();
         self.markup_requested.clear();
-        self.pending_copy = None;
+        if self.mark_waits() {
+            self.requests
+                .push(Request::Notice(super::editing::PAGES_CHANGING.into()));
+        }
+        self.pending_uses.clear();
         self.replace_selection(None);
         self.edit.selected = None;
         self.edit.area = None;
@@ -904,6 +915,8 @@ impl PdfViewer {
             .iter()
             .filter_map(|old| new_of.get(old).copied())
             .collect::<BTreeSet<usize>>();
+        self.page_anchor = self.page_anchor.as_ref().and_then(follow);
+        self.fit_page = self.fit_page.as_ref().and_then(follow);
         new_of
     }
 }

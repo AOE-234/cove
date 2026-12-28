@@ -199,6 +199,12 @@ impl PdfPage {
         unsafe { ffi_try!(mupdf_pdf_update_page(context(), self.as_ptr())) }
     }
 
+    /// An error if the page has something that MuPDF cannot read, and that a
+    /// redaction would lose.
+    pub fn check_is_read(&self) -> Result<(), Error> {
+        unsafe { ffi_try!(mupdf_pdf_check_page_is_read(context(), self.as_ptr())) }
+    }
+
     /// Removes what lies under the page's redaction marks, and the marks.
     pub fn redact_with_options(&mut self, options: PdfRedactOptions) -> Result<bool, Error> {
         let mut options = options.into_raw();

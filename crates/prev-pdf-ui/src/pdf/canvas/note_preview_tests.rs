@@ -1,33 +1,17 @@
 //! A sticky note's hover preview through the real canvas, drawn headless
 //!: it opens only near the pin, and once open stays while the
 //! pointer wobbles just past the pin or crosses the gap to the preview.
+use super::ink_tests::Rig;
 use super::lookup_tests::two_page_pdf_with_word;
 use super::*;
 use iced::advanced::renderer::Headless;
-use iced_runtime::user_interface::{Cache, UserInterface};
+use iced_runtime::user_interface::UserInterface;
 use prev_pdf::annotation::Annotation;
 use prev_pdf::geometry::{Point, Rect};
 
 const SIZE: Size = Size::new(700., 600.);
 
-struct Rig {
-    cache: Cache,
-    renderer: iced::Renderer,
-}
-
 impl Rig {
-    fn new() -> Self {
-        Self {
-            cache: Cache::default(),
-            renderer: iced::futures::executor::block_on(iced::Renderer::new(
-                crate::ui::font::TEXT,
-                iced::Pixels(14.),
-                Some("tiny-skia"),
-            ))
-            .unwrap(),
-        }
-    }
-
     /// Moves the pointer to `at` and draws the canvas, as a window does.
     /// The preview's dark fill stands out on the white page.
     fn hover(&mut self, v: &PdfViewer, at: iced::Point) -> Vec<u8> {

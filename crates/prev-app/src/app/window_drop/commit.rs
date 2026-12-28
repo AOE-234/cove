@@ -1,5 +1,8 @@
 use super::*;
 
+const HALF_REDACTED: &str = "No pages were added. Redacting stopped partway in the PDF you dragged, so its pages may still hold what you meant to remove.";
+const SOURCE_BUSY: &str = "No pages were added. The PDF you dragged is still finishing another change. Try again in a moment.";
+
 impl Prev {
     /// Esc: the cards go, and come up no more in this drag, which ends as
     /// a plain move.
@@ -331,14 +334,19 @@ impl Prev {
         let Some(source) = self.pdf_mut(doc) else {
             return (commit_here, None);
         };
+        let half_redacted = source.half_redacted();
         let (commit_there, bytes) = source.export_document();
         let commit_there = commit_there.map(move |message| Message::Pdf(doc, message));
         let Some(bytes) = bytes else {
-            // The dragged PDF is busy with a page change: say so where the user
-            // let go, rather than nothing happening.
+            // The dragged PDF is busy with a page change, or half redacted:
+            // say so where the user let go, rather than nothing happening.
             if let Some(pdf) = self.pdf_mut(target_doc) {
                 pdf.cancel_pending_insert(id);
-                pdf.set_notice(prev::fl!("pages-insert-busy"));
+                pdf.set_notice(if half_redacted {
+                    HALF_REDACTED.to_owned()
+                } else {
+                    SOURCE_BUSY.to_owned()
+                });
             }
             return (Task::batch([commit_here, commit_there]), None);
         };

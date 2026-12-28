@@ -10,7 +10,7 @@ pub struct SidebarStamp {
 
 impl SidebarStamp {
     pub(in crate::pdf::window) fn matches(&self, viewer: &PdfViewer) -> bool {
-        self.order.viewer.is(&viewer.alive)
+        self.order.same_viewer(viewer)
             && self.order.still_in(viewer)
             && !viewer.page_change_pending()
             && !viewer.has_edits_in_flight()

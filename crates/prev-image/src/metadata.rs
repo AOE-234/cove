@@ -1,10 +1,8 @@
 //! Reading metadata for the inspector, and the edits it offers: remove
 //! location, and set keywords and a description (stored in XMP).
 
-use std::io::Cursor;
-
 use bytes::Bytes;
-use img_parts::{DynImage, ImageEXIF};
+use img_parts::DynImage;
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -16,8 +14,18 @@ pub struct Details {
     pub fields: Vec<MetaField>,
     /// Latitude and longitude in degrees.
     pub location: Option<(f64, f64)>,
+    /// Why no location does not mean that the photo names none.
+    pub unsure: Option<Unsure>,
     pub keywords: Vec<String>,
     pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unsure {
+    /// macOS finds a place that cannot be shown here.
+    Place,
+    /// Some notes, or the file, could not be read.
+    Unread,
 }
 
 /// A field of the camera's data shown in the inspector. The inspector
@@ -176,8 +184,14 @@ fn value_of(label: Label, field: &exif::Field, exif: &exif::Exif) -> Option<Valu
 
 pub fn read(file: &[u8]) -> Details {
     let mut details = Details::default();
-    let exif = exif::Reader::new().read_from_container(&mut Cursor::new(file));
-    if let Ok(exif) = &exif {
+    let image = crate::notes::open(file);
+    let exif = match &image {
+        Some(image) => crate::notes::exif(image)
+            .map(|block| crate::exif_read::block(block.into()).ok_or(()))
+            .transpose(),
+        None => crate::exif_read::photo(file),
+    };
+    if let Ok(Some(exif)) = &exif {
         for &(section, label, tag) in SHOWN {
             if let Some(field) = exif.get_field(tag, exif::In::PRIMARY)
                 && let Some(value) = value_of(label, field, exif)
@@ -194,14 +208,13 @@ pub fn read(file: &[u8]) -> Details {
             .get_field(exif::Tag::ImageDescription, exif::In::PRIMARY)
             .and_then(text_of);
     }
-    let image = crate::xmp::open(Bytes::copy_from_slice(file));
     let packet = match &image {
         Some(image) => crate::xmp::packet(image),
         None => crate::xmp::extract(file),
     };
     if let Some(packet) = packet
-        && let Ok(text) = std::str::from_utf8(&packet)
-        && let Ok(document) = roxmltree::Document::parse(text)
+        && let Ok(text) = packet_text(&packet)
+        && let Ok(document) = crate::guard::notes(text)
     {
         details.keywords = xmp_list(&document, "subject");
         if let Some(description) = xmp_list(&document, "description").into_iter().next() {
@@ -212,39 +225,84 @@ pub fn read(file: &[u8]) -> Details {
         }
     }
     if details.location.is_none()
-        && let Some(image) = image
-        && let Ok(further) = crate::xmp::further_on(&image)
-        && let Ok(text) = str::from_utf8(&further)
-        && let Ok(document) = roxmltree::Document::parse(text)
+        && let Some(image) = &image
+        && let Ok(further) = crate::xmp::further_on(image)
+        && let Ok(text) = packet_text(&further)
+        && let Ok(document) = crate::guard::notes(text)
     {
         details.location = xmp_location(&document);
     }
     if details.location.is_none() {
-        let mut block = exif.map_or_else(|_| Vec::new(), |exif| exif.buf().to_vec());
+        let known = image.is_some() || crate::tiff_meta::is_tiff(file) || crate::xmp::is_heif(file);
+        let unread = exif.is_err();
+        let mut block = exif.ok().flatten().map(|exif| exif.buf().to_vec());
+        let clear = block
+            .as_deref_mut()
+            .is_none_or(crate::exif_edit::clear_of_places);
+        let mut block = block.unwrap_or_default();
         let nested = crate::exif_edit::xmp_packets(&mut block);
         let nested = nested.into_iter().filter_map(|at| block.get(at));
         let plain = crate::xmp::heif_packets(file);
         let plain = plain.into_iter().filter_map(|at| file.get(at));
-        details.location = nested.chain(plain).find_map(|packet| {
-            let text = std::str::from_utf8(packet).ok()?.trim_end_matches('\0');
-            xmp_location(&roxmltree::Document::parse(text).ok()?)
+        let packets: Vec<&[u8]> = nested.chain(plain).collect();
+        details.location = packets.iter().find_map(|packet| {
+            let text = packet_text(packet).ok()?;
+            xmp_location(&crate::guard::notes(text).ok()?)
         });
+        if details.location.is_none() {
+            let silent = !unread
+                && clear
+                && image.as_ref().is_none_or(silent_notes)
+                && packets.into_iter().all(silent_packet);
+            details.unsure = unsure(file, known, silent);
+        }
     }
     details
 }
 
+/// What to say of a photo in which no place could be read.
+fn unsure(file: &[u8], known: bool, silent: bool) -> Option<Unsure> {
+    if known && silent {
+        return None;
+    }
+    let file = std::sync::Arc::new(file.to_vec());
+    if crate::apple::names_a_place(&file) == Some(true) {
+        return Some(Unsure::Place);
+    }
+    // Other kinds, such as a drawing, have no notes Cove knows of.
+    (known || file.is_empty() || crate::notes::in_pieces(&file)).then_some(Unsure::Unread)
+}
+
+/// Whether the packets of a JPEG, PNG or WebP can be read and name no place.
+fn silent_notes(image: &DynImage) -> bool {
+    let first = crate::xmp::checked_packet(image);
+    first.is_ok_and(|packet| packet.is_none_or(|packet| silent_packet(&packet)))
+        && crate::xmp::further_on(image).is_ok_and(|further| silent_packet(&further))
+}
+
+fn silent_packet(packet: &[u8]) -> bool {
+    packet_text(packet).is_ok_and(|text| {
+        let place = |name: &str| matches!(name, "GPSLatitude" | "GPSLongitude");
+        match remove_properties(text, EXIF_NS, place) {
+            Some(rest) => rest == text,
+            None => !text.contains("GPS"),
+        }
+    })
+}
+
 /// The first place any of the file's pictures names.
 fn gps_location(exif: &exif::Exif) -> Option<(f64, f64)> {
-    exif.fields()
-        .filter(|field| field.tag == exif::Tag::GPSLatitude)
-        .find_map(|field| picture_location(exif, field.ifd_num))
+    // The reader stops after eight.
+    (0..8).find_map(|picture| picture_location(exif, exif::In(picture)))
 }
 
 fn picture_location(exif: &exif::Exif, picture: exif::In) -> Option<(f64, f64)> {
     let degrees = |tag, reference, negative: &str| {
         let value = match &exif.get_field(tag, picture)?.value {
             exif::Value::Rational(parts) if parts.len() == 3 => {
-                parts[0].to_f64() + parts[1].to_f64() / 60.0 + parts[2].to_f64() / 3600.0
+                // Some programs leave the minutes or seconds at 0/0.
+                let part = |n: usize| Some(parts[n].to_f64()).filter(|part| part.is_finite());
+                parts[0].to_f64() + part(1).unwrap_or(0.0) / 60.0 + part(2).unwrap_or(0.0) / 3600.0
             }
             _ => return None,
         };
@@ -350,9 +408,12 @@ pub fn supports_xmp(file: Vec<u8>) -> bool {
 pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
     let failed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
     let file = Bytes::from(file);
-    let Some(mut image) = crate::xmp::open(file.clone()) else {
+    let Some(mut image) = crate::notes::whole(&file) else {
         if crate::xmp::is_heif(&file) {
             return remove_heif_location(file.into());
+        }
+        if crate::notes::in_pieces(&file) {
+            return Err(failed());
         }
         if !crate::tiff_meta::is_tiff(&file) {
             return Err(MetadataError::LocationUnsupported);
@@ -360,7 +421,7 @@ pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
         // A TIFF file is itself the structure EXIF uses.
         let mut tiff = Vec::from(file);
         strip_tiff_location(&mut tiff)?;
-        return Ok(tiff);
+        return without_a_place(tiff);
     };
     let packet = crate::xmp::checked_packet(&image).map_err(|()| failed())?;
     let further = crate::xmp::further_on(&image).map_err(|()| failed())?;
@@ -368,10 +429,10 @@ pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
         return Err(failed());
     }
     let mut changed = false;
-    if let Some(exif) = image.exif() {
+    if let Some(exif) = crate::notes::exif(&image) {
         let mut exif = exif.to_vec();
         if strip_tiff_location(&mut exif)? {
-            image.set_exif(Some(exif.into()));
+            crate::notes::set_exif(&mut image, exif.into());
             changed = true;
         }
     }
@@ -383,11 +444,21 @@ pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
         }
         changed = true;
     }
-    Ok(if changed {
+    without_a_place(if changed {
         crate::xmp::into_bytes(image)
     } else {
         file.into()
     })
+}
+
+/// macOS reads the notes on its own. A photo in which it still finds a place
+/// must not be called clean.
+fn without_a_place(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
+    let file = std::sync::Arc::new(file);
+    if crate::apple::names_a_place(&file) == Some(true) {
+        return Err(MetadataError::RemoveLocation(crate::exif_edit::ExifError));
+    }
+    Ok(std::sync::Arc::unwrap_or_clone(file))
 }
 
 /// An EXIF block is a TIFF too and can have its own second GPS record.
@@ -415,7 +486,7 @@ fn blank_location(packet: &mut [u8]) -> Result<bool, MetadataError> {
 /// and nothing is encoded again.
 fn remove_heif_location(mut file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
     let failed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
-    if let Ok(exif) = exif::Reader::new().read_from_container(&mut Cursor::new(&file)) {
+    if let Ok(Some(exif)) = crate::exif_read::photo(&file) {
         let old = exif.buf();
         let mut cleaned = old.to_vec();
         if strip_tiff_location(&mut cleaned)? {
@@ -436,11 +507,14 @@ fn remove_heif_location(mut file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
     Ok(std::sync::Arc::unwrap_or_clone(file))
 }
 
+fn packet_text(packet: &[u8]) -> Result<&str, std::str::Utf8Error> {
+    std::str::from_utf8(packet).map(|s| s.trim_end_matches('\0'))
+}
+
 /// The packet without its GPS properties, if it has any.
 fn without_location(packet: &[u8]) -> Result<Option<String>, MetadataError> {
     let malformed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
-    let text = std::str::from_utf8(packet).map_err(|_| malformed())?;
-    let text = text.trim_end_matches('\0');
+    let text = packet_text(packet).map_err(|_| malformed())?;
     let cleaned =
         remove_properties(text, EXIF_NS, |name| name.starts_with("GPS")).ok_or_else(malformed)?;
     Ok((cleaned != text).then_some(cleaned))
@@ -452,7 +526,7 @@ pub(crate) fn remove_properties(
     namespace: &str,
     matches: impl Fn(&str) -> bool,
 ) -> Option<String> {
-    let document = roxmltree::Document::parse(text).ok()?;
+    let document = crate::guard::notes(text).ok()?;
     let mut cuts: Vec<std::ops::Range<usize>> = Vec::new();
     for node in document.descendants() {
         if node.is_element()
@@ -536,16 +610,31 @@ pub fn set_description_and_keywords(
     if !crate::xmp::set_packet(&mut image, packet.as_bytes()) {
         return Err(MetadataError::XmpUnsupported);
     }
+    // A deleted caption would come back from the camera's own field.
+    if description.is_none_or(|text| text.trim().is_empty())
+        && let Some(exif) = crate::notes::exif(&image)
+    {
+        let mut exif = exif.to_vec();
+        if crate::exif_edit::remove_description(&mut exif) == Some(true) {
+            crate::notes::set_exif(&mut image, exif.into());
+        }
+    }
     Ok(crate::xmp::into_bytes(image))
 }
 
-/// The file's packet, or a new one, with `elements`. `None` if unreadable.
+/// The file's packet, or a new one, with `elements`. `None` if unreadable,
+/// or if the rest of a long packet would still have the old ones.
 fn packet_with(image: &DynImage, elements: &str) -> Option<String> {
-    match crate::xmp::checked_packet(image).ok()? {
-        Some(existing) => {
-            let text = std::str::from_utf8(&existing).ok()?;
-            update_packet(text.trim_end_matches('\0'), elements)
+    let further = crate::xmp::further_on(image).unwrap_or_default();
+    if !further.is_empty() {
+        let text = packet_text(&further).ok()?;
+        let ours = |name: &str| matches!(name, "description" | "subject");
+        if remove_properties(text, DC, ours)? != text {
+            return None;
         }
+    }
+    match crate::xmp::checked_packet(image).ok()? {
+        Some(existing) => update_packet(packet_text(&existing).ok()?, elements),
         None => Some(new_packet(elements)),
     }
 }
@@ -562,7 +651,7 @@ fn new_packet(elements: &str) -> String {
 /// Replaces dc:description and dc:subject in an existing packet, adding
 /// them to its first rdf:Description. `None` if the packet is unusable.
 fn update_packet(existing: &str, elements: &str) -> Option<String> {
-    let document = roxmltree::Document::parse(existing).ok()?;
+    let document = crate::guard::notes(existing).ok()?;
     let target = document
         .descendants()
         .find(|node| node.has_tag_name((RDF, "Description")))?;
@@ -609,7 +698,7 @@ fn update_packet(existing: &str, elements: &str) -> Option<String> {
         edits.push((tag_end..tag_end + 1, format!("{declaration}>{elements}")));
     }
     let updated = splice(existing, edits);
-    roxmltree::Document::parse(&updated).ok()?;
+    crate::guard::notes(&updated).ok()?;
     Some(updated)
 }
 

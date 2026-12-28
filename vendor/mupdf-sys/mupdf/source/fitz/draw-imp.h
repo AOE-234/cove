@@ -183,6 +183,7 @@ struct fz_rasterizer
 	fz_aa_context aa;
 	fz_irect clip; /* Specified clip rectangle */
 	fz_irect bbox; /* Measured bbox of path while stroking/filling */
+	const struct fz_deep_clip *within; /* Cove: or NULL. Only this part is painted. */
 };
 
 /*
@@ -434,6 +435,34 @@ float fz_rasterizer_graphics_min_line_width(fz_rasterizer *ras);
 void fz_set_rasterizer_graphics_min_line_width(fz_context *ctx, fz_aa_context *aa, float min_line_width);
 
 fz_rasterizer *fz_new_gel(fz_context *ctx);
+int fz_skip_gel_edge(fz_context *ctx, fz_rasterizer *ras, float y0, float y1);
+
+/* Cove: one mask for many path clips, one inside another. See draw-clip.c. */
+typedef struct fz_deep_clip fz_deep_clip;
+
+fz_deep_clip *fz_new_deep_clip(fz_context *ctx, const fz_aa_context *aa, fz_irect bbox);
+void fz_drop_deep_clip(fz_context *ctx, fz_deep_clip *clip);
+void fz_begin_deep_clip_level(fz_context *ctx, fz_deep_clip *clip, const fz_path *path, fz_matrix ctm, float flatness, int even_odd);
+
+/* Ends the last level, and returns how many are left. */
+int fz_end_deep_clip_level(fz_context *ctx, fz_deep_clip *clip);
+
+/* To be called before the mask is used, once some levels have ended. */
+void fz_refresh_deep_clip(fz_context *ctx, fz_deep_clip *clip);
+
+/* The samples of a row's pixels, the first being the clip's leftmost. Pixels
+ * from zone[1] up to zone[2] are fully inside and their samples unknown, those
+ * before zone[0] or from zone[3] on are outside. */
+const uint64_t *fz_deep_clip_row(const fz_deep_clip *clip, int y, int zone[4]);
+int fz_deep_clip_left(const fz_deep_clip *clip);
+
+static inline unsigned char
+fz_deep_clip_coverage(uint64_t samples)
+{
+	return (__builtin_popcountll(samples) * 255 + 32) >> 6;
+}
+
+fz_pixmap *fz_new_mask_from_deep_clip(fz_context *ctx, const fz_deep_clip *clip);
 
 typedef enum
 {
@@ -444,7 +473,12 @@ typedef enum
 fz_rasterizer *fz_new_edgebuffer(fz_context *ctx, fz_edgebuffer_rule rule);
 
 int fz_flatten_fill_path(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, fz_matrix ctm, float flatness, fz_irect scissor, fz_irect *bbox);
-int fz_flatten_stroke_path(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, float flatness, float linewidth, fz_irect scissor, fz_irect *bbox);
+int fz_flatten_stroke_path(fz_context *ctx, fz_rasterizer *rast, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, float flatness, float linewidth, float coverage, fz_irect scissor, fz_irect *bbox);
+
+/* Cove: 1 to draw a stroke's dashes one by one, or less when they are far
+ * smaller than a pixel: the share of the line they paint. Such a line is
+ * flattened solid, and drawn with that much of its alpha. */
+float fz_fine_dash_coverage(fz_context *ctx, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm);
 
 fz_irect *fz_bound_path_accurate(fz_context *ctx, fz_irect *bbox, fz_irect scissor, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, float flatness, float linewidth);
 

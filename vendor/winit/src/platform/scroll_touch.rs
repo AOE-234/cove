@@ -23,6 +23,7 @@ pub enum Touch {
 thread_local! {
     static TOUCH: Cell<Touch> = const { Cell::new(Touch::Wheel) };
     static BUTTONS: Cell<u32> = const { Cell::new(0) };
+    static RAISED: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The source of the scroll last queued.
@@ -38,6 +39,17 @@ pub fn set_touch(touch: Touch) {
 /// Whether any mouse button is currently held down.
 pub fn button_down() -> bool {
     BUTTONS.get() != 0
+}
+
+/// Whether the left press last queued was also the click that brought its
+/// window forward.
+pub fn press_raised_window() -> bool {
+    RAISED.get()
+}
+
+/// Says so of the press being queued; tests use it as macOS does.
+pub fn set_press_raised_window(raised: bool) {
+    RAISED.set(raised);
 }
 
 /// Records a mouse button press or release (0..32).

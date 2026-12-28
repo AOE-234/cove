@@ -224,7 +224,7 @@ impl ImageWindow {
         edge: Option<(f32, f32)>,
         tabs: bool,
     ) -> Element<'_, Message> {
-        let bar = container(iced::widget::responsive(move |size| {
+        let bar = container(ui::responsive(move |size| {
             self.toolbar_at(size.width, edge, tabs)
         }))
         .width(Fill)
@@ -256,8 +256,12 @@ impl ImageWindow {
         // Layout already reserves the magnifier. Expand it before spending
         // spare room on zoom, keeping a readable filename beside it.
         let space_for_search = free + doc::PITCH - doc::NAME_FIRST - doc::NAME_GAP;
-        let search_width = if available < 700. || space_for_search < bar::search_pill::SEARCH_BASIS
-        {
+        let minimum = if self.chrome.search.field.is_some() {
+            bar::search_pill::widths(doc::SCALE, "8888 / 8888").1
+        } else {
+            bar::search_pill::SEARCH_BASIS
+        };
+        let search_width = if available < 700. || space_for_search < minimum {
             doc::PITCH
         } else {
             space_for_search.min(
@@ -352,16 +356,16 @@ impl ImageWindow {
         let name = bar::rename::anchor_popover(
             name,
             self.chrome.name.as_ref().map(|name| {
-                self.folder.menu(
+                let panel = ui::in_front(|| {
                     name.panel(
                         self.current_path(),
                         self.chrome.name_id.clone(),
                         Message::ImageNamed,
                         Message::ImageRename,
                         Message::RevealFile,
-                    ),
-                    Message::Side,
-                )
+                    )
+                });
+                self.folder.menu(panel, Message::Side)
             }),
             doc::HEIGHT,
             true,

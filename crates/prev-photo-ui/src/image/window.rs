@@ -12,9 +12,7 @@ use iced::advanced::image::Allocation;
 use iced::keyboard::{Key, Modifiers, key::Named};
 use iced::widget::image::Handle;
 use iced::widget::scrollable::{self, Direction};
-use iced::widget::{
-    Id, container, mouse_area, operation, scrollable as scroll, slider, space, toggler,
-};
+use iced::widget::{Id, container, operation, slider, space};
 use iced::{Center, Element, Fill, Padding, Task};
 use prev_image::ImageFormat;
 use prev_image::apple::DisplayProfile;
@@ -26,7 +24,7 @@ use prev_image::svg::Svg;
 use prev_store::versions::{Version, VersionStore};
 
 use super::canvas::{CanvasEvent, ImageCanvas, Selection, SvgTileDraw};
-use super::editor::{self, Editor};
+use super::editor::{self, Editor, OnDisk};
 use super::view::{self, Fit, Placement, ZOOM_STEP};
 use crate::bg::spawn;
 use crate::dialog;
@@ -43,6 +41,7 @@ use crate::ui::{self, Icon, Type, icon, style};
 mod chrome;
 pub use chrome::tips_sheet;
 mod dnd;
+pub use dnd::DropPhoto;
 mod early;
 mod folder;
 mod gap;
@@ -60,6 +59,7 @@ mod commands;
 mod dispatch;
 mod export;
 mod loading;
+mod panels;
 mod saving;
 mod schedule;
 mod search;
@@ -74,7 +74,7 @@ mod update_nav;
 mod window_view;
 
 use cache::*;
-pub use types::{CloseChoice, Edit, Message, Panel, Pixels, ShownImage, Source};
+pub use types::{CloseChoice, Edit, MarksExported, Message, Panel, Pixels, ShownImage, Source};
 #[cfg(test)]
 use window_view::{meta_label, meta_value};
 
@@ -138,6 +138,8 @@ impl LoadedImage {
         Some(match self.copy_only? {
             CopyOnly::MultiPage => crate::fl!("image-tiff-page-only"),
             CopyOnly::DeepColour => crate::fl!("image-depth-copy"),
+            CopyOnly::Layers => crate::fl!("image-layers-copy"),
+            CopyOnly::Notes => crate::fl!("image-notes-copy"),
         })
     }
 
@@ -380,8 +382,9 @@ struct Item {
     /// Making the markup has taken longer than [`markup::SLOW`], so the bar
     /// says the photo is being prepared.
     markup_slow: bool,
-    /// What to do once the markup opens.
+    /// The tool to take up once the markup opens.
     on_open: Option<dnd::OnOpen>,
+    waiting: Vec<dnd::Waiting>,
     /// The Mac photo engine's copy, shown while the image decodes.
     early: Option<early::Early>,
     /// Screen-fitted pre-decoded copy and GPU allocation for instant flipping.
@@ -427,6 +430,8 @@ type PendingMarkupFile = Arc<std::sync::Mutex<Option<tempfile::TempPath>>>;
 /// Markup over an image: the PDF tools on a page made of it. Markup lives
 /// only as long as the window; exporting draws it into the pixels.
 struct Markup {
+    /// Never used by another markup, also not one on the same photo.
+    id: u64,
     window: Box<PdfWindow>,
     /// The PDF made of the image, deleted once open.
     file: Option<tempfile::TempPath>,
@@ -449,6 +454,7 @@ impl Markup {
         self.window.has_annotations()
             || self.window.has_unsaved_in_flight_edits()
             || self.window.is_typing()
+            || self.window.arriving()
     }
 
     /// Whether there are annotations, live typed edits, or an in-flight
@@ -458,6 +464,18 @@ impl Markup {
             || (self.window.has_annotations() && self.window.edits() != self.exported)
             || self.window.has_unsaved_in_flight_edits()
             || self.window.is_typing()
+    }
+
+    /// Marks closing would lose. A running export is waited for, and asked
+    /// about once it has ended.
+    fn at_risk(&self) -> bool {
+        self.exporting == 0 && self.unexported()
+    }
+
+    fn edits_sent(&self) -> u64 {
+        self.window
+            .viewer()
+            .map_or(0, crate::pdf::viewer::PdfViewer::edits_sent)
     }
 }
 
@@ -491,6 +509,9 @@ struct ExportChoice {
     background: editor::SvgBackground,
     auto_black: bool,
     open: bool,
+    /// Another file has the photo's name, or none has. Asked when the window
+    /// opens, not at every redraw.
+    replaced: bool,
 }
 
 /// An export waiting for the user to confirm a name whose extension does
@@ -541,6 +562,8 @@ pub struct ImageWindow {
     selecting: bool,
     cropping: bool,
     chrome: chrome::State,
+    /// Where Ask in the right-click menu goes, for its name.
+    pub ask_destination: crate::ask::Destination,
     selection: Option<Selection>,
     color: ColorAdjust,
     size_input: (String, String),
@@ -552,6 +575,8 @@ pub struct ImageWindow {
     export_choice: Option<ExportChoice>,
     /// Asking whether to close with markup not exported.
     close_prompt: bool,
+    /// Since when it asks because something has not arrived.
+    late_asked: Option<Instant>,
     /// The window should close; the app does it.
     closing: bool,
     /// Pixel saves under way, with the exact operations handed to each writer.
@@ -569,8 +594,8 @@ pub struct ImageWindow {
     flushing: bool,
     /// Asking whether to close without the edits prev could not write.
     unsaved_prompt: bool,
-    /// The reader chose to close without them.
-    discarded: bool,
+    /// What the reader chose to close without.
+    discarded: Vec<saving::Unkept>,
     /// A press on a sidebar image, which may drag it out.
     sidebar_press: Option<dnd::SidebarPress>,
     /// A drag started since the app last asked.
@@ -600,12 +625,10 @@ pub struct ImageWindow {
     color_prefs: pdf_window::ColorPrefs,
     /// Shared markup tool preferences synced from app settings.
     markup_tools: prev_store::settings::MarkupTools,
-    /// Pending programmatic `scroll_to` from a zoom step `(from, to)` so stale
-    /// pre-scroll viewport reports never rewind `self.view` during rapid ticks.
+    /// Ignore stale scroll reports during zoom.
     pending_scroll_to: Option<((f32, f32), (f32, f32))>,
     forgotten_view_size: Option<(f32, f32)>,
-    /// Locked image fraction under the pointer `(screen_anchor, fraction)` so
-    /// multi-tick zooming across fit bounds never drifts away from the cursor.
+    /// Image fraction under the pointer across zoom ticks.
     zoom_anchor: Option<((f32, f32), (f32, f32))>,
     /// Exact Trash path returned by macOS `trashItemAtURL`, recorded only in
     /// unit tests so tests clean up exclusively their own temporary file.
@@ -616,12 +639,19 @@ pub struct ImageWindow {
     split_bounds: std::cell::Cell<iced::Rectangle>,
     /// Monotonic counter guarding background live-reload replies against stale swaps.
     live_reload_generation: u64,
-    live_reload_in_flight: bool,
+    live_reload_in_flight: Option<prev_store::atomic::FileIdentity>,
+    live_reload_refused: Option<(usize, prev_store::atomic::FileIdentity)>,
     /// Number of open native Save dialogs spawned by Export, so background
     /// file-watch reloads never invalidate the item's load id before Save lands.
     export_picker_open: usize,
     /// Number of in-flight raster/SVG exports writing from this window.
     exports_running: usize,
+    /// Drops let go on a photo and still being read.
+    arrivals: crate::pdf::arrivals::Arrivals,
+    /// Copies still being made for the clipboard. Closing and quitting wait.
+    copies: crate::pdf::arrivals::Arrivals,
+    /// Closing goes on without what is still on its way.
+    closes_without: bool,
     /// The photo to show once this one's description and keywords are saved.
     select_after_save: Option<usize>,
 }

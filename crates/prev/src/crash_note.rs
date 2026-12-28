@@ -19,6 +19,10 @@ pub fn start(directory: &Path) {
     let earlier = std::panic::take_hook();
     let written = AtomicUsize::new(0);
     std::panic::set_hook(Box::new(move |panic| {
+        // A damaged picture the photo reader gives up on is no crash.
+        if prev_image::guard::catches() {
+            return earlier(panic);
+        }
         if written.fetch_add(1, Ordering::Relaxed) < KEPT {
             // It can run inside a Mac callback or on a thread out of memory:
             // no lock, no allocation, one write, and failure is ignored.

@@ -26,10 +26,12 @@ impl PdfWindow {
         };
         let main = self.viewer_mut().and_then(change);
         let split = self.split_viewer.as_deref_mut().and_then(change);
-        Task::batch([
-            main.map_or_else(Task::none, |msg| self.viewer_update(msg)),
-            split.map_or_else(Task::none, |msg| self.split_viewer_update(msg)),
-        ])
+        self.past_zoom_lock(|window| {
+            Task::batch([
+                main.map_or_else(Task::none, |msg| window.viewer_update(msg)),
+                split.map_or_else(Task::none, |msg| window.split_viewer_update(msg)),
+            ])
+        })
     }
 
     pub fn position_reference(&mut self, action: ui::reading::split::Reference) -> Task<Message> {
@@ -49,7 +51,7 @@ impl PdfWindow {
         if self.image_mode || self.slideshow.is_some() {
             return Task::none();
         }
-        self.menu = None;
+        self.close_tool_menu();
         self.split_orientation = orientation;
         self.carry_place();
         if let Some(split) = self.split_viewer.as_mut() {
@@ -102,7 +104,7 @@ impl PdfWindow {
         if self.image_mode || self.slideshow.is_some() {
             return Task::none();
         }
-        self.menu = None;
+        self.close_tool_menu();
         if self.split_viewer.is_some() {
             self.carry_place();
             self.split_viewer = None;
@@ -161,19 +163,26 @@ impl PdfWindow {
     }
 
     fn split_viewer_update_allowed(&mut self, message: PdfMessage) -> Task<Message> {
-        let Some(split) = self.split_viewer.as_mut() else {
-            return Task::none();
-        };
-        if matches!(message, PdfMessage::Editing(_)) {
+        if self.split_viewer.is_none() || matches!(message, PdfMessage::Editing(_)) {
             return Task::none();
         }
+        let left = if matches!(message, PdfMessage::Press { .. }) {
+            self.copy_from_split = true;
+            self.choose_nothing();
+            self.viewer_update(PdfMessage::Editing(EditMessage::CommitField))
+        } else {
+            Task::none()
+        };
+        let Some(split) = self.split_viewer.as_mut() else {
+            return left;
+        };
         let task = split.update(message).map(Message::SplitViewer);
         let requests = split.take_requests();
         let performed: Vec<Task<Message>> = requests
             .into_iter()
             .map(|req| self.perform_split_request(req))
             .collect();
-        Task::batch(std::iter::once(task).chain(performed))
+        Task::batch([left, task].into_iter().chain(performed))
     }
 
     pub(super) fn perform_split_request(&mut self, request: Request) -> Task<Message> {

@@ -20,6 +20,11 @@ bool mupdf_pdf_redact_page_with_options(fz_context *ctx, pdf_page *page, pdf_red
     TRY_CATCH(bool, false, pdf_redact_page(ctx, page->doc, page, opts));
 }
 
+void mupdf_pdf_check_page_is_read(fz_context *ctx, pdf_page *page, mupdf_error_t **errptr)
+{
+    TRY_CATCH_VOID(pdf_check_page_is_read(ctx, page));
+}
+
 void mupdf_pdf_filter_page_contents(fz_context *ctx, pdf_page *page, pdf_filter_options *filter, mupdf_error_t **errptr)
 {
     TRY_CATCH_VOID(pdf_filter_page_contents(ctx, page->doc, page, filter));

@@ -1,13 +1,7 @@
 use super::*;
 use continuity::tall_reader;
+use hand_release::keys as modifiers;
 use prev::ui::reading::controls::Control;
-
-fn modifiers(app: &mut App, keys: Modifiers) {
-    app.settle(vec![Event::Keyboard(keyboard::Event::ModifiersChanged(
-        keys,
-    ))]);
-    app.send(Message::Modifiers(app.id, keys));
-}
 
 fn peer(app: &mut App) -> Rectangle {
     panes(app)[app.prev.menu_state().reading.pane.other() as usize].0

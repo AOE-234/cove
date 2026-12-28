@@ -7,16 +7,12 @@
 
 use super::motion::Stage;
 use super::stretch_324::{content, picture, shift};
-use super::stretch_324_clicks::graded_form;
+use super::stretch_324_clicks::{drawn, graded_form, swatch};
 use super::*;
 use crate::app::save_tests::{qpdf_fields, qpdf_run};
 use prev::pdf::markup::Tool;
 use prev::pdf::viewer::editing::{EditMessage, ToolSetting};
 use winit::platform::scroll_touch::{Touch, set_touch};
-
-fn swatch(k: usize) -> [u8; 3] {
-    [30 + 18 * k as u8, 200, 60]
-}
 
 /// Twelve questions 34 pt apart, each with a coloured marker and a grade
 /// text box (FreeText annotation q1…q12) beside it.
@@ -52,18 +48,6 @@ fn graded(path: &Path) {
     ];
     objects.extend(notes);
     std::fs::write(path, pdf_fixtures::assemble_pdf(&objects)).unwrap();
-}
-
-/// Where Q`k`'s marker is drawn, in window points.
-fn drawn(img: &::image::RgbaImage, k: usize) -> Option<iced::Point> {
-    let want = swatch(k);
-    let (mut x0, mut x1, mut y0, mut y1, mut n) = (u32::MAX, 0, u32::MAX, 0, 0);
-    for (x, y, p) in img.enumerate_pixels() {
-        if (0..3).all(|c| p.0[c].abs_diff(want[c]) <= 5) {
-            (x0, x1, y0, y1, n) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y), n + 1);
-        }
-    }
-    (n > 200).then(|| iced::Point::new((x0 + x1) as f32 / 4., (y0 + y1) as f32 / 4.))
 }
 
 fn wheel(stage: &mut Stage, y: f32) {

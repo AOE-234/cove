@@ -58,7 +58,7 @@ impl Axis {
     }
     pub(super) fn thumb(self, page: SplitPage) -> Option<Thumb> {
         let length = self.length() - 2. * PAD;
-        if page.locked || page.extent <= 0. || length <= 32. {
+        if page.locked || page.extent <= 0. || length < 33. {
             return None;
         }
         let size = (length * page.height / (page.height + page.extent)).clamp(32., length - 1.);
@@ -80,4 +80,33 @@ pub(super) struct Thumb {
 pub(super) enum Hit {
     Resize,
     Rail(usize),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_strip_too_short_for_a_thumb_has_none() {
+        let page = SplitPage {
+            height: 300.,
+            y: 0.,
+            extent: 9000.,
+            locked: false,
+            request: None,
+        };
+        for (length, size) in [
+            (44., None),
+            (44.5, None),
+            (45., Some(32.)),
+            (400., Some(32.)),
+        ] {
+            let strip = Rectangle::new(Point::ORIGIN, Size::new(length, 8.));
+            let axis = Axis {
+                strip,
+                vertical: false,
+            };
+            assert_eq!(axis.thumb(page).map(|thumb| thumb.size), size, "{length}");
+        }
+    }
 }

@@ -219,7 +219,6 @@ pages-paste = { $count ->
     [one] Liitä sivu
    *[other] Liitä { $count } sivua
 }
-pages-crop = Rajaa valintaan
 pages-select-all = Valitse kaikki sivut
 pages-delete = { $count ->
     [one] Poista sivu
@@ -245,8 +244,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Aiempien versioiden poistaminen epäonnistui: { $error }
 pages-redact-title = Toteutetaanko mustaukset?
 pages-redact-body = { $count ->
-    [one] Mustausmerkinnän alla olevat tekstit, kuvat ja piirrokset poistetaan asiakirjasta pysyvästi, ja merkinnästä tulee musta laatikko. Tätä ei voi kumota, ja Coven säilyttämät tämän tiedoston aiemmat versiot poistetaan.
-   *[other] { $count } mustausmerkinnän alla olevat tekstit, kuvat ja piirrokset poistetaan asiakirjasta pysyvästi, ja merkinnöistä tulee mustia laatikoita. Tätä ei voi kumota, ja Coven säilyttämät tämän tiedoston aiemmat versiot poistetaan.
+    [one] Mustausmerkinnän alla olevat tekstit, kuvat, piirrokset, huomautukset ja lomakekentät poistetaan asiakirjasta pysyvästi, ja merkinnästä tulee musta laatikko. Tätä ei voi kumota, ja Coven säilyttämät tämän tiedoston aiemmat versiot poistetaan.
+   *[other] { $count } mustausmerkinnän alla olevat tekstit, kuvat, piirrokset, huomautukset ja lomakekentät poistetaan asiakirjasta pysyvästi, ja merkinnöistä tulee mustia laatikoita. Tätä ei voi kumota, ja Coven säilyttämät tämän tiedoston aiemmat versiot poistetaan.
 }
 pages-redact-apply = Toteuta
 
@@ -619,6 +618,7 @@ menu-zoom-to-fit = Sovita ikkunaan
 menu-inspector = Näytä tiedot
 menu-slideshow = Diaesitys
 menu-full-screen = Siirry koko näytön tilaan
+menu-exit-full-screen = Poistu koko näytön tilasta
 menu-go = Siirry
 menu-next-page = Seuraava sivu
 menu-previous-page = Edellinen sivu

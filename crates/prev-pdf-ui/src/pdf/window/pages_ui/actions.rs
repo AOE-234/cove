@@ -3,6 +3,12 @@ use super::*;
 impl PdfWindow {
     pub fn set_modifiers(&mut self, modifiers: Modifiers) {
         self.modifiers = modifiers;
+        if let Some(viewer) = self.viewer_mut() {
+            viewer.set_modifiers(modifiers);
+        }
+        if let Some(split) = &mut self.split_viewer {
+            split.set_modifiers(modifiers);
+        }
     }
 
     pub(in crate::pdf::window) fn viewer_mut(&mut self) -> Option<&mut PdfViewer> {
@@ -72,7 +78,8 @@ impl PdfWindow {
         );
         // Extracting a page also uses the worker's page numbering. Copy and
         // mutations must all wait for the window to receive the new page map.
-        if self.page_commands_wait() {
+        if self.page_commands_wait() || (action == PageAction::Copy && self.arriving()) {
+            self.notice = Some(crate::fl!("pages-redact-wait"));
             return Task::none();
         }
         // The page worker will rebuild annotation positions. Settle the
@@ -97,7 +104,7 @@ impl PdfWindow {
             self.close_overflow();
         } else if self.overflow.is_none() {
             self.close_page_tools();
-            self.menu = None;
+            self.close_tool_menu();
         }
         let Some(viewer) = self.viewer_mut() else {
             return commit;
@@ -119,7 +126,8 @@ impl PdfWindow {
                     self.notice = Some(crate::fl!("pages-no-copied"));
                     return commit;
                 };
-                let at = viewer.insertion_point();
+                // Pasted by key: where it was pressed.
+                let at = page.unwrap_or_else(|| viewer.insertion_point());
                 viewer.insert_document(at, bytes)
             }
             PageAction::Copy => {
@@ -128,12 +136,16 @@ impl PdfWindow {
                 let count = pages.len();
                 return Task::batch([
                     commit,
-                    Task::perform(receiver, move |result| {
-                        Message::PagesCopied(
-                            count,
-                            flatten(result).map_err(|error| error.describe()),
-                        )
-                    }),
+                    Task::perform(
+                        async move {
+                            let bytes =
+                                flatten(receiver.await).map_err(|error| error.describe())?;
+                            spawn(move || keep_copied(bytes, count))
+                                .await
+                                .unwrap_or_else(|_| Err(crate::fl!("app-copy-failed")))
+                        },
+                        move |result| Message::PagesCopied(count, result),
+                    ),
                 ]);
             }
             PageAction::InsertFile => {
@@ -144,7 +156,9 @@ impl PdfWindow {
             }
             PageAction::Export | PageAction::ExportFlattened | PageAction::ExportClean => {
                 let edits = viewer.edits_sent();
+                let pages = viewer.target_pages();
                 self.export_dialog = Some(ExportDialog {
+                    pages,
                     format: Format::Pdf,
                     dpi: 150.0,
                     quality: 92,
@@ -187,26 +201,16 @@ impl PdfWindow {
     pub(in crate::pdf::window) fn pages_copied(
         &mut self,
         count: usize,
-        result: Result<Vec<u8>, String>,
+        result: Result<Arc<Vec<u8>>, String>,
     ) {
-        match result {
-            Ok(bytes) => {
-                if let Ok(mut clipboard) = CLIPBOARD.lock() {
-                    *clipboard = Some((Arc::new(bytes), count));
-                }
-                // Pages are now the latest thing copied, ahead of any text
-                // or image on the clipboard.
-                if !prev_store::paths::ISOLATED_FOR_TESTS {
-                    std::thread::spawn(crate::paste::mark_pages);
-                }
-                self.notice = Some(crate::fl!("pages-copied", count = count));
-            }
-            Err(error) => self.notice = Some(crate::fl!("pages-copy-failed", error = error)),
-        }
+        self.notice = Some(match result {
+            Ok(_) => crate::fl!("pages-copied", count = count),
+            Err(error) => crate::fl!("pages-copy-failed", error = error),
+        });
     }
 
     /// Reads chosen PDFs, and images as pages of their own, to insert after
-    /// the current selected pages without stealing a pending drop's marker.
+    /// the current selected pages.
     pub fn insert_files(&mut self, paths: Vec<PathBuf>) -> Task<Message> {
         let gap = self.viewer().map(PdfViewer::insertion_point);
         self.insert_files_at(paths, gap)
@@ -218,6 +222,7 @@ impl PdfWindow {
         build: impl FnOnce(prev_pdf::geometry::Size) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
     ) -> Task<Message> {
         let Some(map) = self.insertion_map() else {
+            self.notice = Some(crate::fl!("pages-insert-busy"));
             return Task::none();
         };
         let id = self.queue_pending_insert(map, gap);
@@ -230,7 +235,49 @@ impl PdfWindow {
         })
     }
 
-    /// Reads dropped PDFs and images to insert at a dedicated `gap`.
+    /// Takes files dropped at `gap`. PDFs and images go in as pages, and
+    /// the others open as tabs. Which is which is in the files, and a file
+    /// can be slow to answer, so the gap is kept while they are asked.
+    pub(in crate::pdf::window) fn insert_dropped(
+        &mut self,
+        paths: Vec<PathBuf>,
+        gap: Option<usize>,
+    ) -> Task<Message> {
+        let insert = (self.insertion_map()).map(|map| self.queue_pending_insert(map, gap));
+        let size = self.image_page_size_at(gap);
+        let Some(arrival) = self.viewer().map(|viewer| viewer.edit.history.arrival()) else {
+            return Task::none();
+        };
+        let sort = move || paths.into_iter().partition(|path| becomes_pages(path));
+        let sorted: Task<Option<(Vec<PathBuf>, Vec<PathBuf>)>> =
+            Task::perform(async move { spawn(sort).await.ok() }, |sorted| sorted);
+        sorted.then(move |sorted| {
+            let stopped = || Err(crate::fl!("pages-reading-stopped"));
+            let Some((pages, others)) = sorted else {
+                return insert.map_or_else(Task::none, |id| {
+                    Task::done(Message::InsertRead(id, stopped()))
+                });
+            };
+            let open = if others.is_empty() {
+                Task::none()
+            } else {
+                Task::done(Message::OpenDropped(others, arrival.clone()))
+            };
+            let read = match insert {
+                Some(id) if !pages.is_empty() => {
+                    Task::perform(spawn(move || read_as_pages(&pages, size)), move |result| {
+                        Message::InsertRead(id, result.unwrap_or_else(|_| stopped()))
+                    })
+                }
+                Some(id) => Task::done(Message::NothingToInsert(Some(id))),
+                None if !pages.is_empty() => Task::done(Message::NothingToInsert(None)),
+                None => Task::none(),
+            };
+            Task::batch([open, read])
+        })
+    }
+
+    /// Reads chosen PDFs and images to insert at a dedicated `gap`.
     pub(in crate::pdf::window) fn insert_files_at(
         &mut self,
         paths: Vec<PathBuf>,
@@ -239,20 +286,7 @@ impl PdfWindow {
         if paths.is_empty() {
             return Task::none();
         }
-        self.spawn_insert(gap, move |size| {
-            // Combine all inputs off-thread into ONE validated PDF so multi-file
-            // insertion into an open PDF is all-or-nothing atomic (failing cleanly
-            // if any selected file is missing, unreadable, or password-protected)
-            // and reverts in a single ⌘Z Undo step.
-            let combined = crate::pdf::combine::combine_paths(&paths, size)?;
-            if !combined.skipped_locked.is_empty() {
-                return Err(format!(
-                    "{} is password-protected; unlock or remove it before inserting",
-                    combined.skipped_locked.join(", ")
-                ));
-            }
-            Ok(vec![combined.bytes])
-        })
+        self.spawn_insert(gap, move |size| read_as_pages(&paths, size))
     }
 
     /// Inserts `images` as pages of their own at a dedicated `gap`.
@@ -316,7 +350,7 @@ impl PdfWindow {
                 crate::fl!("pdf-context-delete-pages", count = count),
                 PageAction::Delete,
             ),
-            item(Icon::Crop, crate::fl!("pages-crop"), PageAction::Crop),
+            item(Icon::Crop, crate::fl!("menu-crop"), PageAction::Crop),
             Entry::item(
                 crate::ui::reading::sharpen::NAME,
                 Message::ReadingShortcut(crate::shortcuts::Action::Sharpen),
@@ -395,6 +429,18 @@ impl PdfWindow {
         self.redact_confirm_ticket = self.redact_confirm_ticket.wrapping_add(1);
     }
 
+    /// An edit made the count of redactions old: a question that shows it
+    /// goes, and one still being counted is counted again.
+    pub(in crate::pdf::window) fn recount_redactions(&mut self) -> Task<Message> {
+        let counting = self.redact_confirm_pending.is_some();
+        self.clear_redact_confirm();
+        if counting {
+            self.request_redact_confirm()
+        } else {
+            Task::none()
+        }
+    }
+
     pub fn cancel_redact_confirm(&mut self) -> bool {
         if self.redact_confirm.is_some() || self.redact_confirm_pending.is_some() {
             self.clear_redact_confirm();
@@ -433,12 +479,7 @@ impl PdfWindow {
             return Task::none();
         }
         self.clear_redact_confirm();
-        let commit = self.commit_typing();
-        let Some(viewer) = self.viewer_mut() else {
-            return commit;
-        };
-        let task = viewer.apply_redactions();
-        Task::batch([commit, self.viewer_task(task)])
+        self.save_and_redact()
     }
 
     fn set_redact_confirm(&mut self, ticket: u64, edits: u64) {
@@ -454,7 +495,7 @@ impl PdfWindow {
     pub(in crate::pdf::window) fn request_redact_confirm(&mut self) -> Task<Message> {
         // The ⋯ menu that offered it closes behind the question.
         self.close_overflow();
-        if self.page_commands_wait() || self.rename_in_progress() {
+        if self.redact_question_refused() {
             return Task::none();
         }
         let commit = self.commit_typing();
@@ -497,22 +538,24 @@ impl PdfWindow {
         edits: u64,
         result: Result<prev_pdf::worker::DocumentAnnotations, String>,
     ) -> Task<Message> {
-        if self.redact_confirm_pending != Some(ticket)
-            || ticket != self.redact_confirm_ticket
+        // Taken before any return: while it is there, every edit is refused.
+        if (self
+            .redact_confirm_pending
+            .take_if(|asked| *asked == ticket))
+        .is_none()
             || generation != self.viewer_generation
-            || self.rename_in_progress()
-            || self.page_commands_wait()
+            || self.redact_question_refused()
         {
             return Task::none();
         }
-        self.redact_confirm_pending = None;
         match result {
             Ok(notes) => {
-                if !self
-                    .viewer()
-                    .is_some_and(|viewer| viewer.edits_sent() == edits)
-                {
-                    return Task::none();
+                // The answer to an edit made before the question can come
+                // after the count, and would close the question again.
+                if self.viewer().is_none_or(|viewer| {
+                    viewer.edits_sent() != edits || viewer.has_edits_in_flight()
+                }) {
+                    return self.request_redact_confirm();
                 }
                 self.replace_notes(edits, notes);
                 self.set_redact_confirm(ticket, edits);
@@ -554,4 +597,32 @@ fn image_page(
     size: prev_pdf::geometry::Size,
 ) -> Result<Vec<u8>, String> {
     prev_pdf::image_page_document(image, size).map_err(|error| error.describe())
+}
+
+/// Whether a file dropped among the pages goes in as pages: a PDF, or an
+/// image as a page of its own.
+fn becomes_pages(path: &Path) -> bool {
+    use crate::filetype::{FileKind, detect_path};
+    matches!(
+        detect_path(path),
+        Ok(Some(FileKind::Pdf | FileKind::Image(_) | FileKind::Svg))
+    )
+}
+
+/// Combines all of `paths` into ONE validated PDF so multi-file insertion into
+/// an open PDF is all-or-nothing atomic (failing cleanly if any file is
+/// missing, unreadable, or password-protected) and reverts in a single ⌘Z
+/// Undo step.
+fn read_as_pages(
+    paths: &[PathBuf],
+    size: prev_pdf::geometry::Size,
+) -> Result<Vec<Vec<u8>>, String> {
+    let combined = crate::pdf::combine::combine_paths(paths, size)?;
+    if !combined.skipped_locked.is_empty() {
+        return Err(format!(
+            "{} is password-protected; unlock or remove it before inserting",
+            combined.skipped_locked.join(", ")
+        ));
+    }
+    Ok(vec![combined.bytes])
 }

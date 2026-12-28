@@ -143,6 +143,12 @@ jbig2_decode_pattern_dict(Jbig2Ctx *ctx, Jbig2Segment *segment,
     Jbig2GenericRegionParams rparams;
     int code = 0;
 
+    /* Cove: a halftone region reads at most 16 bits for each pattern */
+    if (params->GRAYMAX > UINT16_MAX) {
+        jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "too many patterns in pattern dictionary");
+        return NULL;
+    }
+
     /* allocate the collective image */
     image = jbig2_image_new(ctx, params->HDPW * (params->GRAYMAX + 1), params->HDPH);
     if (image == NULL) {
@@ -478,8 +484,15 @@ jbig2_decode_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment,
         goto cleanup;
     }
 
+    /* Cove: a point takes 2 bytes, a column a block of its own. An A3 page of 600 dots
+       an inch in cells of 2 x 2 has 17 million points in 5,000 columns. */
+    if (params->HGW > 1 << 20 || (uint64_t) params->HGW * params->HGH > 1 << 26) {
+        code = jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "too many points in halftone grid (%u x %u)", params->HGW, params->HGH);
+        goto cleanup;
+    }
+
     /* 6.6.5 point 1. Fill bitmap with HDEFPIXEL */
-    memset(image->data, params->HDEFPIXEL, image->stride * image->height);
+    jbig2_image_clear(ctx, image, params->HDEFPIXEL);
 
     /* 6.6.5 point 2. compute HSKIP according to 6.6.5.1 */
     if (params->HENABLESKIP == 1) {
@@ -644,6 +657,12 @@ jbig2_halftone_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_
     /* todo: retain GB_stats? */
     if (!params.HMMR) {
         jbig2_free(ctx->allocator, GB_stats);
+    }
+
+    if ((segment->flags & 63) == 20) {
+        /* intermediate region: a later segment refers to it */
+        segment->result = image;
+        return 0;
     }
 
     code = jbig2_page_add_result(ctx, &ctx->pages[ctx->current_page], image, region_info.x, region_info.y, region_info.op);

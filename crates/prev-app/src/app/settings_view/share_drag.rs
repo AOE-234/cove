@@ -96,7 +96,6 @@ struct ShareRows<'a> {
     scroll: Rc<Cell<f32>>,
 }
 
-#[derive(Default)]
 struct State {
     drag: Option<Drag>,
     shifts: Vec<Glide>,
@@ -207,7 +206,10 @@ impl Widget<Message, Theme, Renderer> for ShareRows<'_> {
     }
 
     fn state(&self) -> tree::State {
-        tree::State::new(State::default())
+        tree::State::new(State {
+            drag: None,
+            shifts: vec![Glide::default(); self.rows.len()],
+        })
     }
 
     fn children(&self) -> Vec<Tree> {
@@ -495,5 +497,21 @@ impl Widget<Message, Theme, Renderer> for ShareRows<'_> {
             viewport,
             translation,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_list_has_a_place_for_each_row() {
+        let rows = (0..3).map(|_| iced::widget::text("Mail").into()).collect();
+        let list: Element<'_, Message> = Element::new(ShareRows {
+            rows,
+            scroll: Rc::default(),
+        });
+        let tree = Tree::new(&list);
+        assert_eq!(tree.state.downcast_ref::<State>().shifts.len(), 3);
     }
 }

@@ -52,6 +52,8 @@ typedef struct
 	int64_t i;
 	float f;
 	char *scratch;
+	/* Cove: where the last number is written, until something else is read. */
+	const char *number;
 	char buffer[PDF_LEXBUF_SMALL];
 } pdf_lexbuf;
 
@@ -254,8 +256,6 @@ int pdf_has_permission(fz_context *ctx, pdf_document *doc, fz_permission p);
 int pdf_lookup_metadata(fz_context *ctx, pdf_document *doc, const char *key, char *ptr, size_t size);
 
 fz_outline *pdf_load_outline(fz_context *ctx, pdf_document *doc);
-
-fz_outline_iterator *pdf_new_outline_iterator(fz_context *ctx, pdf_document *doc);
 
 void pdf_invalidate_xfa(fz_context *ctx, pdf_document *doc);
 
@@ -491,6 +491,17 @@ struct pdf_document
 	pdf_rev_page_map *rev_page_map;
 	pdf_obj **fwd_page_map;
 	int use_page_tree_map;
+	/* Cove: what the walk that made the map found out. */
+	int page_counts_wrong;
+	int page_group_twice;
+
+	/* Cove: the page found last at the end of a very long way, and where that began. */
+	fz_cove_found_page cove_page;
+	int cove_page_start;
+	/* Cove: the font files being unpacked for the page that is read. */
+	struct pdf_cove_fonts *cove_fonts;
+	/* Cove: what the page being drawn has taken so far, see pdf-imp.h. */
+	unsigned int cove_layer_steps, cove_layer_names, cove_forms;
 
 	int repair_attempted;
 	int repair_in_progress;
@@ -876,38 +887,6 @@ fz_structure pdf_structure_type(fz_context *ctx, pdf_obj *role_map, pdf_obj *tag
 	Run the document structure to a device.
 */
 void pdf_run_document_structure(fz_context *ctx, pdf_document *doc, fz_device *dev, fz_cookie *cookie);
-
-/*
-	Return the count of the associated files on a document.
-	Note, that this is the count of files associated at the document
-	level and does not necessarily include files associated at other
-	levels.
-*/
-int pdf_count_document_associated_files(fz_context *ctx, pdf_document *doc);
-
-/*
-	Return a borrowed pointer to the PDF object that represents a
-	given associated file on a document.
-
-	Indexed from 0 to count-1.
-*/
-pdf_obj *pdf_document_associated_file(fz_context *ctx, pdf_document *doc, int idx);
-
-/*
-	Return the count of the associated files on a given page.
-	Note, that this is the count of files associated at the page
-	level and does not necessarily include files associated at other
-	levels.
-*/
-int pdf_count_page_associated_files(fz_context *ctx, pdf_page *page);
-
-/*
-	Return a borrowed pointer to the PDF object that represents a
-	given associated file on a page.
-
-	Indexed from 0 to count-1.
-*/
-pdf_obj *pdf_page_associated_file(fz_context *ctx, pdf_page *page, int idx);
 
 
 /*

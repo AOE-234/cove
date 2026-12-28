@@ -4660,8 +4660,12 @@ static OPJ_BOOL opj_j2k_read_sot(opj_j2k_t *p_j2k,
             l_current_part;
 
         if (!p_j2k->m_specific_param.m_decoder.m_tlm.m_is_invalid &&
-                l_num_parts >
-                p_j2k->cstr_index->tile_index[p_j2k->m_current_tile_number].nb_tps) {
+                /* Cove: a tile-part may leave out how many there are, and still
+                 * have a number past those that were counted. */
+                (l_num_parts >
+                 p_j2k->cstr_index->tile_index[p_j2k->m_current_tile_number].nb_tps ||
+                 l_current_part >=
+                 p_j2k->cstr_index->tile_index[p_j2k->m_current_tile_number].nb_tps)) {
             opj_event_msg(p_manager, EVT_WARNING,
                           "SOT marker for tile %u declares more tile-parts than found in TLM marker.",
                           p_j2k->m_current_tile_number);
@@ -9235,6 +9239,7 @@ static OPJ_BOOL opj_j2k_copy_default_tcp_and_create_tcd(opj_j2k_t * p_j2k,
         /* Remove memory not owned by this tile in case of early error return. */
         l_tcp->m_mct_decoding_matrix = 00;
         l_tcp->m_nb_max_mct_records = 0;
+        l_tcp->m_nb_mct_records = 0;
         l_tcp->m_mct_records = 00;
         l_tcp->m_nb_max_mcc_records = 0;
         l_tcp->m_mcc_records = 00;
@@ -9280,6 +9285,7 @@ static OPJ_BOOL opj_j2k_copy_default_tcp_and_create_tcd(opj_j2k_t * p_j2k,
             ++l_dest_mct_rec;
             /* Update with each pass to free exactly what has been allocated on early return. */
             l_tcp->m_nb_max_mct_records += 1;
+            l_tcp->m_nb_mct_records += 1; /* Cove: opj_j2k_tcp_destroy goes by this one */
         }
 
         /* Get the mcc_record of the dflt_tile_cp and copy them into the current tile cp*/
@@ -12415,6 +12421,9 @@ OPJ_BOOL opj_j2k_decode(opj_j2k_t * p_j2k,
         }
     }
     opj_copy_image_header(p_image, p_j2k->m_output_image);
+    if (p_j2k->m_output_image->numcomps != p_image->numcomps) {
+        return OPJ_FALSE; /* Cove: there was no memory for them */
+    }
 
     /* customization of the decoding */
     if (!opj_j2k_setup_decoding(p_j2k, p_manager)) {

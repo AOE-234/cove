@@ -90,11 +90,36 @@ pub(crate) fn add_annotation(
             return Err(Error::Engine(format!("cannot create {name} annotations")));
         }
     }?;
-    write_properties(page, &mut annot, annotation)?;
+    let finished = finish_annotation(document, page, &mut annot, annotation, content);
+    if finished.is_err() {
+        page.delete_annotation(annot)?;
+    }
+    finished
+}
+
+fn finish_annotation(
+    document: &mut PdfDocument,
+    page: &mut PdfPage,
+    annot: &mut PdfAnnotation,
+    annotation: &Annotation,
+    content: Option<&StampContent>,
+) -> Result<()> {
+    write_properties(page, annot, annotation, None)?;
     annot
         .object()
         .dict_put("NM", PdfObject::new_string(&annotation.id)?)?;
-    draw_annotation(document, page, &mut annot, annotation, content)
+    draw_annotation(document, page, annot, annotation, content)
+}
+
+/// Refuses words a PDF cannot hold before anything of the mark has changed.
+fn check_words(annotation: &Annotation) -> Result<()> {
+    let runs = annotation.runs.iter().map(|run| &run.text);
+    let words = [&annotation.subject, &annotation.author];
+    for words in words.into_iter().flatten().chain(runs) {
+        std::ffi::CString::new(words.as_str()).map_err(mupdf::Error::from)?;
+    }
+    std::ffi::CString::new(annotation.contents.as_str()).map_err(mupdf::Error::from)?;
+    Ok(())
 }
 
 /// Draws a mark whose properties are written: a new one, or one just changed.
@@ -359,6 +384,7 @@ pub(crate) fn update_annotation(
     annotation: &Annotation,
     content: Option<&StampContent>,
 ) -> Result<()> {
+    check_words(annotation)?;
     let space = Space::of(page)?;
     let mut annot = find(page, &annotation.id)?;
     let points = |points: &[Point]| -> Vec<mupdf::Point> {
@@ -367,59 +393,61 @@ pub(crate) fn update_annotation(
     let lines = |strokes: &[Vec<Point>]| -> Vec<Vec<mupdf::Point>> {
         strokes.iter().map(|stroke| points(stroke)).collect()
     };
-    if let Kind::Markup { style, quads } = &annotation.kind {
-        let original = read_annotation(&annot, annot.r#type()?, space)?;
-        if let Kind::Markup {
+    let original = read_annotation(&annot, annot.r#type()?, space)?;
+    let only_moved = original.style == annotation.style
+        && original.contents == annotation.contents
+        && original.subject == annotation.subject
+        && original.author == annotation.author;
+    if let (
+        Kind::Markup { style, quads },
+        Kind::Markup {
             style: old_style,
             quads: old,
-        } = &original.kind
-            && old_style == style
-            && old != quads
-            && original.style == annotation.style
-            && original.contents == annotation.contents
-            && original.subject == annotation.subject
-            && original.author == annotation.author
-        {
-            return update_markup_geometry(
-                document,
-                page,
-                &mut annot,
-                old,
-                quads,
-                annotation.rect,
-                space,
-            );
-        }
-    }
-    if let Kind::Ink(strokes) = &annotation.kind
-        && annot.r#type().ok() == Some(PdfAnnotationType::Ink)
+        },
+    ) = (&annotation.kind, &original.kind)
+        && old_style == style
+        && old != quads
+        && only_moved
     {
-        let original = read_annotation(&annot, PdfAnnotationType::Ink, space)?;
-        if original.kind != annotation.kind
-            && original.style == annotation.style
-            && original.contents == annotation.contents
-            && original.subject == annotation.subject
-            && original.author == annotation.author
+        return update_markup_geometry(
+            document,
+            page,
+            &mut annot,
+            old,
+            quads,
+            annotation.rect,
+            space,
+        );
+    }
+    if let (Kind::Ink(strokes), Kind::Ink(old)) = (&annotation.kind, &original.kind)
+        && old != strokes
+        && only_moved
+    {
+        // Ink geometry changes regenerate the stream without rewriting
+        // the author's metadata, color, border, opacity or popup.
+        // A deduplicated appearance can also belong to another stroke.
+        annot.object().dict_delete("AP")?;
+        annot.set_ink_list(&lines(strokes))?;
+        update_appearance(document, &mut annot, annotation)?;
+        let pdf = pdf_rect(page, annotation.rect, space)?;
+        let box_values = [pdf.x0, pdf.y0, pdf.x1, pdf.y1];
+        let mut object = annot.object();
+        if let Some(ap) = object.get_dict("AP")?
+            && let Some(mut normal) = ap.get_dict("N")?
         {
-            // Ink geometry changes regenerate the stream without rewriting
-            // the author's metadata, color, border, opacity or popup.
-            // A deduplicated appearance can also belong to another stroke.
-            annot.object().dict_delete("AP")?;
-            annot.set_ink_list(&lines(strokes))?;
-            update_appearance(document, &mut annot, annotation)?;
-            let pdf = pdf_rect(page, annotation.rect, space)?;
-            let box_values = [pdf.x0, pdf.y0, pdf.x1, pdf.y1];
-            let mut object = annot.object();
-            if let Some(ap) = object.get_dict("AP")?
-                && let Some(mut normal) = ap.get_dict("N")?
-            {
-                // MuPDF's generated Ink form uses user space. Change both
-                // boxes together so the regenerated path stays in place.
-                normal.dict_put("BBox", number_array(document, &box_values)?)?;
-            }
-            object.dict_put("Rect", number_array(document, &box_values)?)?;
-            return Ok(());
+            // MuPDF's generated Ink form uses user space. Change both
+            // boxes together so the regenerated path stays in place.
+            normal.dict_put("BBox", number_array(document, &box_values)?)?;
         }
+        object.dict_put("Rect", number_array(document, &box_values)?)?;
+        return Ok(());
+    }
+    if annotation.kind == Kind::FreeText
+        && only_moved
+        && original.runs == annotation.runs
+        && move_text_box(page, &annot, original.rect, annotation.rect, space)?
+    {
+        return Ok(());
     }
     match &annotation.kind {
         Kind::Markup { quads, .. } => {
@@ -442,40 +470,66 @@ pub(crate) fn update_annotation(
         Kind::Other(_) => {}
     }
     if annotation.kind != Kind::Stamp {
-        write_properties(page, &mut annot, annotation)?;
+        write_properties(page, &mut annot, annotation, Some(&original))?;
     } else {
         // Written directly: MuPDF's setters would mark the stamp for a new,
         // standard appearance.
         let mut object = annot.object();
-        object.dict_put("Contents", PdfObject::new_string(&annotation.contents)?)?;
-        write_subject(&mut object, annotation)?;
+        if original.contents != annotation.contents {
+            object.dict_put("Contents", PdfObject::new_string(&annotation.contents)?)?;
+        }
+        if original.subject != annotation.subject {
+            write_subject(&mut object, annotation)?;
+        }
     }
     draw_annotation(document, page, &mut annot, annotation, content)
 }
 
-fn write_subject(object: &mut PdfObject, annotation: &Annotation) -> Result<()> {
-    match &annotation.subject {
-        Some(subject) => object.dict_put("Subj", PdfObject::new_string(subject)?)?,
-        None => object.dict_delete("Subj")?,
+/// Moves a text box with the look it has, which can say more than Cove reads:
+/// the size or font of single words. False for a box that must be drawn again,
+/// because its size, its turn or its line to a place on the page changes.
+fn move_text_box(
+    page: &PdfPage,
+    annot: &PdfAnnotation,
+    from: Rect,
+    to: Rect,
+    space: Space,
+) -> Result<bool> {
+    let mut object = annot.object();
+    let turn = match object.get_dict("Rotate")? {
+        Some(turn) => turn.as_int()?,
+        None => 0,
+    };
+    let same = |a: f32, b: f32| (a - b).abs() < 0.01;
+    if !same(from.width(), to.width())
+        || !same(from.height(), to.height())
+        || (turn - page.rotation()?).rem_euclid(360) != 0
+        || object.get_dict("CL")?.is_some()
+    {
+        return Ok(false);
     }
-    Ok(())
-}
-
-fn write_text_properties(annot: &mut PdfAnnotation, annotation: &Annotation) -> Result<()> {
-    annot.set_contents(&annotation.contents)?;
-    write_subject(&mut annot.object(), annotation)?;
-    if let Some(author) = &annotation.author {
-        annot.set_author(author)?;
+    let (Some(place), Some(document)) = (object.get_dict("Rect")?, object.document()) else {
+        return Ok(false);
+    };
+    let (old, new) = (pdf_rect(page, from, space)?, pdf_rect(page, to, space)?);
+    let mut numbers = [new.x0 - old.x0, new.y0 - old.y0].repeat(2);
+    for (index, number) in numbers.iter_mut().enumerate() {
+        let Some(side) = place.get_array(index as i32)? else {
+            return Ok(false);
+        };
+        *number += side.as_float()?;
     }
-    Ok(())
+    object.dict_put("Rect", number_array(&document, &numbers)?)?;
+    Ok(true)
 }
 
 fn write_properties(
     page: &PdfPage,
     annot: &mut PdfAnnotation,
     annotation: &Annotation,
+    original: Option<&Annotation>,
 ) -> Result<()> {
-    write_text_properties(annot, annotation)?;
+    write_text_properties(annot, annotation, original)?;
     let style = &annotation.style;
     let mut object = annot.object();
     match style.color {
@@ -539,27 +593,6 @@ fn write_properties(
             None => object.dict_delete("CoveWrapWidth"),
         }?;
         write_rich_text(annot, annotation)?;
-    }
-    Ok(())
-}
-
-/// A text box's runs as `/RC` and its style as `/DS`. Written last:
-/// setting the contents or the default appearance drops both.
-fn write_rich_text(annot: &mut PdfAnnotation, annotation: &Annotation) -> Result<()> {
-    let mut object = annot.object();
-    if rich::is_styled(&annotation.runs) {
-        object.dict_put(
-            "RC",
-            PdfObject::new_string(&rich::to_xhtml(&annotation.runs))?,
-        )?;
-        object.dict_put(
-            "DS",
-            PdfObject::new_string(&rich::default_style(&annotation.style))?,
-        )?;
-    } else {
-        // Without runs, a /DS left behind would have MuPDF lay the
-        // plain text out in an old style.
-        object.dict_delete("DS")?;
     }
     Ok(())
 }
@@ -649,7 +682,10 @@ pub(crate) fn remove_annotation(page: &mut PdfPage, id: &str) -> Result<Removed>
         Some(popup) => [Some(primary), Some(popup)],
         None => [Some(primary), None],
     };
-    Ok(Removed(Box::new(RemovedEntries { entries })))
+    Ok(Removed(Box::new(RemovedEntries {
+        entries,
+        tags: Vec::new(),
+    })))
 }
 
 pub(crate) fn restore_annotation(
@@ -689,15 +725,32 @@ pub(crate) fn set_field(
     if matches!(kind, WidgetType::Checkbox | WidgetType::RadioButton) {
         // MuPDF leaves other radios on and writes a string. Write names
         // for both the field value and each button's appearance state.
-        let name = |value: &str| document.new_name(value).map_err(Error::from);
-        field.dict_put("V", name(value)?)?;
-        for button in &mut widgets {
-            let state = match on_state(button) {
-                Some(on) if on == value => on,
-                None if button.as_indirect().ok() == Some(id) => value.to_owned(),
-                _ => "Off".to_owned(),
+        let own = |button: &PdfObject| button.as_indirect().ok() == Some(id);
+        let states: Vec<_> = widgets
+            .iter()
+            .map(|button| (own(button), on_state(button)))
+            .collect();
+        // Two states can read alike: the button's own one comes first.
+        let named = |clicked: bool| {
+            let mut found = states.iter().filter(|(own, _)| *own == clicked);
+            found.find_map(|(_, state)| state.as_ref().filter(|(_, text)| text == value))
+        };
+        let on = match named(true).or_else(|| named(false)) {
+            Some((name, _)) => name.try_clone()?,
+            None => document.new_name(value)?,
+        };
+        field.dict_put("V", on.try_clone()?)?;
+        for (button, (own, state)) in widgets.iter_mut().zip(&states) {
+            let is_on = match state {
+                Some((name, _)) => name.as_name()? == on.as_name()?,
+                None => *own,
             };
-            button.dict_put("AS", name(&state)?)?;
+            let state = if is_on {
+                on.try_clone()?
+            } else {
+                document.new_name("Off")?
+            };
+            button.dict_put("AS", state)?;
         }
     } else {
         widget.set_value(document, value)?;
@@ -711,6 +764,11 @@ pub(crate) fn set_field(
             widget.update()?;
         }
     }
+    let drawn_before = *all_drawn;
     super::forms::refresh_fields(document, page, &widgets, &pages, all_drawn)?;
+    // NeedAppearances redraws even unrelated answers on the first edit.
+    if !drawn_before && *all_drawn {
+        return Ok((0..document.page_count()? as usize).collect());
+    }
     Ok(pages)
 }

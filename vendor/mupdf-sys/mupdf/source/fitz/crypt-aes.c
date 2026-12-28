@@ -38,6 +38,7 @@
 
 #include "mupdf/fitz.h"
 
+#include <pthread.h>
 #include <string.h>
 
 #define aes_context fz_aes
@@ -102,7 +103,7 @@ static uint32_t RCON[10];
 #define XTIME(x) ( ( x << 1 ) ^ ( ( x & 0x80 ) ? 0x1B : 0x00 ) )
 #define MUL(x,y) ( ( x && y ) ? pow[(log[x]+log[y]) % 255] : 0 )
 
-static int aes_init_done = 0;
+static pthread_once_t aes_tables = PTHREAD_ONCE_INIT;
 
 static void aes_gen_tables( void )
 {
@@ -189,12 +190,7 @@ int fz_aes_setkey_enc( aes_context *ctx, const uint8_t *key, int keysize )
 	uint32_t *RK;
 
 #if !defined(XYSSL_AES_ROM_TABLES)
-	/* Cove: as in draw-unpack.c, no thread sees the flag before the tables. */
-	if( __atomic_load_n( &aes_init_done, __ATOMIC_ACQUIRE ) == 0 )
-	{
-		aes_gen_tables();
-		__atomic_store_n( &aes_init_done, 1, __ATOMIC_RELEASE );
-	}
+	pthread_once(&aes_tables, aes_gen_tables);
 #endif
 
 	switch( keysize )

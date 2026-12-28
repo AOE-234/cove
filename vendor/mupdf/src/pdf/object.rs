@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString};
+use std::ffi::{c_char, CStr, CString};
 use std::fmt;
 use std::ptr::NonNull;
 use std::slice;
@@ -131,14 +131,8 @@ impl PdfObject {
 
     pub fn as_string(&self) -> Result<String, Error> {
         let str_ptr = unsafe { ffi_try!(mupdf_pdf_to_string(context(), self.inner)) }?;
-        if str_ptr.is_null() {
-            return Err(Error::UnexpectedNullPtr);
-        }
-        let c_str = unsafe { CStr::from_ptr(str_ptr) };
-        c_str
-            .to_str()
-            .map(ToOwned::to_owned)
-            .map_err(|_| Error::InvalidUtf8)
+        // SAFETY: null, or a text MuPDF keeps with this object.
+        unsafe { readable_text(str_ptr) }.ok_or(Error::UnexpectedNullPtr)
     }
 
     pub fn as_bytes(&self) -> Result<Vec<u8>, Error> {
@@ -160,6 +154,12 @@ impl PdfObject {
 
     pub fn read_stream(&self) -> Result<Vec<u8>, Error> {
         let inner = unsafe { ffi_try!(mupdf_pdf_read_stream(context(), self.inner)) }?;
+        Ok(unsafe { Buffer::from_raw(inner) }.as_bytes().to_vec())
+    }
+
+    /// As [`Self::read_stream`], but data that breaks off is an error.
+    pub fn read_sound_stream(&self) -> Result<Vec<u8>, Error> {
+        let inner = unsafe { ffi_try!(mupdf_pdf_read_sound_stream(context(), self.inner)) }?;
         Ok(unsafe { Buffer::from_raw(inner) }.as_bytes().to_vec())
     }
 
@@ -334,6 +334,28 @@ impl Drop for PdfObject {
     fn drop(&mut self) {
         unsafe { pdf_drop_obj(context(), self.inner) };
     }
+}
+
+/// The words of a text, as far as they can be read: half of a letter pair is
+/// shown as a stand-in, and a zero character, which MuPDF writes as `C0 80`,
+/// is left out. One such letter must not hide the others.
+///
+/// # Safety
+///
+/// `text` is null or a C string.
+pub(super) unsafe fn readable_text(text: *const c_char) -> Option<String> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: Upheld by the caller.
+    let mut rest = unsafe { CStr::from_ptr(text) }.to_bytes();
+    let mut words = Vec::with_capacity(rest.len());
+    while let Some(zero) = rest.windows(2).position(|pair| pair == [0xC0, 0x80]) {
+        words.extend_from_slice(&rest[..zero]);
+        rest = &rest[zero + 2..];
+    }
+    words.extend_from_slice(rest);
+    Some(String::from_utf8_lossy(&words).into_owned())
 }
 
 /// As it would be written in a PDF.

@@ -167,11 +167,8 @@ impl PdfWindow {
         &'a self,
         viewer: &'a PdfViewer,
     ) -> Element<'a, Message> {
-        let suppress = ui::component::tooltips_suppressed();
-        container(iced::widget::responsive(move |size| {
-            ui::component::with_tooltips_suppressed(suppress, || {
-                self.toolbar_at(viewer, size.width)
-            })
+        container(ui::responsive(move |size| {
+            self.toolbar_at(viewer, size.width)
         }))
         .width(Fill)
         .height(self.reading_bar_height())

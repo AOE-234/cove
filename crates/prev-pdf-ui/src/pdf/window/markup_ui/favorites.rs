@@ -4,7 +4,7 @@ mod keyboard;
 use super::*;
 use crate::ui::color_picker::{format_hex, parse_hex};
 use iced::Size;
-use iced::widget::{Column, Row, button as action, scrollable};
+use iced::widget::{Column, Row, button as action};
 use prev_store::settings::{
     Favorite, FavoriteFont, FavoriteStyle, HighlightStyle, MarkupItem, MarkupTools,
 };
@@ -118,8 +118,8 @@ impl Draft {
         value.name = value.name.trim().to_owned();
         value.color = parse_hex(&self.color)?;
         match &mut value.style {
-            Style::Pen { width } => *width = self.size.trim().parse().ok()?,
-            Style::Text { size, .. } => *size = self.size.trim().parse().ok()?,
+            Style::Pen { width } => *width = typed_size(&self.size)?,
+            Style::Text { size, .. } => *size = typed_size(&self.size)?,
             _ => {}
         }
         value.valid().then_some(value)
@@ -352,7 +352,7 @@ impl Draft {
             .push(choice(crate::fl!("common-cancel"), Event::Cancel, false))
             .push(apply);
         let body = container(fields).width(Fill).padding([12., 18.]);
-        let scroller = scrollable(container(body).width(Fill).align_x(Center))
+        let scroller = component::scroll(container(body).width(Fill).align_x(Center))
             .id("favorite-fields")
             .height((size.height - 98.).max(40.));
         let editor = Column::new()

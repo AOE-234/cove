@@ -5,7 +5,7 @@ pub(in crate::pdf::window) struct PendingInsert {
     source: Option<Box<SidebarStamp>>,
     id: u64,
     base_map: u64,
-    gap: Option<usize>,
+    pub(in crate::pdf::window) gap: Option<usize>,
     ready: Option<Result<Vec<Vec<u8>>, String>>,
 }
 
@@ -40,7 +40,6 @@ impl PdfWindow {
     ) -> u64 {
         let id = self.next_insert_id;
         self.next_insert_id = self.next_insert_id.wrapping_add(1).max(1);
-        self.insert_at = gap;
         self.pending_inserts.push(PendingInsert {
             id,
             base_map,
@@ -60,9 +59,6 @@ impl PdfWindow {
 
     pub fn cancel_pending_insert(&mut self, id: u64) {
         self.pending_inserts.retain(|pending| pending.id != id);
-        if self.pending_inserts.is_empty() {
-            self.insert_at = None;
-        }
     }
 
     pub(in crate::pdf::window) fn insert_read(
@@ -91,15 +87,9 @@ impl PdfWindow {
             return Task::none();
         };
         let (new_count, new_map) = (viewer.page_count(), viewer.page_map());
-        let mut moved = Task::none();
+        let mut moved = None;
         if let Some(active) = self.active_insert.take() {
             let delta = new_count.saturating_sub(active.pages_before);
-            if inserted == Some(active.gap)
-                && let Some(mut source) = active.source
-            {
-                source.inserted(active.gap);
-                moved = self.finish_sidebar_move(&source);
-            }
             for pending in &mut self.pending_inserts {
                 if pending.base_map == active.base_map {
                     if let Some(gap) = pending.gap.as_mut()
@@ -110,7 +100,16 @@ impl PdfWindow {
                     pending.base_map = new_map;
                 }
             }
+            if inserted == Some(active.gap)
+                && let Some(mut source) = active.source
+            {
+                source.inserted(active.gap);
+                moved = Some(source);
+            }
         }
+        // Finishing a move starts the next insertion too, so those waiting
+        // must know their new places by now.
+        let moved = moved.map_or_else(Task::none, |source| self.finish_sidebar_move(&source));
         Task::batch([moved, self.drain_pending_inserts()])
     }
 
@@ -126,9 +125,6 @@ impl PdfWindow {
         self.pending_inserts
             .retain(|pending| pending.ready.is_none() || pending.base_map == current_map);
         if self.pending_inserts.len() < before_len {
-            if self.pending_inserts.is_empty() {
-                self.insert_at = None;
-            }
             self.notice = Some(crate::fl!("pages-insert-cancelled"));
         }
         while let Some(pos) = self
@@ -137,9 +133,6 @@ impl PdfWindow {
             .position(|pending| pending.ready.is_some())
         {
             let pending = self.pending_inserts.remove(pos);
-            if self.pending_inserts.is_empty() {
-                self.insert_at = None;
-            }
             if pending
                 .source
                 .as_ref()
@@ -157,7 +150,11 @@ impl PdfWindow {
                     continue;
                 }
             };
+            // Committing comes back through here. With none waiting, it cannot
+            // start another insertion in place of this one.
+            let waiting = std::mem::take(&mut self.pending_inserts);
             let commit = self.commit_typing();
+            self.pending_inserts = waiting;
             let viewer = self.viewer_mut().unwrap();
             let pages_before = viewer.page_count();
             let at = pending

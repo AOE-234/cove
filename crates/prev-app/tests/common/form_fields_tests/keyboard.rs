@@ -218,6 +218,117 @@ fn an_answer_is_typed_on_the_pages_own_paper() {
     }
 }
 
+/// The box around everything of `color` on the page area, in the window.
+fn drawn(app: &mut prev_test_kit::AppHarness, color: [u8; 3]) -> Option<iced::Rectangle> {
+    let canvas = app.scroller().0;
+    let (w, _, rgba) = render_app_rgba(app, cove_theme(false));
+    let spots = rgba.as_chunks::<4>().0.iter().enumerate();
+    spots
+        .filter(|(_, pixel)| pixel[..3] == color)
+        .map(|(at, _)| {
+            let (x, y) = (at as u32 % w, at as u32 / w);
+            iced::Rectangle::new(
+                iced::Point::new(x as f32 / 2., y as f32 / 2.),
+                iced::Size::new(0.5, 0.5),
+            )
+        })
+        .filter(|spot| spot.is_within(&canvas))
+        .reduce(|a, b| a.union(&b))
+}
+
+/// The open field's place in the window, whether it is in view or not.
+fn field_place(app: &mut prev_test_kit::AppHarness) -> iced::Rectangle {
+    let canvas = app.scroller().0;
+    let viewer = app.viewer();
+    let rect = viewer.edit.field.as_ref().expect("still open").field.rect;
+    let corner = prev_pdf::geometry::Point::new(rect.x0, rect.y0);
+    let (x, y) = viewer.layout.to_document(0, corner).unwrap();
+    let scale = prev::pdf::layout::points_to_pixels(viewer.layout.zoom);
+    iced::Rectangle {
+        x: canvas.x + x - viewer.view.x,
+        y: canvas.y + y - viewer.view.y,
+        width: rect.width() * scale,
+        height: rect.height() * scale,
+    }
+}
+
+#[test]
+fn a_field_scrolled_out_of_view_leaves_the_window_and_keeps_the_keyboard() {
+    use prev::pdf::viewer::{PdfMessage, Zoom};
+    load_toolbar_picture_fonts();
+    for (tabs, name, typed) in [
+        (1, "score", ["7", "8", "9"]),
+        (2, "comments", ["Show ", "the ", "units"]),
+        (6, "result", [""; 3]),
+    ] {
+        let mut app = pdf_fixture_with(900., "Review.pdf", |path| {
+            std::fs::write(path, worksheet()).unwrap()
+        });
+        let path = app.pdf().path().to_owned();
+        app.tell_pdf(PdfMessage::Zoom(Zoom::To(5.)));
+        for _ in 0..tabs {
+            press_key(&mut app, Named::Tab);
+        }
+        finish(&mut app);
+        let open = app.viewer().edit.field.as_ref().unwrap();
+        assert_eq!(open.field.name, name);
+        let place = field_place(&mut app);
+        let color = {
+            let (w, _, rgba) = render_app_rgba(&mut app, cove_theme(false));
+            let (x, y) = (place.center_x(), place.y + 1.);
+            let at = ((y * 2.) as u32 * w + (x * 2.) as u32) as usize * 4;
+            [rgba[at], rgba[at + 1], rgba[at + 2]]
+        };
+        assert!(color[0] > color[2].saturating_add(40), "{name}: {color:?}");
+        let choices = |app: &mut prev_test_kit::AppHarness| label_bounds(app, "Passed").is_some();
+        assert_eq!(choices(&mut app), name == "result");
+
+        for (way, more) in ["above", "below", "left"].into_iter().zip(typed) {
+            let (canvas, place) = (app.scroller().0, field_place(&mut app));
+            let (dx, dy) = match way {
+                "above" => (0., place.y + place.height + 6. - canvas.y),
+                "below" => (0., place.y - canvas.y - canvas.height - 6.),
+                _ => (
+                    place.x + place.width / 2. - canvas.x,
+                    place.y - canvas.y - 40.,
+                ),
+            };
+            app.tell_pdf(PdfMessage::ScrollBy { dx, dy });
+            finish(&mut app);
+            let place = field_place(&mut app);
+            let seen = drawn(&mut app, color);
+            match (way, place.intersection(&canvas)) {
+                ("left", Some(_)) if name == "result" => assert!(choices(&mut app)),
+                ("left", Some(part)) => {
+                    let seen = seen.expect("half of it shows");
+                    assert!(
+                        (seen.x - part.x).abs() < 3.
+                            && (seen.y - part.y).abs() < 3.
+                            && (seen.x + seen.width - part.x - part.width).abs() < 3.,
+                        "{name}: {seen:?}, expected {part:?}"
+                    );
+                }
+                (_, None) => {
+                    assert_eq!(seen, None, "{name} {way}");
+                    assert!(!choices(&mut app), "{name} {way}");
+                }
+                (_, part) => panic!("{name} {way}: scrolled to {part:?}"),
+            }
+            type_text_in_app(&mut app, more);
+        }
+        let mut driver = Driver::new();
+        driver.prev = app.prev;
+        driver.close_and_wait(app.id, LIMIT);
+        let written = typed.concat();
+        let expected = if name == "result" { "A" } else { &written };
+        let fields = qpdf_fields(&path);
+        assert!(
+            fields.iter().any(|(n, _, v)| n == name && v == expected),
+            "{name}: {fields:?}"
+        );
+    }
+}
+
 fn type_and_delete_a_word_then_a_line(
     app: &mut prev_test_kit::AppHarness,
     words: &str,

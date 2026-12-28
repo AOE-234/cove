@@ -9,13 +9,17 @@ use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageReader};
 
-use crate::ImageFormat;
+use crate::{ImageFormat, guard::caught};
 
 /// Cases where writing our single eight-bit frame would discard source data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyOnly {
     MultiPage,
     DeepColour,
+    /// Photoshop's layers, beside the flat picture that is shown.
+    Layers,
+    /// The photo's colors, transparency, date, camera or captions could not be kept.
+    Notes,
 }
 
 pub fn copy_only(bytes: &[u8], format: ImageFormat) -> Option<CopyOnly> {
@@ -33,13 +37,21 @@ pub fn copy_only(bytes: &[u8], format: ImageFormat) -> Option<CopyOnly> {
             {
                 return Some(CopyOnly::DeepColour);
             }
+            const LAYERS: tiff::tags::Tag = tiff::tags::Tag::from_u16_exhaustive(37724);
+            if decoder.image_ifd().directory().contains(LAYERS) {
+                return Some(CopyOnly::Layers);
+            }
+            if crate::tiff_kind::loses_transparency(bytes) {
+                return Some(CopyOnly::Notes);
+            }
         }
         ImageFormat::Png if bytes.get(12..16) == Some(b"IHDR") && bytes.get(24) == Some(&16) => {
             return Some(CopyOnly::DeepColour);
         }
-        _ => {}
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {}
+        _ => return None,
     }
-    None
+    (!crate::notes::kept(bytes)).then_some(CopyOnly::Notes)
 }
 
 pub fn tiff_page_count(file: std::fs::File) -> Option<usize> {
@@ -51,6 +63,8 @@ pub fn tiff_page_count(file: std::fs::File) -> Option<usize> {
     }
     Some(count)
 }
+
+const JPEG_2000_STARTS: [&[u8]; 2] = [b"\0\0\0\x0cjP  \r\n\x87\n", b"\xff\x4f\xff\x51"];
 
 /// Frames shorter than this are shown for this long, as browsers do.
 const MIN_FRAME_DELAY: Duration = Duration::from_millis(20);
@@ -116,9 +130,7 @@ impl std::fmt::Display for DecodeError {
             Self::Invalid(message) => {
                 write!(formatter, "the image is damaged or invalid: {message}")
             }
-            Self::TooLarge(None) => formatter.write_str(
-                "this image is too large to open in Cove (over the 512 MB memory limit)",
-            ),
+            Self::TooLarge(None) => formatter.write_str("this image is too large to open in Cove"),
             Self::TooLarge(Some(message)) => formatter.write_str(message),
             Self::Unsupported(format) => {
                 write!(formatter, "{format:?} images are not supported yet")
@@ -167,7 +179,7 @@ pub fn decode_shared(bytes: &std::sync::Arc<Vec<u8>>, format: ImageFormat) -> Re
 /// Use the still decoder's allocation checks before expanding those pixels.
 pub fn first_frame(bytes: &[u8], format: ImageFormat) -> Result<Frame> {
     let decoded = if image_crate_format(format).is_some() {
-        still(bytes, format)?
+        caught(|| one(bytes, format))?
     } else {
         decode(bytes, format)?
     };
@@ -179,6 +191,10 @@ pub fn first_frame(bytes: &[u8], format: ImageFormat) -> Result<Frame> {
 }
 
 pub fn decode(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
+    caught(|| read(bytes, format))
+}
+
+fn read(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     use ImageFormat::*;
     match format {
         Gif => {
@@ -195,14 +211,24 @@ pub fn decode(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
             }
         }
         WebP => {
-            let decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
             if decoder.has_animation() {
+                if !crate::riff::has_plain_frame(bytes) {
+                    decoder.set_background_color(image::Rgba([0; 4]))?;
+                }
                 animation(decoder.dimensions(), decoder)
             } else {
                 still(bytes, format)
             }
         }
-        Jpeg | Bmp | Ico | Tiff => still(bytes, format),
+        Jpeg | Bmp | Ico | Tiff => one(bytes, format),
+        Jpeg2000
+            if !JPEG_2000_STARTS
+                .iter()
+                .any(|start| bytes.starts_with(start)) =>
+        {
+            Err(DecodeError::Invalid("not a JPEG 2000 photo".into()))
+        }
         Jpeg2000 => crate::mupdf_image::decode(bytes),
         Avif | Heif | Raw => crate::apple::decode(&std::sync::Arc::new(bytes.to_vec()), format),
     }
@@ -234,28 +260,40 @@ pub fn still_size(bytes: &[u8], format: ImageFormat) -> Option<(u32, u32)> {
     if matches!(format, ImageFormat::Gif | ImageFormat::WebP) {
         return None;
     }
-    let mut decoder = still_decoder(bytes, format).ok()?;
-    let (w, h) = decoder.dimensions();
-    Some(if decoder.orientation().ok()?.to_exif() >= 5 {
-        (h, w)
-    } else {
-        (w, h)
+    caught(|| {
+        let mut decoder = still_decoder(bytes, format)?;
+        let (w, h) = decoder.dimensions();
+        Ok(if decoder.orientation()?.to_exif() >= 5 {
+            (h, w)
+        } else {
+            (w, h)
+        })
     })
+    .ok()
 }
 
-fn still_decoder(bytes: &[u8], format: ImageFormat) -> Result<impl ImageDecoder + '_> {
+pub(crate) fn still_decoder(bytes: &[u8], format: ImageFormat) -> Result<impl ImageDecoder + '_> {
     let mut reader = ImageReader::new(Cursor::new(bytes));
     reader.set_format(image_crate_format(format).ok_or(DecodeError::Unsupported(format))?);
+    if format == ImageFormat::Tiff {
+        crate::tiff_kind::rows_fit(bytes)?;
+    }
     let decoder = reader.into_decoder()?;
-    // Reading orientation requires into_decoder(), which skips the allocation
-    // check in ImageReader::decode. Check both the native and RGBA buffers
-    // before DynamicImage allocates from untrusted header dimensions.
+    // Reading orientation bypasses ImageReader’s allocation check.
+    // Budget both the native and RGBA buffers before allocating.
     let (width, height) = decoder.dimensions();
     check_image_size(width, height, decoder.total_bytes())?;
     Ok(decoder)
 }
 
-fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
+fn one(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
+    match format {
+        ImageFormat::Tiff => crate::tiff_kind::still(bytes),
+        _ => still(bytes, format),
+    }
+}
+
+pub(crate) fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
     let mut decoder = still_decoder(bytes, format)?;
     let display_profile = match format {
         ImageFormat::Bmp => crate::encode::bmp_profile(bytes).map(<[u8]>::to_vec),
@@ -263,7 +301,15 @@ fn still(bytes: &[u8], format: ImageFormat) -> Result<Decoded> {
         _ => decoder.icc_profile().ok().flatten(),
     }
     .and_then(crate::apple::DisplayProfile::from_icc);
-    let orientation = decoder.orientation()?;
+    let orientation = match format {
+        // Some programs put the mark of a JPEG's EXIF in front.
+        ImageFormat::WebP => decoder.exif_metadata()?.and_then(|exif| {
+            let exif = exif.strip_prefix(b"Exif\0\0").unwrap_or(&exif);
+            image::metadata::Orientation::from_exif_chunk(exif)
+        }),
+        _ => Some(decoder.orientation()?),
+    }
+    .unwrap_or(image::metadata::Orientation::NoTransforms);
     let frame = to_frame(DynamicImage::from_decoder(decoder)?);
     Ok(Decoded {
         frames: vec![upright(frame, orientation)],
@@ -374,12 +420,16 @@ fn collect_frames<'a>(
     })
 }
 
+pub fn frame_fits(width: u32, height: u32) -> bool {
+    check_image_size(width, height, 0).is_ok()
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use image::{ImageEncoder, RgbaImage};
 
-    fn encode(image: &RgbaImage, format: image::ImageFormat) -> Vec<u8> {
+    pub(crate) fn encode(image: &RgbaImage, format: image::ImageFormat) -> Vec<u8> {
         let mut bytes = Vec::new();
         DynamicImage::ImageRgba8(image.clone())
             .write_to(&mut Cursor::new(&mut bytes), format)
@@ -421,6 +471,16 @@ mod tests {
         assert!(message.contains("too large"), "{message}");
         assert!(!message.contains("damaged"), "{message}");
         assert!(!message.contains("invalid"), "{message}");
+    }
+
+    /// MuPDF goes by the bytes, and would read a TIFF or PSD with this name.
+    #[test]
+    fn another_kind_of_photo_named_jp2_is_refused() {
+        let tiff = encode(&gradient(5, 3), image::ImageFormat::Tiff);
+        assert!(matches!(
+            decode(&tiff, ImageFormat::Jpeg2000),
+            Err(DecodeError::Invalid(_))
+        ));
     }
 
     fn gradient(width: u32, height: u32) -> RgbaImage {
@@ -504,6 +564,20 @@ mod tests {
             decode(&bytes, ImageFormat::Gif),
             Err(DecodeError::TooLarge(None))
         );
+    }
+
+    #[test]
+    fn a_webp_stands_upright_whatever_precedes_its_notes() {
+        let mut notes = b"II*\0\x08\0\0\0\x01\0".to_vec();
+        notes.extend([0x12, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0]);
+        for start in [&b""[..], b"Exif\0\0"] {
+            let webp = encode(&gradient(3, 2), image::ImageFormat::WebP);
+            let mut webp = crate::xmp::open(webp).unwrap();
+            let exif = [start, &notes].concat();
+            img_parts::ImageEXIF::set_exif(&mut webp, Some(exif.into()));
+            let decoded = decode(&crate::xmp::into_bytes(webp), ImageFormat::WebP).unwrap();
+            assert_eq!((decoded.width(), decoded.height()), (2, 3));
+        }
     }
 
     #[test]

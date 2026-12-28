@@ -9,6 +9,17 @@ pub(in crate::pdf) enum SharedChange {
     Figures(prev_pdf::sharpen::Enhancements, u64),
 }
 
+/// How far applying the redactions has come. `AfterSave` waits for the file to
+/// hold every edit up to that one. `Half` stopped partway and is never to be
+/// saved or shared.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Redaction {
+    #[default]
+    Idle,
+    AfterSave(u64),
+    Half,
+}
+
 impl PdfViewer {
     pub(in crate::pdf) fn share_document(&mut self, owner: &Self) {
         debug_assert!(self.handle.same_document(&owner.handle));

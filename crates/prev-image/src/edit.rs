@@ -127,7 +127,7 @@ impl Operation {
                 }
                 RgbaImage::from_raw(width, height, pixels).expect("whole rows")
             }
-            Self::Resize { width, height } => imageops::resize(
+            Self::Resize { width, height } => resized(
                 image,
                 (*width).max(1),
                 (*height).max(1),
@@ -143,6 +143,23 @@ type View<'a> = ImageBuffer<Rgba<u8>, &'a [u8]>;
 
 fn view(width: u32, height: u32, pixels: &[u8]) -> View<'_> {
     View::from_raw(width, height, pixels).expect("frame pixels match its size")
+}
+
+/// A clear pixel's color must not mix into those beside it.
+fn resized(image: &View<'_>, width: u32, height: u32, filter: FilterType) -> RgbaImage {
+    if image.pixels().all(|pixel| pixel[3] == 255) {
+        return imageops::resize(image, width, height, filter);
+    }
+    let mut pixels = image.to_vec();
+    for [r, g, b, a] in pixels.as_chunks_mut::<4>().0 {
+        for channel in [r, g, b] {
+            *channel = ((u16::from(*channel) * u16::from(*a) + 127) / 255) as u8;
+        }
+    }
+    let image = view(image.width(), image.height(), &pixels);
+    let mut out = imageops::resize(&image, width, height, filter);
+    crate::unpremultiply(&mut out);
+    out
 }
 
 /// `image` turned the way its file says to hold it.
@@ -629,7 +646,12 @@ fn sharpened_image(
         return Some(if scale == 1 {
             image
         } else {
-            imageops::resize(&image, w, h, FilterType::CatmullRom)
+            resized(
+                &view(image.width(), image.height(), &image),
+                w,
+                h,
+                FilterType::CatmullRom,
+            )
         });
     };
     let pixels = prev_sharpen::restore_rgba(&image, image.width() as usize, scale, settings, stop)?;

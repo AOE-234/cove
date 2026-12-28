@@ -23,8 +23,6 @@
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
 
-#include <assert.h>
-
 struct pdf_graft_map
 {
 	int refs;
@@ -32,6 +30,8 @@ struct pdf_graft_map
 	pdf_document *src;
 	pdf_document *dst;
 	int *dst_from_src;
+	int *pending; /* Cove: numbers given out, their objects not copied yet */
+	int num_pending;
 };
 
 pdf_graft_map *
@@ -63,6 +63,7 @@ pdf_drop_graft_map(fz_context *ctx, pdf_graft_map *map)
 		pdf_drop_document(ctx, map->src);
 		pdf_drop_document(ctx, map->dst);
 		fz_free(ctx, map->dst_from_src);
+		fz_free(ctx, map->pending);
 		fz_free(ctx, map);
 	}
 }
@@ -90,17 +91,106 @@ pdf_graft_object(fz_context *ctx, pdf_document *dst, pdf_obj *obj)
 	return obj;
 }
 
+/* Cove: copies a value as far as the next reference. What that leads to waits
+ * in map->pending. Followed at once, three hundred bookmarks in a row went as
+ * many calls deep and ran out of room halfway. */
+static pdf_obj *
+graft_value(fz_context *ctx, pdf_graft_map *map, pdf_obj *obj)
+{
+	pdf_obj *copy = NULL;
+	int num, len, i;
+
+	fz_var(copy);
+
+	/* Primitive objects are not bound to a document, so can be re-used as is. */
+	if (!pdf_get_bound_document(ctx, obj))
+		return pdf_keep_obj(ctx, obj);
+
+	if (pdf_is_indirect(ctx, obj))
+	{
+		num = pdf_to_num(ctx, obj);
+		/* Cove: a reference to an object the file does not have is null, as
+		 * the PDF standard says. It used to fail the whole copy. */
+		if (num < 1 || num >= pdf_xref_len(ctx, map->src))
+			return PDF_NULL;
+		if (num >= map->len)
+			fz_throw(ctx, FZ_ERROR_ARGUMENT, "source object number out of range");
+		if (map->dst_from_src[num] == 0)
+		{
+			map->dst_from_src[num] = pdf_create_object(ctx, map->dst);
+			map->pending[map->num_pending++] = num;
+		}
+		return pdf_new_indirect(ctx, map->dst, map->dst_from_src[num], 0);
+	}
+
+	fz_try(ctx)
+	{
+		if (pdf_is_dict(ctx, obj))
+		{
+			len = pdf_dict_len(ctx, obj);
+			copy = pdf_new_dict(ctx, map->dst, len);
+			for (i = 0; i < len; i++)
+				pdf_dict_put_drop(ctx, copy, pdf_dict_get_key(ctx, obj, i),
+					graft_value(ctx, map, pdf_dict_get_val(ctx, obj, i)));
+		}
+		else
+		{
+			len = pdf_array_len(ctx, obj);
+			copy = pdf_new_array(ctx, map->dst, len);
+			for (i = 0; i < len; i++)
+				pdf_array_push_drop(ctx, copy, graft_value(ctx, map, pdf_array_get(ctx, obj, i)));
+		}
+	}
+	fz_catch(ctx)
+	{
+		pdf_drop_obj(ctx, copy);
+		fz_rethrow(ctx);
+	}
+	return copy;
+}
+
+static void
+graft_pending_object(fz_context *ctx, pdf_graft_map *map, int src_num)
+{
+	pdf_obj *obj = NULL;
+	pdf_obj *copy = NULL;
+	pdf_obj *ref = NULL;
+	fz_buffer *buffer = NULL;
+	int num = map->dst_from_src[src_num];
+
+	fz_var(obj);
+	fz_var(copy);
+	fz_var(ref);
+	fz_var(buffer);
+
+	fz_try(ctx)
+	{
+		obj = pdf_new_indirect(ctx, map->src, src_num, 0);
+		copy = graft_value(ctx, map, pdf_resolve_indirect(ctx, obj));
+		pdf_update_object(ctx, map->dst, num, copy);
+		if (pdf_is_stream(ctx, obj))
+		{
+			ref = pdf_new_indirect(ctx, map->dst, num, 0);
+			buffer = pdf_load_raw_stream_number(ctx, map->src, src_num);
+			pdf_update_stream(ctx, map->dst, ref, buffer, 1);
+		}
+	}
+	fz_always(ctx)
+	{
+		fz_drop_buffer(ctx, buffer);
+		pdf_drop_obj(ctx, ref);
+		pdf_drop_obj(ctx, copy);
+		pdf_drop_obj(ctx, obj);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
 pdf_obj *
 pdf_graft_mapped_object(fz_context *ctx, pdf_graft_map *map, pdf_obj *obj)
 {
-	pdf_obj *val, *key;
-	pdf_obj *new_obj = NULL;
-	pdf_obj *new_dict;
-	pdf_obj *new_array;
-	pdf_obj *ref = NULL;
-	fz_buffer *buffer = NULL;
+	pdf_obj *copy = NULL;
 	pdf_document *src;
-	int new_num, src_num, len, i;
 
 	/* Primitive objects are not bound to a document, so can be re-used as is. */
 	src = pdf_get_bound_document(ctx, obj);
@@ -110,121 +200,36 @@ pdf_graft_mapped_object(fz_context *ctx, pdf_graft_map *map, pdf_obj *obj)
 	if (map->src && src != map->src)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "grafted objects must all belong to the same source document");
 
-	if (pdf_is_indirect(ctx, obj))
+	if (map->src == NULL)
 	{
-		src_num = pdf_to_num(ctx, obj);
-
-		if (map->src == NULL)
-		{
-			fz_try(ctx)
-			{
-				map->src = pdf_keep_document(ctx, src);
-				map->len = pdf_xref_len(ctx, src);
-				map->dst_from_src = fz_calloc(ctx, map->len, sizeof(int));
-			}
-			fz_catch(ctx)
-			{
-				pdf_drop_document(ctx, map->src);
-				map->src = NULL;
-				fz_rethrow(ctx);
-			}
-		}
-
-		/* Cove: a reference to an object the file does not have is null, as
-		 * the PDF standard says. It used to fail the whole copy. */
-		if (src_num < 1 || src_num >= pdf_xref_len(ctx, src))
-			return PDF_NULL;
-		if (src_num >= map->len)
-			fz_throw(ctx, FZ_ERROR_ARGUMENT, "source object number out of range");
-
-		/* Check if we have done this one.  If yes, then just
-		 * return our indirect ref */
-		if (map->dst_from_src[src_num] != 0)
-		{
-			int dest_num = map->dst_from_src[src_num];
-			return pdf_new_indirect(ctx, map->dst, dest_num, 0);
-		}
-
-		fz_var(buffer);
-		fz_var(ref);
-		fz_var(new_obj);
-
+		int len = pdf_xref_len(ctx, src);
+		int *pending = fz_calloc(ctx, len, sizeof(int));
 		fz_try(ctx)
-		{
-			/* Create new slot for our src object, set the mapping and call again
-			 * using the resolved indirect reference */
-			new_num = pdf_create_object(ctx, map->dst);
-			map->dst_from_src[src_num] = new_num;
-			new_obj = pdf_graft_mapped_object(ctx, map, pdf_resolve_indirect(ctx, obj));
-
-			/* Return a ref to the new_obj making sure to attach any stream */
-			pdf_update_object(ctx, map->dst, new_num, new_obj);
-			ref = pdf_new_indirect(ctx, map->dst, new_num, 0);
-			if (pdf_is_stream(ctx, obj))
-			{
-				buffer = pdf_load_raw_stream_number(ctx, src, src_num);
-				pdf_update_stream(ctx, map->dst, ref, buffer, 1);
-			}
-		}
-		fz_always(ctx)
-		{
-			pdf_drop_obj(ctx, new_obj);
-			fz_drop_buffer(ctx, buffer);
-		}
+			map->dst_from_src = fz_calloc(ctx, len, sizeof(int));
 		fz_catch(ctx)
 		{
-			pdf_drop_obj(ctx, ref);
+			fz_free(ctx, pending);
 			fz_rethrow(ctx);
 		}
-		return ref;
+		map->pending = pending;
+		map->len = len;
+		map->src = pdf_keep_document(ctx, src);
 	}
-	else if (pdf_is_dict(ctx, obj))
-	{
-		len = pdf_dict_len(ctx, obj);
-		new_dict = pdf_new_dict(ctx, map->dst, len);
 
-		fz_try(ctx)
-		{
-			for (i = 0; i < len; i++)
-			{
-				key = pdf_dict_get_key(ctx, obj, i);
-				val = pdf_dict_get_val(ctx, obj, i);
-				pdf_dict_put_drop(ctx, new_dict, key, pdf_graft_mapped_object(ctx, map, val));
-			}
-		}
-		fz_catch(ctx)
-		{
-			pdf_drop_obj(ctx, new_dict);
-			fz_rethrow(ctx);
-		}
-		return new_dict;
-	}
-	else if (pdf_is_array(ctx, obj))
+	fz_var(copy);
+	fz_try(ctx)
 	{
-		/* Step through the array items handling indirect refs */
-		len = pdf_array_len(ctx, obj);
-		new_array = pdf_new_array(ctx, map->dst, len);
-
-		fz_try(ctx)
-		{
-			for (i = 0; i < len; i++)
-			{
-				val = pdf_array_get(ctx, obj, i);
-				pdf_array_push_drop(ctx, new_array, pdf_graft_mapped_object(ctx, map, val));
-			}
-		}
-		fz_catch(ctx)
-		{
-			pdf_drop_obj(ctx, new_array);
-			fz_rethrow(ctx);
-		}
-		return new_array;
+		copy = graft_value(ctx, map, obj);
+		while (map->num_pending > 0)
+			graft_pending_object(ctx, map, map->pending[--map->num_pending]);
 	}
-	else
+	fz_catch(ctx)
 	{
-		assert("This never happens" == NULL);
-		return NULL;
+		map->num_pending = 0;
+		pdf_drop_obj(ctx, copy);
+		fz_rethrow(ctx);
 	}
+	return copy;
 }
 
 void pdf_graft_mapped_page(fz_context *ctx, pdf_graft_map *map, int page_to, pdf_document *src, int page_from)

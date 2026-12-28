@@ -91,7 +91,9 @@ impl PdfWindow {
             viewer.pick_page(page, Pick::Only);
         }
         let pages = viewer.target_pages();
+        let order = PageOrder::of(viewer);
         self.thumbnail_drag = Some(ThumbnailDrag {
+            order,
             pages: if pages.contains(&page) {
                 pages
             } else {
@@ -187,7 +189,11 @@ impl PdfWindow {
             return Task::none();
         };
         self.clear_thumbnail_hover();
-        if self.page_commands_wait() {
+        if self.half_redacted() {
+            self.show_half_redacted();
+            return Task::none();
+        }
+        if !self.drag_holds(&drag) {
             return Task::none();
         }
         let commit = self.commit_typing();
@@ -197,6 +203,7 @@ impl PdfWindow {
         };
         let name = self.page_drag_name(viewer, &pages);
         let order = PageOrder::of(viewer);
+        let ticket = self.drag_ticket;
         let (send_file, file) = iced::futures::channel::oneshot::channel();
         // The worker takes the edits above first and validates the exported
         // PDF before calling the writer.
@@ -212,6 +219,7 @@ impl PdfWindow {
                     path,
                     bytes: bytes.to_vec(),
                     order,
+                    ticket,
                 });
                 Ok(())
             }),
@@ -233,7 +241,7 @@ impl PdfWindow {
         };
         let gap = self.reorder_gap(&drag);
         self.clear_thumbnail_hover();
-        if self.page_commands_wait() {
+        if !self.drag_holds(&drag) {
             return Task::none();
         }
         match gap {
@@ -261,6 +269,28 @@ impl PdfWindow {
                 }
                 Task::none()
             }
+        }
+    }
+
+    /// Whether the page numbers of `drag` still name the pages it picked up.
+    fn drag_holds(&mut self, drag: &ThumbnailDrag) -> bool {
+        let holds = !self.page_commands_wait()
+            && self
+                .viewer()
+                .is_some_and(|viewer| drag.order.still_in(viewer));
+        if !holds && drag.started.is_some() {
+            self.notice = Some(PAGES_NOT_MOVED.into());
+        }
+        holds
+    }
+
+    /// The pages changed under a held button. The drag would show and take
+    /// whichever pages have its numbers now.
+    pub(in crate::pdf::window) fn end_outdated_drag(&mut self) {
+        if let Some(drag) = self.thumbnail_drag.take() {
+            self.clear_thumbnail_hover();
+            crate::drag::watch_pointer(false);
+            self.drag_holds(&drag);
         }
     }
 

@@ -135,36 +135,6 @@ fn join_keeps_each_grade_and_the_first_active_tab() {
 }
 
 #[test]
-fn release_rejects_a_newly_hidden_target_for_add_and_join() {
-    for row in [false, true] {
-        let mut s = setup("Release.pdf", None);
-        let source_before = std::fs::read(&s.source_path).unwrap();
-        let target_before = std::fs::read(&s.target_path).unwrap();
-        let pointer = if row {
-            draw_target_row(&s);
-            s.on_target(Point::new(220.0, 70.0))
-        } else {
-            s.card(true)
-        };
-        s.move_to(pointer);
-        wait_for_choice(&mut s.driver, s.target);
-        TEST_HIDDEN.with(|h| h.borrow_mut().push(s.target));
-        TEST_BUTTON.set(false);
-        let serial = s.driver.prev.window_drop.as_ref().unwrap().serial;
-        s.driver.send(Message::WindowDropTick(serial));
-        s.driver.run_for(Duration::from_millis(300));
-        TEST_HIDDEN.with(|h| h.borrow_mut().clear());
-        assert_eq!(s.driver.prev.locate(s.source_doc).unwrap().0, s.source);
-        assert_eq!(s.driver.tabs(s.target).len(), 1);
-        assert_eq!(s.pages(s.target), 1);
-        assert_eq!(std::fs::read(&s.source_path).unwrap(), source_before);
-        assert_eq!(std::fs::read(&s.target_path).unwrap(), target_before);
-        assert!(s.driver.prev.window_drop.is_none() && s.driver.prev.motions.is_empty());
-        TEST_POINTER.set(None);
-    }
-}
-
-#[test]
 fn moving_a_window_over_pages_adds_nothing_unless_a_card_is_chosen() {
     let mut s = setup("Student A.pdf", None);
     let target_before = std::fs::read(&s.target_path).unwrap();
@@ -217,7 +187,7 @@ fn moving_a_window_over_pages_adds_nothing_unless_a_card_is_chosen() {
 fn window_drop_onto_add_card_or_pages_gap_copies_pages_with_grades() {
     // 1. Add card carries in-progress typing + undo restores 1 page
     let mut s = setup("Student A.pdf", None);
-    let source_fields = fields_on_disk(&s.source_path, 0);
+    let mut source_fields = fields_on_disk(&s.source_path, 0);
     click_field(&mut s.driver, s.source, "name");
     s.driver
         .send_edit(s.source_doc, EditMessage::FieldInput("A 95/100".into()));
@@ -234,15 +204,16 @@ fn window_drop_onto_add_card_or_pages_gap_copies_pages_with_grades() {
         (s.source, 1)
     );
     assert!(!s.driver.pdf(s.source).unwrap().is_typing());
+    s.driver.send(Message::Perform(s.source, Action::Save));
+    wait_saved(&mut s.driver, s.source_doc);
     assert_eq!(page_count_on_disk(&s.source_path), 1);
-    for ((name, value), (_, before)) in fields_on_disk(&s.source_path, 0).iter().zip(&source_fields)
-    {
+    for (name, value) in &mut source_fields {
         if name == "name" {
-            assert!(value == before || value == "A 95/100", "{name}={value}");
-        } else {
-            assert_eq!(value, before, "{name}");
+            *value = "A 95/100".into();
         }
     }
+    assert_eq!(fields_on_disk(&s.source_path, 0), source_fields);
+    assert!(has_grade(&s.source_path, 0, "A 95/100"));
     s.save_target();
     assert_eq!(page_count_on_disk(&s.target_path), 2);
     assert!(has_grade(&s.target_path, 1, "A 95/100") && fields_empty(&s.target_path, 0));
@@ -1450,6 +1421,13 @@ fn drops_382_markdown_editor_keeps_its_other_tabs_when_split() {
     let peer = s.driver.prev.tab_showing(&path).unwrap();
     s.driver
         .send(Message::Strip(s.source, StripMessage::Select(s.source_doc)));
+    let note = s.source_doc;
+    assert!(s.driver.run_until(LIMIT, |d| {
+        let Content::Document(doc) = &d.prev.tab(note).unwrap().content else {
+            return false;
+        };
+        (doc.markdown.as_ref()).is_some_and(|note| note.counts().0 > 0)
+    }));
     s.driver.send(Message::Markdown(
         s.source_doc,
         markdown::Message::ToggleEdit,
@@ -1502,127 +1480,140 @@ fn drops_382_drag_table() {
         .unwrap()
         .center();
     let inset = folder.size.height - bar.y;
-    for kind in ["tab", "window", "file", "files"] {
-        for target in ["start", "page", "strip", "edge", "folder bar"] {
-            let mut s = setup("Source.pdf", None);
-            let start = target == "start";
-            let finder = matches!(kind, "file" | "files");
-            if start {
-                let task = s.driver.prev.open_paths(Vec::new());
-                s.driver.add(task);
-                place(&mut s.driver, s.target, Point::new(4000., 200.));
-                s.target = *s
-                    .driver
-                    .prev
-                    .windows
-                    .iter()
-                    .find(|(_, w)| matches!(w.active_tab().content, Content::Start(_)))
-                    .unwrap()
-                    .0;
-                place(&mut s.driver, s.target, TARGET);
-            } else {
-                draw_target_row(&s);
-            }
-            s.driver.prev.settings.edge_split_delay = settings::EdgeSplitDelay::Instant;
-            let window = &s.driver.prev.windows[&s.target];
-            let at = match target {
-                "start" => Point::new(230., 180.),
-                "strip" => Point::new(210., 72.),
-                "edge" => window.split_targets(false).unwrap()[1].bounds().center(),
-                "page" => pdf_window::drop_card_bounds(s.canvas).1.center(),
-                // The bottom middle Folder Bar shares the bottom split rail.
-                "folder bar" => {
-                    Point::new(s.canvas.center_x(), s.canvas.y + s.canvas.height - inset)
+    for (receiver, cargo) in [("pdf", "pdf"), ("png", "md"), ("svg", "png"), ("md", "svg")] {
+        for kind in ["tab", "window", "file", "files"] {
+            for target in ["start", "page", "strip", "edge", "folder bar"] {
+                let mut s = setup_target(receiver, &format!("Source.{cargo}"), sample(cargo).1);
+                let start = target == "start";
+                let finder = matches!(kind, "file" | "files");
+                if start {
+                    let task = s.driver.prev.open_paths(Vec::new());
+                    s.driver.add(task);
+                    place(&mut s.driver, s.target, Point::new(4000., 200.));
+                    s.target = *s
+                        .driver
+                        .prev
+                        .windows
+                        .iter()
+                        .find(|(_, w)| matches!(w.active_tab().content, Content::Start(_)))
+                        .unwrap()
+                        .0;
+                    place(&mut s.driver, s.target, TARGET);
+                } else {
+                    draw_target_row(&s);
                 }
-                _ => unreachable!(),
-            };
-            let split = matches!(target, "edge" | "folder bar");
-            let at = at + Vector::new(rng.usize(13) as f32 - 6., rng.usize(5) as f32 - 2.);
-            let count = if kind == "files" { 2 + rng.usize(4) } else { 1 };
-            let files: Vec<_> = (0..count)
-                .map(|i| student(s._dir.path(), &s.target_path, &format!("Dropped {i}.pdf")))
-                .collect();
-            if finder {
-                let surface = 38333;
-                s.driver.prev.windows.get_mut(&s.target).unwrap().surface = Some(surface);
-                let (x, y) = (at.x.into(), at.y.into());
-                surface_drag(
-                    &mut s.driver,
-                    surface,
-                    DragEvent::Entered {
-                        surface,
-                        x,
-                        y,
-                        accepted: true,
-                    },
-                    count,
-                );
-                surface_drag(
-                    &mut s.driver,
-                    surface,
-                    DragEvent::Dropped {
-                        surface,
-                        x,
-                        y,
-                        mime: prev::dnd::URI_LIST_MIME.into(),
-                        data: files.iter().flat_map(|p| prev::drag::uri_list(p)).collect(),
-                        action: prev::drag::Action::Copy,
-                    },
-                    count,
-                );
-            } else if kind == "tab" {
-                let to = s.on_target(at) - Vector::new(s.home.x, s.home.y);
-                carry_tab(
-                    &mut s.driver,
-                    s.source,
-                    s.source_doc,
-                    Some(to),
-                    Vector::ZERO,
-                );
-                past_settle(&mut s.driver);
-                s.driver.send(Message::Strip(
-                    s.source,
-                    StripMessage::DragOut {
-                        doc: s.source_doc,
-                        from: Point::new(220., 70.),
-                        to,
-                    },
-                ));
-            } else {
-                s.move_on(s.on_target(at));
-                past_settle(&mut s.driver);
-                s.let_go();
-            }
-            assert!(
-                s.driver.run_until(LIMIT, |d| {
-                    let w = d.prev.windows.get(&s.target);
-                    if split {
-                        return w.is_some_and(|w| {
-                            if count > 1 {
-                                w.active_tab()
-                                    .notice
-                                    .as_ref()
-                                    .is_some_and(|n| n.contains("one document"))
-                            } else {
-                                w.pair().is_some()
-                            }
-                        });
+                s.driver.prev.settings.edge_split_delay = settings::EdgeSplitDelay::Instant;
+                let window = &s.driver.prev.windows[&s.target];
+                let at = match target {
+                    "start" => Point::new(230., 180.),
+                    "strip" => Point::new(210., 72.),
+                    "edge" => window.split_targets(false).unwrap()[1].bounds().center(),
+                    "page" if receiver == "pdf" => {
+                        pdf_window::drop_card_bounds(s.canvas).1.center()
                     }
-                    if finder {
-                        files.iter().all(|f| {
-                            d.prev.tab_showing(f).is_some_and(|doc| {
-                                start || d.prev.locate(doc).unwrap().0 == s.target
+                    "page" => window.card_bounds().center(),
+                    // The bottom middle Folder Bar shares the bottom split rail.
+                    "folder bar" => {
+                        Point::new(s.canvas.center_x(), s.canvas.y + s.canvas.height - inset)
+                    }
+                    _ => unreachable!(),
+                };
+                let split = matches!(target, "edge" | "folder bar");
+                let at = at + Vector::new(rng.usize(13) as f32 - 6., rng.usize(5) as f32 - 2.);
+                let count = if kind == "files" { 2 + rng.usize(4) } else { 1 };
+                let files: Vec<_> = (0..count)
+                    .map(|i| {
+                        student(
+                            s._dir.path(),
+                            &s.source_path,
+                            &format!("Dropped {i}.{cargo}"),
+                        )
+                    })
+                    .collect();
+                if finder {
+                    let surface = 38333;
+                    s.driver.prev.windows.get_mut(&s.target).unwrap().surface = Some(surface);
+                    let (x, y) = (at.x.into(), at.y.into());
+                    surface_drag(
+                        &mut s.driver,
+                        surface,
+                        DragEvent::Entered {
+                            surface,
+                            x,
+                            y,
+                            accepted: true,
+                        },
+                        count,
+                    );
+                    surface_drag(
+                        &mut s.driver,
+                        surface,
+                        DragEvent::Dropped {
+                            surface,
+                            x,
+                            y,
+                            mime: prev::dnd::URI_LIST_MIME.into(),
+                            data: files.iter().flat_map(|p| prev::drag::uri_list(p)).collect(),
+                            action: prev::drag::Action::Copy,
+                        },
+                        count,
+                    );
+                } else if kind == "tab" {
+                    let to = s.on_target(at) - Vector::new(s.home.x, s.home.y);
+                    carry_tab(
+                        &mut s.driver,
+                        s.source,
+                        s.source_doc,
+                        Some(to),
+                        Vector::ZERO,
+                    );
+                    past_settle(&mut s.driver);
+                    s.driver.send(Message::Strip(
+                        s.source,
+                        StripMessage::DragOut {
+                            doc: s.source_doc,
+                            from: Point::new(220., 70.),
+                            to,
+                        },
+                    ));
+                } else {
+                    s.move_on(s.on_target(at));
+                    past_settle(&mut s.driver);
+                    s.let_go();
+                }
+                assert!(
+                    s.driver.run_until(LIMIT, |d| {
+                        let w = d.prev.windows.get(&s.target);
+                        if split {
+                            return w.is_some_and(|w| {
+                                if count > 1 {
+                                    w.active_tab()
+                                        .notice
+                                        .as_ref()
+                                        .is_some_and(|n| n.contains("one document"))
+                                } else {
+                                    w.pair().is_some()
+                                }
+                            });
+                        }
+                        if finder {
+                            files.iter().all(|f| {
+                                d.prev.tab_showing(f).is_some_and(|doc| {
+                                    start || d.prev.locate(doc).unwrap().0 == s.target
+                                })
                             })
-                        })
-                    } else {
-                        d.prev
-                            .locate(s.source_doc)
-                            .is_some_and(|(id, _)| id == s.target)
-                    }
-                }),
-                "{kind} onto {target}"
-            );
-            TEST_POINTER.set(None);
+                        } else {
+                            d.prev
+                                .locate(s.source_doc)
+                                .is_some_and(|(id, _)| id == s.target)
+                        }
+                    }),
+                    "{kind} {cargo} onto {target} of {receiver}"
+                );
+                TEST_POINTER.set(None);
+            }
         }
     }
 }
+
+mod cancel;

@@ -315,7 +315,7 @@ fn previews_scale_crops_to_the_small_copy() {
 }
 
 #[test]
-fn saves_in_place_with_a_version() {
+fn saving_in_place_writes_the_edited_pixels() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("pic.png");
     let frame = Frame {

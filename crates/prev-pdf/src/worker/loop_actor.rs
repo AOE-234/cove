@@ -8,9 +8,7 @@ impl DocumentThread {
         expected_stamp: Option<FileStamp>,
         shared_stamp: Arc<Mutex<Option<FileStamp>>>,
     ) -> Self {
-        *shared_stamp
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner()) = expected_stamp;
+        *shared_stamp.lock().unwrap_or_else(|e| e.into_inner()) = expected_stamp;
         Self {
             stopped: document.was_repaired().then_some(WriteStop::Repaired),
             document,
@@ -25,8 +23,9 @@ impl DocumentThread {
             searches: VecDeque::new(),
             words: ReadWords::default(),
             next: None,
-            edited: false,
+            revision: 0,
             typing_on_disk: false,
+            redacted: None,
             page_order_lost: false,
         }
     }
@@ -152,17 +151,18 @@ impl DocumentThread {
                 other_pages = self.document.set_field(page, *id, value)?
             }
         }
-        self.edited = true;
         other_pages.retain(|&p| p != page);
         self.displays
             .retain(|p, _| *p != page && !other_pages.contains(p));
         self.recent.retain(|p| self.displays.contains_key(p));
-        self.words = ReadWords::default();
+        let words = words::lock(&self.words).after(page, &other_pages);
+        self.words = words;
         Ok(Edited {
             other_pages,
             page,
             snapshot: None,
             removed,
+            revision: self.changed(),
         })
     }
 
@@ -191,31 +191,20 @@ impl DocumentThread {
         Ok(completed)
     }
 
-    fn lose_page_order(&mut self) -> Error {
-        self.edited = true;
-        self.page_order_lost = true;
-        self.stopped = Some(WriteStop::Failed);
-        Error::WritesStopped(WriteStop::Failed)
-    }
-
-    pub(super) fn require_page_order(&self) -> Result<()> {
-        if self.page_order_lost {
-            return Err(Error::WritesStopped(WriteStop::Failed));
-        }
-        Ok(())
-    }
-
-    /// A page change that fails leaves the window with the pages it had. If
-    /// the document's are not those, a mark made next would land on another
-    /// page, so nothing more is written.
+    /// After a page change that fails, the window has the pages it had. Nothing
+    /// more is written if the document's are not those, as the next mark would
+    /// land on another, or if it is half redacted and would look finished.
     fn page_edit(&mut self, edit: PageEdit) -> Result<Restructured> {
         self.require_page_order()?;
-        let before = self.document.page_count()?;
-        let result = self.change_pages(edit);
-        if result.is_err() && self.document.page_count() != Ok(before) {
-            return Err(self.lose_page_order());
+        if let (PageEdit::ApplyRedactions, Some(stop)) = (&edit, self.stopped) {
+            return Err(Error::WritesStopped(stop));
         }
-        result
+        let before = self.document.page_count()?;
+        match self.change_pages(edit) {
+            Err(Error::WritesStopped(stop)) => Err(self.stop_edits(stop)),
+            Err(_) if self.document.page_count() != Ok(before) => Err(self.lose_page_order()),
+            result => result,
+        }
     }
 
     fn change_pages(&mut self, edit: PageEdit) -> Result<Restructured> {
@@ -300,11 +289,10 @@ impl DocumentThread {
                 )?;
                 PageOutcome::Cropped(before)
             }
-            PageEdit::ApplyRedactions => PageOutcome::Redacted(self.document.apply_redactions()?),
+            PageEdit::ApplyRedactions => PageOutcome::Redacted(self.redact()?),
         };
         // The edit succeeded. If the window cannot learn the new order,
         // even a matching page count no longer makes a save safe.
-        self.edited = true;
         self.figures
             .remap(self.document.as_ref(), mapping, &outcome);
         let info = self.info().map_err(|_| self.lose_page_order())?;
@@ -312,6 +300,7 @@ impl DocumentThread {
             figures: self.figures.active.clone(),
             info,
             outcome,
+            revision: self.changed(),
         })
     }
 
@@ -363,15 +352,15 @@ impl DocumentThread {
                 let _ = reply.send(self.markup(page));
             }
             Request::AllAnnotations(reply) => {
-                let result = self.document.page_count().and_then(|count| {
+                let result = self.document.page_count().map(|count| {
                     let mut pages = Vec::new();
                     for page in 0..count {
-                        let annotations = self.document.annotations(page)?;
+                        let annotations = self.document.annotations(page).unwrap_or_default();
                         if !annotations.is_empty() {
                             pages.push((page, annotations));
                         }
                     }
-                    Ok(pages)
+                    pages
                 });
                 let _ = reply.send(result);
             }
@@ -475,30 +464,33 @@ impl DocumentThread {
             let first = search.searched == 0 && search.ahead.is_empty();
             let (sender, found) = mpsc::channel();
             search.ahead.push_back(found);
-            let words = self.words.lock().unwrap_or_else(|e| e.into_inner());
-            let read = words.get(&page).map(|words| {
-                let possible = words.letters.contains(&search.letters);
-                (possible, words.needs_reading)
-            });
-            drop(words);
-            if let Some((false, needs_reading)) = read {
+            let read = words::lock(&self.words).get(page);
+            let passed = |words: &&Arc<PageWords>| !words.letters.contains(&search.letters);
+            if let Some(words) = read.as_ref().filter(passed) {
                 let _ = sender.send(Found {
                     page,
                     hits: Vec::new(),
-                    needs_reading,
+                    needs_reading: words.needs_reading,
                 });
             } else {
-                let display = if first || self.displays.len() < DISPLAY_CACHE_PAGES {
-                    self.display(page)
-                } else if let Some(cached) = self.displays.get(&page) {
-                    Ok(Arc::clone(cached))
-                } else {
-                    self.document.display(page)
+                let kept = read.as_ref().and_then(|words| words.text.clone());
+                let text: Box<dyn FnOnce() -> Result<Arc<TextLayout>> + Send> = match kept {
+                    Some(text) => Box::new(|| Ok(text)),
+                    None => {
+                        let display = if first || self.displays.len() < DISPLAY_CACHE_PAGES {
+                            self.display(page)
+                        } else if let Some(cached) = self.displays.get(&page) {
+                            Ok(Arc::clone(cached))
+                        } else {
+                            self.document.display(page)
+                        };
+                        Box::new(|| display?.shared_text())
+                    }
                 };
                 let needle = search.needle.clone();
                 let words = read.is_none().then(|| Arc::clone(&self.words));
                 drop(search_pool().submit(0, search.ticket.clone(), move || {
-                    let Ok(text) = display.and_then(|display| display.shared_text()) else {
+                    let Ok(text) = text() else {
                         let _ = sender.send(Found {
                             page,
                             hits: Vec::new(),
@@ -513,14 +505,8 @@ impl DocumentThread {
                         hits,
                     });
                     if let Some(words) = words {
-                        let read = PageWords {
-                            letters: text.letters(),
-                            needs_reading: text.needs_reading(false),
-                        };
-                        words
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(page, read);
+                        let read = PageWords::read(text);
+                        words::lock(&words).insert(page, read);
                     }
                 }));
             }

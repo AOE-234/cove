@@ -81,7 +81,7 @@ impl Command {
             Self::Ask => "Ask Assistant…".into(),
             Self::Image(action) => action.label().into(),
             Self::Copy | Self::CopyArea => crate::fl!("menu-copy"),
-            Self::CropSelection => crate::fl!("pdf-context-crop-selection"),
+            Self::CropSelection => crate::fl!("menu-crop"),
             Self::LookUp => look_up_label(text),
             Self::SearchWeb => crate::fl!("pdf-search-web"),
             Self::Highlight => crate::fl!("markup-tool-highlight"),

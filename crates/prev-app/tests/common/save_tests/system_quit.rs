@@ -60,6 +60,64 @@ fn a_rename_does_not_begin_while_the_mac_is_quitting_cove() {
     assert_eq!(field_on_disk(&graded, "name").value, "Grade 94");
 }
 
+fn trashed(path: &Path) -> PathBuf {
+    let new = path.with_file_name(format!("cove-trash-{}.pdf", uuid()));
+    std::fs::rename(path, &new).unwrap();
+    new
+}
+
+fn uuid() -> String {
+    new_id().to_string()
+}
+
+fn trash_with_a_grade(d: &mut Driver, w: window::Id) -> impl FnOnce() + use<> {
+    let release = d.block_pdf_worker(w, LIMIT);
+    d.edit(w, note("Grade 91"));
+    let task = d.prev.shortcut(d.prev.doc(w), Action::MoveToTrash);
+    d.add(task);
+    let ticket = *d.prev.trash_questions.keys().last().unwrap();
+    d.send(Message::External(External::TrashAnswered(
+        ticket, true, false,
+    )));
+    release
+}
+
+fn reached_the_trash(d: &mut Driver, path: &Path) {
+    wait_for(d, "leaving", |d| {
+        d.exited || d.prev.system_quit_replies == [true]
+    });
+    assert!(d.prev.trash_notes.is_empty(), "{:?}", d.prev.trash_notes);
+    assert!(!path.exists() && d.prev.trash_landed.len() == 1);
+    assert_eq!(notes_on_disk(&d.prev.trash_landed[0]), ["Grade 91"]);
+}
+
+#[test]
+fn a_file_on_its_way_to_the_trash_gets_there_before_cove_quits() {
+    for case in ["mac", "slower file"] {
+        let (_dir, path) = form_in_folder();
+        let (_other, slow) = form_in_folder();
+        let path = trashed(&path);
+        let (mut d, w) = Driver::new().with_file(&path);
+        let other = d.open(&slow);
+        let release = trash_with_a_grade(&mut d, w);
+        if case == "mac" {
+            system_quit(&mut d);
+            release();
+        } else {
+            let last = d.block_pdf_worker(other, LIMIT);
+            d.edit(other, note("Grade 92"));
+            d.quit(other);
+            release();
+            d.run_for(Duration::from_millis(300));
+            assert!(!d.exited && d.prev.trash_notes.is_empty());
+            last();
+        }
+        reached_the_trash(&mut d, &path);
+        let graded = notes_on_disk(&slow);
+        assert_eq!(graded.is_empty(), case == "mac");
+    }
+}
+
 fn type_grade(d: &mut Driver, id: window::Id) {
     use iced::widget::text_editor::{Action as TextAction, Edit};
     use prev::pdf::{markup::Tool, viewer::PdfMessage};
@@ -344,10 +402,7 @@ fn revising_an_exported_photo_grade_cancels_system_quit_and_exports_the_revision
 
     d.send_image(doc, Image::Close(image_window::CloseChoice::Export));
     d.send(Message::Image(doc, Image::ExportFormat("png")));
-    d.send_image(
-        doc,
-        Image::ExportTarget(Ok(Some((export_revised.clone(), vec![])))),
-    );
+    d.send_image(doc, Image::ExportTarget(Ok(Some(export_revised.clone()))));
     assert!(!export_revised.exists());
     system_quit(&mut d);
     // Quit waits for the in-flight revised export to finish writing before
@@ -427,7 +482,7 @@ fn first_typed_photo_grade_reaches_export_close_export_and_print() {
             }
             let out = dir.path().join("marked.png");
             d.send(send(Image::ExportFormat("png")));
-            d.send(send(Image::ExportTarget(Ok(Some((out.clone(), vec![]))))));
+            d.send(send(Image::ExportTarget(Ok(Some(out.clone())))));
             wait_for(&mut d, "marked PNG", |_| out.is_file());
             assert!(
                 ::image::open(out).unwrap().to_rgba8() != original,
@@ -487,6 +542,41 @@ fn markup_preferences_report_disk_errors_after_the_input_event() {
     wait_for(&mut d, "settings error", |d| {
         d.prev.settings_error.is_some()
     });
+}
+
+#[test]
+fn a_choice_refused_once_or_made_under_another_message_is_on_disk_after_quit() {
+    use prev::pdf::viewer::editing::ToolSetting;
+    for refused in [true, false] {
+        let (dir, path) = form_in_folder();
+        let folder = dir.path().join("Settings");
+        let prefs = folder.join("settings.toml");
+        let (mut d, id) = Driver::new().with_file(&path);
+        d.prev.settings_path = Some(prefs.clone());
+        let width = |d: &mut Driver, width| {
+            let set = EditMessage::ToolSetting(ToolSetting::PenWidth(width), false);
+            d.send_edit(d.prev.doc(id), set);
+        };
+        if refused {
+            std::fs::write(&folder, "in the way").unwrap();
+            width(&mut d, 7.);
+            wait_for(&mut d, "refused", |d| d.prev.settings_error.is_some());
+            std::fs::remove_file(&folder).unwrap();
+            std::fs::create_dir(&folder).unwrap();
+        } else {
+            std::fs::create_dir(&folder).unwrap();
+            let other = Some("Two commands use ⌘K.".to_owned());
+            d.prev.settings_error = other.clone();
+            width(&mut d, 5.);
+            wait_for(&mut d, "written", |_| prefs.exists());
+            width(&mut d, 7.);
+            assert_eq!(d.prev.settings_error, other);
+        }
+        d.quit(id);
+        wait_for(&mut d, "Quit", |d| d.exited);
+        let saved = Settings::load_from(&prefs).unwrap().markup_tools.unwrap();
+        assert_eq!(saved.pen_width, 7., "{refused}");
+    }
 }
 
 #[test]
@@ -694,7 +784,7 @@ fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open
             dir.path().join("marked.png")
         };
         d.send_image(doc, Image::ExportFormat("png"));
-        d.send_image(doc, Image::ExportTarget(Ok(Some((out.clone(), vec![])))));
+        d.send_image(doc, Image::ExportTarget(Ok(Some(out.clone()))));
         wait_for(&mut d, "export result", |d| {
             d.images(id)
                 .unwrap()
@@ -707,8 +797,8 @@ fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open
         assert_eq!(pixels.dimensions(), (1200, 900));
         // SHA-256 of all reopened RGBA pixels with smoothed ink.
         let expected = [
-            67, 2, 166, 216, 250, 58, 175, 2, 1, 103, 168, 72, 183, 108, 79, 20, 153, 158, 72, 89,
-            235, 151, 158, 148, 197, 68, 132, 160, 189, 60, 80, 196,
+            30, 184, 68, 170, 123, 98, 138, 209, 108, 147, 48, 62, 42, 209, 68, 165, 135, 253, 79,
+            108, 135, 170, 20, 131, 148, 150, 58, 4, 28, 129, 113, 145,
         ];
         assert_eq!(Sha256::digest(pixels.as_raw()).as_slice(), expected);
         if route != "replace" {
@@ -720,217 +810,7 @@ fn photo_stroke_reopens_pixel_exact_after_export_or_close_with_another_file_open
 }
 
 #[cfg(feature = "public-updates")]
-mod update_311 {
-    use super::*;
-    use prev::app::updates::{Event, State};
-
-    fn restart(d: &mut Driver, root: &Path) {
-        d.prev.updates.fixture(root);
-        d.send(Message::Updates(Event::Act));
-    }
-
-    #[test]
-    fn typed_grade_and_late_edit_both_reach_disk_before_restart() {
-        let (dir, a) = form_in_folder();
-        let (_other, b) = form_in_folder();
-        let original = std::fs::read(&b).unwrap();
-        let (mut d, w) = Driver::new().with_file(&a);
-        d.open(&b);
-        type_grade(&mut d, w);
-        let release = d.block_pdf_worker(w, LIMIT);
-        restart(&mut d, dir.path());
-        d.run_for(Duration::from_millis(25));
-        assert!(d.prev.updates.handoffs.is_empty() && !d.exited);
-        assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saving);
-        assert!(notes_on_disk(&a).is_empty());
-        release();
-        wait_for(&mut d, "grade and exit", |d| d.exited);
-        assert_eq!(d.prev.updates.handoffs, [true]);
-        assert_eq!(notes_on_disk(&a), ["Grade A"]);
-        assert!(notes_on_disk(&b).is_empty());
-        assert_eq!(std::fs::read(&b).unwrap(), original);
-
-        let (mut d, wa) = Driver::new().with_file(&a);
-        let wb = d.open(&b);
-        let release = d.block_pdf_worker(wb, LIMIT);
-        d.edit(wb, note("Pending"));
-        restart(&mut d, dir.path());
-        wait_for(&mut d, "first pass", |d| {
-            !d.prev.closing.contains_key(&d.prev.doc(wa))
-        });
-        d.edit(wa, fill(&a, "Late"));
-        release();
-        wait_for(&mut d, "late edit", |d| d.exited);
-        assert_eq!(field_on_disk(&a, "name").value, "Late");
-        assert_eq!(notes_on_disk(&b), ["Pending"]);
-        assert_eq!(d.prev.updates.handoffs, [true]);
-    }
-
-    #[test]
-    fn pending_grade_and_form_hold_restart_and_quit_until_both_files_are_safe() {
-        for relaunch in [true, false] {
-            let (dir, a) = form_in_folder();
-            let (_other, b) = form_in_folder();
-            let before = std::fs::read(&b).unwrap();
-            let (mut d, wa) = Driver::new().with_file(&a);
-            let wb = d.open(&b);
-            d.edit(wa, note("Grade A"));
-            click_field(&mut d, wa, "name");
-            type_text(&mut d, wa, "Ada");
-            let release = d.block_pdf_worker(wa, LIMIT);
-            d.prev.updates.fixture(dir.path());
-            if relaunch {
-                d.send(Message::Updates(Event::Act));
-            } else {
-                d.quit(wb);
-            }
-            d.run_for(Duration::from_millis(30));
-            assert_eq!(d.prev.save_state(d.prev.doc(wa)), SaveState::Saving);
-            assert!(d.prev.updates.handoffs.is_empty() && !d.exited);
-            release();
-            wait_for(&mut d, "safe exit", |d| d.exited);
-            assert_eq!(d.prev.updates.handoffs, [relaunch]);
-            assert_eq!(notes_on_disk(&a), ["Grade A"]);
-            assert_eq!(field_on_disk(&a, "name").value, "Ada");
-            assert!(notes_on_disk(&b).is_empty());
-            assert_eq!(std::fs::read(&b).unwrap(), before);
-        }
-    }
-
-    /// Start's ↻ asks, then restarts through the same Quit
-    /// safeguard.
-    #[test]
-    fn update_319_start_button_restart_waits_for_pending_grade() {
-        let (dir, a) = form_in_folder();
-        let (mut d, w) = Driver::new().with_file(&a);
-        d.edit(w, note("Grade A"));
-        let release = d.block_pdf_worker(w, LIMIT);
-        d.prev.updates.fixture(dir.path());
-        d.send(Message::Updates(Event::Button));
-        d.run_for(Duration::from_millis(30));
-        assert!(d.prev.updates.asking && !d.prev.updates.restart && !d.exited);
-        d.send(Message::Updates(Event::Answered(true)));
-        d.run_for(Duration::from_millis(30));
-        assert_eq!(d.prev.save_state(d.prev.doc(w)), SaveState::Saving);
-        assert!(d.prev.updates.handoffs.is_empty() && !d.exited);
-        release();
-        wait_for(&mut d, "safe exit", |d| d.exited);
-        assert_eq!(d.prev.updates.handoffs, [true]);
-        assert_eq!(notes_on_disk(&a), ["Grade A"]);
-    }
-
-    #[test]
-    fn changed_file_timeout_and_layout_error_leave_offer_ready() {
-        for reason in ["changed", "timeout", "layout"] {
-            let (dir, a) = form_in_folder();
-            let (mut d, w) = Driver::new().with_file(&a);
-            d.edit(w, note("Grade A"));
-            let release = d.block_pdf_worker(w, LIMIT);
-            if reason == "changed" {
-                replace_on_disk(&a, &form_pdf());
-            }
-            restart(&mut d, dir.path());
-            if reason == "timeout" {
-                d.send(Message::SystemQuitWaitOver(d.prev.system_quit_ticket));
-            }
-            if reason == "layout" {
-                std::fs::create_dir(d.prev.updates.restart_path().unwrap()).unwrap();
-            }
-            release();
-            wait_for(&mut d, "cancel", |d| !d.prev.quit_in_progress());
-            assert!(!d.exited && !d.prev.updates.restart && d.prev.updates.handoffs.is_empty());
-            assert!(matches!(d.prev.updates.state, State::Ready(..)));
-            if reason == "layout" {
-                assert!(d.prev.updates.problem.is_some());
-            }
-            if reason == "changed" {
-                assert!(notes_on_disk(&a).is_empty());
-            }
-        }
-    }
-
-    #[test]
-    fn opt_out_drops_stage_ignores_old_completion_and_suppresses_actions() {
-        let (dir, a) = form_in_folder();
-        let (mut d, w) = Driver::new().with_file(&a);
-        d.prev.updates.fixture(dir.path());
-        let State::Ready(_, stage) = &d.prev.updates.state else {
-            unreachable!()
-        };
-        let path = stage.dir.clone();
-        d.send(Message::Updates(Event::Enable(false)));
-        assert!(!path.exists());
-        for event in [
-            Event::Act,
-            Event::Timer(1),
-            Event::Finished(0, State::Failed),
-        ] {
-            d.send(Message::Updates(event));
-            assert!(matches!(d.prev.updates.state, State::Idle));
-        }
-        d.quit_and_wait(w, LIMIT);
-        assert!(d.prev.updates.handoffs.is_empty());
-        let mut second = Driver::new();
-        second.prev.updates.fixture(dir.path());
-        assert!(!second.prev.updates.enabled);
-    }
-
-    #[test]
-    fn unexported_photo_and_closed_window_writes_veto_restart() {
-        let (dir, p) = png_in_folder(500, 400);
-        let (mut d, w) = Driver::new().with_file(&p);
-        d.open_photo_markup(w, Some("Grade A"), LIMIT);
-        restart(&mut d, dir.path());
-        assert!(!d.prev.updates.restart && d.prev.updates.handoffs.is_empty());
-        let output = dir.path().join("export.png");
-        d.export_photo_png(w, &output);
-        wait_for(&mut d, "exported image", |_| ::image::open(&output).is_ok());
-        assert_ne!(
-            ::image::open(output).unwrap().to_rgba8(),
-            ::image::open(p).unwrap().to_rgba8()
-        );
-
-        let (dir, a) = form_in_folder();
-        let (_other, b) = form_in_folder();
-        let (mut d, w) = Driver::new().with_file(&a);
-        d.open(&b);
-        let release = d.block_pdf_worker(w, LIMIT);
-        d.edit(w, note("Closed"));
-        d.send(Message::WindowClosed(w));
-        restart(&mut d, dir.path());
-        assert!(d.prev.updates.handoffs.is_empty());
-        release();
-        wait_for(&mut d, "last write", |d| d.exited);
-        assert_eq!(d.prev.updates.handoffs, [true]);
-        assert_eq!(notes_on_disk(&a), ["Closed"]);
-    }
-
-    #[test]
-    fn markdown_edit_is_never_discarded_on_restart() {
-        use iced::widget::text_editor;
-        use markdown::Message as M;
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("notes.md");
-        std::fs::write(&file, "exam").unwrap();
-        let mut d = Driver::new();
-        let (_, doc) = d.open_markdown(&file, LIMIT);
-        d.send_markdown(doc, M::ToggleEdit);
-        d.send_markdown(
-            doc,
-            M::EditAction(text_editor::Action::Edit(text_editor::Edit::Insert('!'))),
-        );
-        restart(&mut d, dir.path());
-        d.run_for(Duration::from_millis(30));
-        // Cove asks about the edit, and does nothing until it is answered.
-        assert!(!d.prev.updates.restart && d.prev.updates.handoffs.is_empty() && !d.exited);
-        assert_eq!(d.prev.save_state(doc), SaveState::Owed);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "exam");
-        d.send_markdown(doc, M::LeaveDecision(markdown::LeaveChoice::Save));
-        wait_for(&mut d, "note and exit", |d| d.exited);
-        assert_eq!(d.prev.updates.handoffs, [false]);
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "!exam");
-    }
-}
+mod update_311;
 
 #[cfg(feature = "public-updates")]
 mod review_319 {
@@ -998,10 +878,6 @@ mod review_319 {
                 let (fresh, id) = Driver::new().with_file(p);
                 assert_eq!(fresh.prev.save_state(fresh.prev.doc(id)), SaveState::Saved);
             }
-            println!(
-                "ok: typed into {}",
-                if into_second { "second" } else { "first" }
-            );
         }
     }
 
@@ -1196,10 +1072,7 @@ mod review_321 {
         let doc = d.prev.doc(id);
         d.send_image(doc, Image::Export);
         d.send_image(doc, Image::ExportFormat("png"));
-        d.send_image(
-            doc,
-            Image::ExportTarget(Ok(Some((out.to_path_buf(), vec![])))),
-        );
+        d.send_image(doc, Image::ExportTarget(Ok(Some(out.to_path_buf()))));
         wait_for(d, "export result", |d| {
             d.images(id)
                 .unwrap()
@@ -1244,10 +1117,6 @@ mod review_321 {
         assert_eq!(saved.dimensions(), (600, 400));
         assert_eq!(icc(&a), Some(profile()), "profile after marked export");
         let marked = saved.pixels().filter(|p| p.0 != P3).count();
-        println!(
-            "REVIEW crop+mark: {marked} marked pixels, corner {:?}",
-            saved.get_pixel(590, 390)
-        );
         assert!(marked > 0 && marked < 30_000);
         assert_eq!(saved.get_pixel(590, 390).0, P3);
         assert_eq!(saved.get_pixel(300, 300).0, P3);
@@ -1272,9 +1141,6 @@ mod review_321 {
         let saved = ::image::open(&a).unwrap().to_rgba8();
         let changed = saved.pixels().filter(|p| p.0 != P3).count();
         let centre = saved.get_pixel(350, 300).0;
-        println!(
-            "REVIEW photo magnifier: {changed} changed pixels; photo {P3:?}, centre of magnifier {centre:?}"
-        );
         assert!(changed > 200, "a magnifier border was saved");
         assert!(
             centre.iter().zip(P3).all(|(a, b)| a.abs_diff(b) <= 3),
@@ -1346,7 +1212,7 @@ fn svg_384_pen_copy_reopens_with_ink_and_preserves_original() {
             _ => {
                 out = dir.path().join("export.png");
                 d.send_image(doc, Image::Export);
-                d.send_image(doc, Image::ExportTarget(Ok(Some((path.clone(), vec![])))));
+                d.send_image(doc, Image::ExportTarget(Ok(Some(path.clone()))));
                 assert_eq!(std::fs::read(&path).unwrap(), bytes);
                 assert!(d.images(id).unwrap().has_unexported_markup());
                 d.send_image(doc, Image::Export);
@@ -1356,7 +1222,7 @@ fn svg_384_pen_copy_reopens_with_ink_and_preserves_original() {
                     d.send_image(doc, Image::ExportCustomWidth("1000".into()));
                     d.send_image(doc, Image::ExportCustomHeight("600".into()));
                 }
-                d.send_image(doc, Image::ExportTarget(Ok(Some((out.clone(), vec![])))));
+                d.send_image(doc, Image::ExportTarget(Ok(Some(out.clone()))));
             }
         }
         wait_for(&mut d, "marked copy", |d| {
@@ -1381,4 +1247,33 @@ fn svg_384_pen_copy_reopens_with_ink_and_preserves_original() {
             "ink missing on {route}"
         );
     }
+}
+
+#[test]
+fn a_marked_drawing_prints_with_its_ink() {
+    let (_dir, path) = prev_test_kit::file_in_folder(
+        "Grade.svg",
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600"><rect width="800" height="600" fill="white"/><rect width="30" height="20" fill="blue"/></svg>"#,
+    );
+    let mut d = Driver::new();
+    let (id, _) = prev_test_kit::drop_window::own_window(&mut d, &path);
+    let doc = d.prev.doc(id);
+    d.send_image(doc, image_window::Message::ToggleMarkup);
+    wait_for(&mut d, "SVG markup", |d| {
+        d.images(id).unwrap().markup_ready_shown()
+    });
+    draw_picture_pen(&mut d, id);
+    let (page, _) = d.images(id).unwrap().printed_page().unwrap();
+    let picture = block_on(page).unwrap().picture;
+    let at = |x: u32, y: u32| {
+        let (x, y) = (x * picture.width / 800, y * picture.height / 600);
+        let from = 4 * (y * picture.width + x) as usize;
+        [0, 1, 2].map(|c| picture.pixels[from + c])
+    };
+    assert_eq!(at(8, 8), [0, 0, 255], "the drawing itself");
+    assert!(
+        (97..=103).any(|x| (122..=128).any(|y| at(x, y) != [255; 3])),
+        "the pen stroke"
+    );
+    assert_eq!(at(700, 500), [255; 3], "ink nobody drew");
 }

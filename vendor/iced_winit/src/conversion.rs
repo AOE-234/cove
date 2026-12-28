@@ -287,17 +287,12 @@ pub fn position(
                     Size::new(resolution.width, resolution.height),
                 );
 
-                let centered: winit::dpi::PhysicalPosition<i32> =
+                Some(place_on_monitor(
+                    start,
+                    monitor.scale_factor(),
                     winit::dpi::LogicalPosition {
-                        x: position.x,
-                        y: position.y,
-                    }
-                    .to_physical(monitor.scale_factor());
-
-                Some(winit::dpi::Position::Physical(
-                    winit::dpi::PhysicalPosition {
-                        x: start.x + centered.x,
-                        y: start.y + centered.y,
+                        x: f64::from(position.x),
+                        y: f64::from(position.y),
                     },
                 ))
             } else {
@@ -311,17 +306,12 @@ pub fn position(
                 let resolution: winit::dpi::LogicalSize<f64> =
                     monitor.size().to_logical(monitor.scale_factor());
 
-                let centered: winit::dpi::PhysicalPosition<i32> =
+                Some(place_on_monitor(
+                    start,
+                    monitor.scale_factor(),
                     winit::dpi::LogicalPosition {
                         x: (resolution.width - f64::from(size.width)) / 2.0,
                         y: (resolution.height - f64::from(size.height)) / 2.0,
-                    }
-                    .to_physical(monitor.scale_factor());
-
-                Some(winit::dpi::Position::Physical(
-                    winit::dpi::PhysicalPosition {
-                        x: start.x + centered.x,
-                        y: start.y + centered.y,
                     },
                 ))
             } else {
@@ -329,6 +319,25 @@ pub fn position(
             }
         }
     }
+}
+
+/// Cove: a place on the monitor that begins at `start`, in points. In pixels,
+/// winit would divide it by the scale of the monitor the window was made on.
+pub fn place_on_monitor(
+    start: winit::dpi::PhysicalPosition<i32>,
+    scale_factor: f64,
+    place: winit::dpi::LogicalPosition<f64>,
+) -> winit::dpi::Position {
+    let place: winit::dpi::PhysicalPosition<i32> =
+        place.to_physical(scale_factor);
+
+    winit::dpi::Position::Logical(
+        winit::dpi::PhysicalPosition {
+            x: start.x + place.x,
+            y: start.y + place.y,
+        }
+        .to_logical(scale_factor),
+    )
 }
 
 /// Converts a [`window::Mode`] into a [`winit`] fullscreen mode.

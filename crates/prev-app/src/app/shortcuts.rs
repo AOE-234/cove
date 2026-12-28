@@ -170,6 +170,7 @@ impl Prev {
         let Some((window, _)) = self.locate(id) else {
             return Task::none();
         };
+        self.close_paste_menus(false);
         // Menu commands arrive independently of widget focus. An ignored
         // key or a previously queued command must not edit a covered page.
         let layer = self.keyboard_layer(window, &self.windows[&window]);
@@ -216,7 +217,7 @@ impl Prev {
         {
             return self.perform(id, action);
         }
-        if !layer.allows(action) {
+        if !layer.allows(action) || self.field_takes(id, action) {
             return Task::none();
         }
         if action == Action::MoveToTrash {
@@ -243,17 +244,12 @@ impl Prev {
         {
             viewer.release_hand();
         }
-        if action == Action::Escape && layer == KeyboardLayer::Settings {
-            return self.update(Message::CloseSettings(window));
-        }
         if layer == KeyboardLayer::Settings {
             return match action {
-                Action::Quit
-                | Action::CloseWindow
-                | Action::CloseWholeWindow
-                | Action::NewWindow
-                | Action::Open
-                | Action::Settings => self.perform(id, action),
+                Action::Escape | Action::CloseWindow | Action::Settings => {
+                    self.update(Message::CloseSettings(window))
+                }
+                Action::Quit | Action::Open => self.perform(id, action),
                 _ => Task::none(),
             };
         }
@@ -405,6 +401,7 @@ impl Prev {
                 )
             }
             Action::CombineFiles => self.open_combine_dialog(window_id),
+            Action::Paste => self.paste_copied(id),
             Action::NewWindow => self.new_start_window(),
             Action::ReopenClosedTab => self.reopen_closed(),
             Action::StartScreen => self.start_screen(id, window_id),

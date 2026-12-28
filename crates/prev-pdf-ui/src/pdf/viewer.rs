@@ -9,6 +9,8 @@ mod overview;
 mod render;
 mod search;
 mod selection;
+mod text_use;
+use text_use::TextUse;
 mod state;
 mod tile_cache;
 mod turning;
@@ -45,7 +47,7 @@ pub mod editing;
 #[path = "../../../test_rng.rs"]
 mod random;
 mod siblings;
-pub(super) use siblings::SharedChange;
+pub(super) use siblings::{Redaction, SharedChange};
 pub mod pages;
 mod sections;
 pub use editing::{Editing, FieldEdit, TextEdit};
@@ -193,6 +195,8 @@ pub enum Zoom {
     /// A zoom, where 1.0 is actual size, around the middle of the view.
     To(f32),
 }
+
+type LastRead = Arc<std::sync::Mutex<Option<(Arc<dyn PageDisplay>, Arc<TextLayout>)>>>;
 
 /// Page moves invalidate any reply about a numbered page. A change of
 /// paper invalidates only pictures, even if they finished before the
@@ -343,7 +347,7 @@ pub enum PdfMessage {
     EdgeScroll,
     /// Time to look whether a zoom by steps has come to rest.
     ZoomStill,
-    Restructured(pages::PagesSent, Result<Restructured, String>),
+    Restructured(pages::PagesSent, prev_pdf::engine::Result<Restructured>),
 }
 
 pub struct SelectionPillGeometry {
@@ -381,6 +385,7 @@ pub enum Request {
     Notice(String),
     /// Permanent redactions applied in memory; flush to disk before announcing.
     RedactionsApplied(usize),
+    HalfRedacted,
     /// Selected text or an area is being dragged out of the document.
     DragOut(editing::Outgoing),
 }
@@ -609,6 +614,8 @@ pub struct PdfViewer {
     pub previews: HashMap<usize, Handle>,
     overviews: overview::Overviews,
     previews_requested: HashMap<usize, PendingPreview>,
+    /// The generation in which a page's sharpened pictures were last ready.
+    sharpened: HashMap<usize, u32>,
     /// Pages holding a rotated stand-in preview until the worker returns a fresh render.
     previews_stale: HashSet<usize>,
     /// Sidebar thumbnails waiting for their page to load.
@@ -660,10 +667,17 @@ pub struct PdfViewer {
     selection_cache: std::cell::RefCell<prev_pdf::text::SelectionCache>,
     texts_requested: HashMap<usize, Ticket>,
     pub live_text_enabled: bool,
+    /// The page Find read last, and its words. Its readers take turns here:
+    /// one stopped by the next letter typed finishes its page, and the next
+    /// picks that up instead of reading the same page again.
+    last_read: LastRead,
     pub(super) native_texts: HashMap<usize, Arc<TextLayout>>,
     pub ocr_pages: HashSet<usize>,
     ocr_index: HashMap<(usize, bool), ocr::IndexedWords>,
     pub(super) ocr_attempted: HashSet<usize>,
+    /// Pages read in full without finding a word, so Find need not read them
+    /// again.
+    ocr_wordless: HashSet<usize>,
     pub(super) ocr_in_flight: HashSet<usize>,
     pub(super) ocr_forced_native: HashSet<usize>,
     /// Words read from the picture of a page where the file's own letters
@@ -687,10 +701,13 @@ pub struct PdfViewer {
     press: Option<(f32, f32)>,
     pressed_link: Option<LinkTarget>,
     dragged: std::cell::Cell<bool>,
-    /// The selection a text Copy was asked for, waiting for its pages'
-    /// text; what is selected later does not change what it copies.
-    pending_copy: Option<TextSelection>,
+    /// Keep the requested selection while its text loads, even if selection changes.
+    pending_uses: Vec<(TextSelection, TextUse)>,
     pub(super) place_to_restore: Option<prev_store::places::Place>,
+    /// Its tab shows again. Scrolls asked for just before or while it was
+    /// hidden never reached the scroller, so the first report from there is
+    /// compared with `view`.
+    pub(super) returning: bool,
     /// How the view fitted the page when its tab was moved to another
     /// window, put back once `place_to_restore` has been gone back to
     /// there.
@@ -744,8 +761,11 @@ pub struct PdfViewer {
     /// Bumped whenever page numbers change.
     epoch: u64,
     page_changes_in_flight: usize,
+    pub(super) redaction: Redaction,
     /// Pages chosen in the sidebar, for page edits.
     pub selected_pages: std::collections::BTreeSet<usize>,
+    /// Where a Shift-click in the sidebar starts, while it is still chosen.
+    page_anchor: Option<usize>,
     /// When true (e.g., secondary Split View reference pane), disables all
     /// annotation, form-field, and page mutations while keeping scroll, zoom,
     /// links, and text selection/copy fully active.

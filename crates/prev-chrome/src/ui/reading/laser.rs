@@ -179,7 +179,13 @@ pub struct LaserState {
     /// the Laser draws nothing and `veil` shows the arrow, wherever the
     /// pointer goes. Set by the Laser layer as it sees the press.
     bar_hold: std::cell::Cell<Option<Hold>>,
+    /// The bars inside the page, such as a wide code block's, as last drawn.
+    pub inside: InsideBars,
 }
+
+/// Where bars inside a page are in the window. They scroll with the page, so
+/// `veil` empties this before each picture and each bar in view adds itself.
+pub type InsideBars = std::rc::Rc<std::cell::RefCell<Vec<Rectangle>>>;
 
 /// WCAG 2.1 relative luminance for an sRGB triple (0.0 = black, 1.0 = white).
 pub fn relative_luminance(rgb: [u8; 3]) -> f32 {
@@ -512,13 +518,79 @@ impl<M> Widget<M, Theme, Renderer> for NoteBars<'_, M> {
     }
 }
 
+/// `scroller`, a sideways one inside a page, noting in `noted` where the part
+/// of its bar in view is, from the page's corner: [`place_inside`] adds that.
+pub fn inside<'a, M: 'a>(
+    scroller: impl Into<Element<'a, M>>,
+    height: f32,
+    noted: Option<InsideBars>,
+) -> Element<'a, M> {
+    Element::new(InsideBar {
+        content: scroller.into(),
+        height,
+        noted,
+    })
+}
+
+struct InsideBar<'a, M> {
+    content: Element<'a, M>,
+    height: f32,
+    noted: Option<InsideBars>,
+}
+
+impl<M> Widget<M, Theme, Renderer> for InsideBar<'_, M> {
+    crate::delegate_widget!(
+        self.content,
+        M => size, size_hint, children, diff, layout, operate, update, mouse_interaction, overlay
+    );
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        let reach = BarReach {
+            vertical_over: 0.,
+            vertical_grab: 0.,
+            horizontal: self.height,
+        };
+        if let Some(noted) = &self.noted
+            && let [_, Some(bar)] = reach.zones(layout)
+            && let Some(shown) = bar.over.intersection(viewport)
+        {
+            let corner = Vector::new(viewport.x, viewport.y);
+            noted.borrow_mut().push(shown - corner);
+        }
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+}
+
+/// Draws a page whose part in view starts at `corner` of the window, so the
+/// bars inside it are noted where they show.
+pub fn place_inside(noted: &InsideBars, corner: Point, draw: impl FnOnce()) {
+    let before = noted.borrow().len();
+    draw();
+    for bar in &mut noted.borrow_mut()[before..] {
+        *bar = *bar + (corner - Point::ORIGIN);
+    }
+}
+
 /// The bars noted in `noted`, for the Laser over them.
 pub fn bars(noted: &[&NotedBars]) -> Vec<BarZone> {
     noted.iter().flat_map(|n| n.get()).flatten().collect()
-}
-
-fn over_bar(bars: &[BarZone], p: Point) -> bool {
-    bars.iter().any(|z| z.over.contains(p))
 }
 
 #[cfg(test)]

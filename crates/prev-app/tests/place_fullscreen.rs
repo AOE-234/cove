@@ -8,7 +8,6 @@ mod app {
     use prev::markdown;
     use prev::shortcuts::Action;
     use prev::ui;
-    use prev_store::settings::Settings;
     use prev_test_kit::save as save_tests;
     mod tests {
         use super::*;

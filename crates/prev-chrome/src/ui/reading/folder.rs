@@ -1,4 +1,5 @@
 //! Shared folder controls for the three readers. The app owns opening and saving.
+mod context;
 mod floating;
 mod page;
 mod rows;
@@ -11,6 +12,7 @@ use iced::widget::{
 use iced::{Center, Color, Element, Event, Fill, Theme, mouse};
 use page::DRAWER;
 pub use page::Trouble;
+pub use rows::show_focused;
 use rows::{ROW, Rows};
 use std::{
     cell::RefCell,
@@ -360,6 +362,7 @@ impl Folder {
             let rows = container(Rows::new(self, side, size.height, start))
                 .padding(iced::Padding::default().right(11));
             let scroll = reading_scroll::scroll(rows, Kind::Sidebar)
+                .id(rows::list())
                 .initial_offset(scrollable::AbsoluteOffset { x: 0., y: start })
                 .width(Fill)
                 .height(Fill);
@@ -727,35 +730,9 @@ impl Folder {
                 background: bar::paper(t).background,
                 ..bar::menu_surface(t)
             });
-        let context = self.context.then(|| {
-            let modes = Mode::ALL.map(|m| choice(m == self.prefs.mode, m.label(), Action::Bar(m)));
-            let edges = Edge::ALL.map(|e| choice(e == edge, e.label(), Action::Edge(e)));
-            // Folder Options' switches, by the same names.
-            let p = &self.prefs;
-            let switches = [
-                choice(p.sidebar, "Show Folder Sidebar", Action::Sidebar),
-                choice(p.checkmarks, "Show Checkmarks", Action::Checkmarks),
-            ]
-            .into_iter()
-            .chain(
-                p.checkmarks
-                    .then(|| choice(p.skip, "Skip Checked Files", Action::Skip)),
-            );
-            let rule = || container(bar::rule()).padding([4, 8]);
-            container(
-                iced::widget::Column::with_children(modes)
-                    .push(rule())
-                    .extend(edges)
-                    .push(rule())
-                    .extend(switches),
-            )
-            .padding(5)
-            .style(bar::menu_surface)
-            .into()
-        });
         let anchor = container(bar::popover::anchored_popover(
             floating::pill(self, canvas, around, pill.into()),
-            context,
+            self.context_menu(),
             bar::popover::Placement::AnchoredCenter { width: 180. },
             true,
             Action::Context(false),
@@ -964,13 +941,10 @@ fn choice(on: bool, title: &'static str, action: Action) -> Item<'static> {
 /// A setting row ending in Settings' switch, on the same right edge as the
 /// pop-ups. The whole row toggles it.
 fn switch(title: &'static str, on: bool, action: Action, indent: bool) -> Item<'static> {
-    let toggle = iced::widget::toggler(on)
-        .size(18)
-        .style(crate::ui::style::switch)
-        .on_toggle({
-            let action = action.clone();
-            move |_| action.clone()
-        });
+    let toggle = crate::ui::toggle(on).size(18).on_toggle({
+        let action = action.clone();
+        move |_| action.clone()
+    });
     let line = row![text(title).size(12.5).width(Fill), toggle].align_y(Center);
     button(container(line).center_y(Fill))
         .padding(iced::Padding::new(0.).left(if indent { 22. } else { 8. }))

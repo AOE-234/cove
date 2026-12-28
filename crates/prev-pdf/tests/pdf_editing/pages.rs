@@ -333,10 +333,7 @@ q 200 0 0 100 72 400 cm /Im1 Do Q\n\
 #[test]
 fn redaction_removes_content_partial_images_and_custom_fills() {
     use mupdf::Matrix;
-    use mupdf::pdf::{
-        PdfAnnotationType, PdfDocument, PdfRedactImageMethod, PdfRedactLineArtMethod,
-        PdfRedactOptions, PdfRedactTextMethod, PdfWriteOptions,
-    };
+    use mupdf::pdf::PdfDocument;
 
     // 1. Applying redactions permanently strips text, images, and drawings while keeping visible text.
     let dir = tempfile::tempdir().unwrap();
@@ -396,29 +393,17 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
             &red,
         ),
     ]);
-    let doc = PdfDocument::from_bytes(&partial_pdf).unwrap();
-    {
-        let mut page = doc.load_pdf_page(0).unwrap();
-        page.add_box_annotation(
-            PdfAnnotationType::Redact,
-            mupdf::Rect::new(290.0, 430.0, 352.0, 550.0),
-        )
-        .unwrap();
-        page.redact_with_options(PdfRedactOptions {
-            image_method: PdfRedactImageMethod::Pixels,
-            ..PdfRedactOptions::mupdf_default()
-        })
-        .unwrap();
-    }
-    let mut opts = PdfWriteOptions::default();
-    opts.set_garbage_level(4).set_decompress(true);
-    let mut out = Vec::new();
-    doc.write_to_with_options(&mut out, opts).unwrap();
-    let reopened = PdfDocument::from_bytes(&out).unwrap();
-    assert_eq!(
-        reopened.load_pdf_page(0).unwrap().images().unwrap().len(),
-        1
-    );
+    let (handle, _, path) = open_handle(&dir, "partial.pdf", &partial_pdf);
+    let area = Rect::new(290., 430., 352., 550.);
+    edit_doc(&handle, 0, Edit::Add(mark(area), None));
+    page_edit(&handle, PageEdit::ApplyRedactions);
+    save_handle(&handle, &path);
+    // Three of the four columns of dots are touched.
+    let row = [[255; 3], [255; 3], [255; 3], [255, 0, 0]].concat();
+    let pictures = decoded_streams(&path);
+    let pictures: Vec<_> = pictures.iter().filter(|dots| dots.len() == 48).collect();
+    assert_eq!(pictures, [&row.repeat(4)]);
+    let reopened = PdfDocument::open(path.to_str().unwrap()).unwrap();
     let pix = reopened
         .load_page(0)
         .unwrap()
@@ -431,25 +416,14 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
     };
     assert!(!is_red(312, 490) && is_red(390, 490));
 
-    // 3. Redaction overlay streams (/IC, /RO) render chosen fills and Cove marks round-trip fills.
-    let fill_fixture = |fill: Option<f32>| {
-        let overlay = fill.map_or(String::new(), |c| format!("/IC [{c} {c} {c}] /RO 7 0 R"));
-        let mut objects = vec![
-            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
-            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R] >>".to_vec(),
-            stream_object("", b"0 1 0 rg 0 0 200 200 re f BT /F1 12 Tf 50 100 Td (SECRET) Tj 0 50 Td (Public) Tj ET"),
-            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
-            format!("<< /Type /Annot /Subtype /Redact /Rect [45 97 110 115] {overlay} >>").into_bytes(),
-        ];
-        if let Some(c) = fill {
-            objects.push(stream_object(
-                "/Type /XObject /Subtype /Form /BBox [45 97 110 115] /Matrix [1 0 0 1 0 0]",
-                format!("q {c:.7} {c:.7} {c:.7} rg 45 97 65 18 re f Q").as_bytes(),
-            ));
-        }
-        assemble_pdf(&objects)
-    };
+    // 3. The box has the fill chosen for the mark, also after a save.
+    let filled = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_vec(),
+        stream_object("", b"0 1 0 rg 0 0 200 200 re f BT /F1 12 Tf 50 100 Td (SECRET) Tj 0 50 Td (Public) Tj ET"),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ]);
     let sample_rgb = |pdf_bytes: &[u8]| -> (String, [u8; 3]) {
         let saved = PdfDocument::from_bytes(pdf_bytes).unwrap();
         let page = saved.load_page(0).unwrap();
@@ -461,51 +435,12 @@ fn redaction_removes_content_partial_images_and_custom_fills() {
             pixels.samples()[offset..offset + 3].try_into().unwrap(),
         )
     };
-    for (fill, expected) in [(None, 0), (Some(43.0 / 255.0), 43), (Some(1.0), 255)] {
-        let doc = PdfDocument::from_bytes(&fill_fixture(fill)).unwrap();
-        {
-            let mut page = doc.load_pdf_page(0).unwrap();
-            assert!(page_words(&page).contains("SECRET"));
-            page.redact_with_options(PdfRedactOptions {
-                black_boxes: true,
-                image_method: PdfRedactImageMethod::Pixels,
-                line_art: PdfRedactLineArtMethod::RemoveIfCovered,
-                text: PdfRedactTextMethod::Remove,
-            })
-            .unwrap();
-        }
-        let mut bytes = Vec::new();
-        let mut options = PdfWriteOptions::default();
-        options.set_garbage_level(4).set_decompress(true);
-        doc.write_to_with_options(&mut bytes, options).unwrap();
-        assert!(!contains(&bytes, b"SECRET"));
-        if fill.is_none() {
-            assert!(contains(
-                &bytes,
-                b" 0 g\n45 97 m\n110 97 l\n110 115 l\n45 115 l\nf\n"
-            ));
-        }
-        let (text, rgb) = sample_rgb(&bytes);
-        assert_eq!(text.trim(), "Public");
-        assert!(rgb.iter().all(|v| v.abs_diff(expected) <= 2), "{rgb:?}");
-    }
-
-    let base_doc = PdfDocument::from_bytes(&fill_fixture(None)).unwrap();
-    base_doc
-        .find_page(0)
-        .unwrap()
-        .dict_delete("Annots")
-        .unwrap();
-    let mut original = Vec::new();
-    base_doc
-        .write_to_with_options(&mut original, PdfWriteOptions::default())
-        .unwrap();
     for (fill, expected) in [
         (None, 0),
         (Some(Rgb::from_rgb8(43, 43, 43)), 43),
         (Some(Rgb::WHITE), 255),
     ] {
-        let mut doc = MupdfEngine.open_bytes(&original).unwrap();
+        let mut doc = MupdfEngine.open_bytes(&filled).unwrap();
         let mut m = Annotation::new("cove-mark", Kind::Redact, Rect::new(45., 85., 110., 103.));
         m.style.fill = fill;
         doc.add_annotation(0, &m, None).unwrap();
@@ -1254,17 +1189,16 @@ fn export_before_autosave_signed_saves_and_rollback_safety() {
         MupdfEngine.open(&path).unwrap().page_sizes().unwrap()[0],
         Size::new(300.0, 200.0)
     );
-    if let Ok(result) = std::process::Command::new("pdfsig")
+    let result = std::process::Command::new("pdfsig")
         .env("LC_ALL", "C")
         .arg(&path)
         .output()
-    {
-        let report = String::from_utf8_lossy(&result.stdout);
-        assert!(
-            result.status.success() && report.contains("Signature Validation: Signature is Valid."),
-            "{report}"
-        );
-    }
+        .expect("Poppler is installed");
+    let report = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && report.contains("Signature Validation: Signature is Valid."),
+        "{report}"
+    );
 
     // 3. Invalid page edits and failed restores roll back and can be retried.
     let (handle, info, _) = open_handle(&dir, "rollback.pdf", &common::navigation_fixture());

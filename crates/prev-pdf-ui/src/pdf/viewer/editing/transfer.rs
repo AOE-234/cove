@@ -1,3 +1,4 @@
+use super::draft_lift::within_pixels;
 use super::*;
 
 impl PdfViewer {
@@ -110,14 +111,17 @@ impl PdfViewer {
         }
     }
 
-    /// Renders `rect` of `page` at twice the screen's pixels.
+    /// Renders `rect` of `page` at twice the screen's pixels, up to a size.
     pub fn render_area(
         &self,
         page: usize,
         rect: Rect,
     ) -> Option<impl std::future::Future<Output = Result<Bitmap, String>> + use<>> {
         let display = self.displays.get(&page).cloned()?;
+        // As copied, even while Compare shows the pictures as they were.
+        let display = paper::with_images(display, self.image_edits(page));
         let scale = layout::points_to_pixels(self.layout.zoom) * self.device_scale * 2.0;
+        let scale = within_pixels(scale, rect);
         let area = PixelRect {
             x: (rect.x0 * scale).round() as i32,
             y: (rect.y0 * scale).round() as i32,

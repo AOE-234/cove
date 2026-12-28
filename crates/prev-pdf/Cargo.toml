@@ -10,10 +10,12 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+cove-pdf-kernels = { path = "../cove-pdf-kernels" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 futures-channel = "0.3"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 mupdf = "0.8"
+mupdf-sys = "0.8"
 prev-sharpen = { path = "../prev-sharpen" }
 roxmltree = "0.21"
 unicode-linebreak = "0.1"
@@ -21,6 +23,9 @@ unicode-normalization = "0.1"
 
 [dev-dependencies]
 futures = "0.3"
-# The cache ownership check calls MuPDF directly (tests/mupdf_cache_ownership.rs).
-mupdf-sys = "0.8"
 tempfile = "3"
+
+# Test code, but also a program: cargo run -p prev-pdf --example ways_out FILE FOLDER
+[[example]]
+name = "ways_out"
+path = "tests/common/ways_out.rs"

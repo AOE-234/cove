@@ -181,6 +181,7 @@ fn main() -> iced::Result {
     .title(app::Prev::title)
     .theme(app::Prev::theme)
     .subscription(app::Prev::subscription)
+    .executor::<prev::bg::Pool>()
     .run()
 }
 

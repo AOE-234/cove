@@ -6,7 +6,7 @@ use std::sync::{Arc, OnceLock};
 
 use crate::i18n::Describe;
 pub use crate::picture_export::*;
-pub(super) use crate::saving::picture::{Revision, export_revision, save_revision};
+pub(super) use crate::saving::picture::{OnDisk, Revision, export_revision, save_revision};
 pub use crate::saving::picture::{export_with_matte, save_in_place};
 use prev_image::decode::Frame;
 use prev_image::edit::{CropRect, EditStack, Operation, Sharpen, Sharpened, Upscale};

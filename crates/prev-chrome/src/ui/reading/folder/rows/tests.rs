@@ -256,14 +256,25 @@ fn a_press_survives_a_scroll_that_leaves_its_row_in_view() {
 }
 
 #[test]
-fn tab_reaches_every_checkmark_in_turn_in_view_or_not() {
-    let mut app = App::new(0);
-    let (view, offset) = (app.look().view, app.look().offset);
+fn tab_reaches_every_checkmark_in_turn_and_shows_it() {
+    let mut app = App::new(30);
+    let view = app.look().view;
+    let shows = |app: &mut App, n: usize| {
+        let now = app.look();
+        assert_eq!(now.focused.len(), 1);
+        let top = (n - 1) as f32 * 26.;
+        assert_eq!(now.focused[0].y, view.y + top, "file {n}");
+        // The scroller stops at whole points.
+        assert!(
+            now.offset < top + 0.5 && top + 26. < now.offset + view.height + 0.5,
+            "file {n} is out of sight at {}",
+            now.offset
+        );
+    };
     for n in 1..=COUNT {
         app.run(operation::focusable::focus_next::<()>());
-        let focused = app.look().focused;
-        assert_eq!(focused.len(), 1);
-        assert_eq!(focused[0].y, view.y + (n - 1) as f32 * 26., "tab {n}");
+        app.run(show_focused::<()>());
+        shows(&mut app, n);
         if [1, 2, 45, 300, COUNT].contains(&n) {
             assert!(
                 matches!(&app.space()[..], [Action::Tick(path)] if *path == file(n)),
@@ -271,15 +282,20 @@ fn tab_reaches_every_checkmark_in_turn_in_view_or_not() {
             );
         }
     }
-    assert_eq!(app.look().offset, offset, "Tab does not scroll");
     app.run(operation::focusable::focus_previous::<()>());
-    // It keeps the keyboard while its row scrolls in and out of view.
+    app.run(show_focused::<()>());
+    shows(&mut app, COUNT - 1);
+    // It keeps the keyboard while its row scrolls within the view.
     app.point(view.center());
-    for down in [1e6, -1e6] {
-        app.scroll(down);
-        assert!(matches!(&app.space()[..], [Action::Tick(path)] if *path == file(COUNT - 1)));
-    }
+    app.scroll(-40.);
+    assert!(matches!(&app.space()[..], [Action::Tick(path)] if *path == file(COUNT - 1)));
+    // Out of sight, Space checks nothing and lets go of it.
+    app.scroll(-1e6);
+    assert!(app.space().is_empty() && app.look().focused.is_empty());
+    app.scroll(1e6);
+    assert!(app.space().is_empty());
     // A click anywhere takes it away, as does a file leaving the folder.
+    app.run(operation::focusable::focus_next::<()>());
     app.press();
     assert!(app.release().iter().all(|a| !matches!(a, Action::Tick(_))));
     assert!(app.look().focused.is_empty() && app.space().is_empty());

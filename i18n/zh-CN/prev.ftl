@@ -263,7 +263,6 @@ pages-insert-file = 从文件插入…
 pages-copy = 复制页面
 # $count is the number of pages copied earlier.
 pages-paste = 粘贴 { $count } 个页面
-pages-crop = 裁剪到所选范围
 pages-select-all = 选择全部页面
 pages-delete = 删除页面
 pages-apply-redactions = 应用涂黑…
@@ -280,7 +279,7 @@ pages-no-redactions = 没有可应用的涂黑。
 pages-redactions-applied = 已应用 { $count } 处涂黑。
 pages-forget-versions-failed = 无法删除早期版本：{ $error }
 pages-redact-title = 要应用涂黑吗？
-pages-redact-body = { $count } 处标记下的文本、图像和绘图将从文档中永久移除，标记会变成黑色方块。此操作无法撤销，并且 Cove 保留的此文件的早期版本也会被删除。
+pages-redact-body = { $count } 处标记下的文本、图像、绘图、注释和表单域将从文档中永久移除，标记会变成黑色方块。此操作无法撤销，并且 Cove 保留的此文件的早期版本也会被删除。
 # Button that applies redactions.
 pages-redact-apply = 应用
 
@@ -720,6 +719,7 @@ menu-zoom-to-fit = 缩放以适合
 menu-inspector = 显示检查器
 menu-slideshow = 幻灯片放映
 menu-full-screen = 进入全屏幕
+menu-exit-full-screen = 退出全屏幕
 menu-go = 前往
 menu-next-page = 下一页
 menu-previous-page = 上一页

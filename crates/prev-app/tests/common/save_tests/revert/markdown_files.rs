@@ -173,7 +173,8 @@ fn a_version_of_a_namesake_is_refused() {
     grace.choose(&mut d, &adas[0]);
     grace.settle(&mut d);
     assert_eq!(grace.on_disk(), "# Grace\n");
-    assert!(grace.md(&d).notice().is_some());
+    let notice = grace.md(&d).notice();
+    assert!(notice.is_some_and(|notice| notice.starts_with("Could not revert")));
 }
 
 #[test]
@@ -191,7 +192,10 @@ fn a_file_another_app_replaced_is_never_put_back_over() {
         replace_on_disk(&note.path, b"# Theirs\n");
         note.choose(&mut d, &list[0]);
         note.settle(&mut d);
-        d.run_for(Duration::from_millis(100));
+        assert!(d.run_until(LIMIT, |d| {
+            let md = note.md(d);
+            md.edit_sheet_id().is_some() || md.counts().1 == 1
+        }));
         assert_eq!(note.on_disk(), "# Theirs\n", "typing: {typing}");
         assert!(
             kept(&note.path).is_empty(),
@@ -269,6 +273,39 @@ fn closing_and_quitting_wait_for_the_revert() {
         }
         assert_eq!(note.on_disk(), WEEK_1, "quit: {quit}");
         assert_eq!(kept(&note.path)[0], format!("A Late {WEEK_1}"));
+    }
+}
+
+#[test]
+fn a_note_goes_back_to_the_exact_bytes_with_or_without_its_mark() {
+    let dir = crate::app::test_folder();
+    let mut d = Driver::new();
+    let with_mark = format!("\u{feff}{WEEK_1}");
+    let note = open(&mut d, dir.path(), &with_mark);
+    note.write(&mut d, "A ");
+    note.save(&mut d);
+    assert_eq!(note.on_disk(), format!("\u{feff}A {WEEK_1}"));
+    let list = note.versions(&mut d);
+    note.choose(&mut d, &list[0]);
+    note.settle(&mut d);
+    assert_eq!(note.on_disk(), with_mark);
+    assert_eq!(kept(&note.path).len(), 2);
+
+    let moved_mark = format!("A \u{feff}{WEEK_1}");
+    let before = prev_store::atomic::FileIdentity::of_path(&note.path).unwrap();
+    let after =
+        prev_store::atomic::write_if_unchanged(&note.path, moved_mark.as_bytes(), Some(&before))
+            .unwrap();
+    let store = VersionStore::default_location().unwrap();
+    store.wrote(&note.path, &before, &after).unwrap();
+    d.send_markdown(note.doc, M::FileChanged);
+    assert!(d.run_until(LIMIT, |d| note.md(d).file_gap().is_none()));
+    for wanted in [&with_mark, &moved_mark] {
+        let list = note.versions(&mut d);
+        let at = kept(&note.path).iter().position(|text| text == wanted);
+        note.choose(&mut d, &list[at.unwrap()]);
+        note.settle(&mut d);
+        assert_eq!(note.on_disk(), *wanted);
     }
 }
 

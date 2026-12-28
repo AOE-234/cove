@@ -2,6 +2,38 @@
 use super::*;
 
 impl MarkdownWindow {
+    pub(super) fn open_context(&mut self, point: Option<iced::Point>, pill: bool) -> Task<Message> {
+        if point.is_some() {
+            self.chrome.context_revision = self.content_revision;
+            self.chrome.pill_dismissed = true;
+            if pill || self.chrome.pending_word_context {
+                self.chrome.pending_word_context = false;
+                self.chrome.context_word = !pill;
+                self.chrome.context_cleared_selection = None;
+            } else {
+                self.chrome.context_word = false;
+                self.chrome.context_cleared_selection = self.chrome.selection.take();
+            }
+        } else {
+            self.chrome.context_word = false;
+            self.chrome.pending_word_context = false;
+            self.chrome.context_cleared_selection = None;
+        }
+        self.chrome.context = point;
+        self.chrome.context_drill = false;
+        self.chrome.context_link = None;
+
+        let pending = std::mem::take(&mut self.chrome.pending_block_context);
+        self.chrome.context_block_hit = point.is_some() && pending;
+        if !self.chrome.context_block_hit {
+            self.chrome.context_rich = None;
+            self.chrome.context_code = point
+                .filter(|_| !pill)
+                .and_then(|_| self.hovered_code_source());
+        }
+        Task::none()
+    }
+
     pub(crate) fn selection_pill_visible(&self) -> bool {
         self.selection_pill_enabled
             && !self.chrome.selecting.get()
@@ -58,6 +90,9 @@ impl MarkdownWindow {
         // `viewport_width > side_pad + column_width + 40`).
         let col_left = side_pad.max(16.0);
         let col_right = (col_left + column_width).min(viewport_width - 16.0);
+        if col_right <= col_left || column_width < 40. {
+            return None;
+        }
         let anchor_y = pointer
             .map(|p| p.y.clamp(24.0, (vp_h - 48.0).max(24.0)))
             .unwrap_or(120.0);
@@ -82,13 +117,30 @@ impl MarkdownWindow {
             button_count: actions.len(),
             pointer,
         });
-        let right_at = pointer.unwrap_or(iced::Point::new(placement.bounds.x, placement.bounds.y));
-        Some(selection_pill::overlay(
+        let pill = selection_pill::overlay(
             placement,
             actions,
             self.chrome.modifiers.shift(),
-            Some(Message::Context(Some(right_at))),
-        ))
+            Some(Message::PillContext),
+        );
+        Some(
+            ui::bound::Bound::new((), pill)
+                .observe(move |event, cursor, _| {
+                    if matches!(
+                        event,
+                        iced::Event::Mouse(iced::mouse::Event::ButtonPressed(
+                            iced::mouse::Button::Right
+                        ))
+                    ) && let Some(pos) = cursor.position()
+                    {
+                        self.chrome
+                            .lookup_window_point
+                            .set(Some((f64::from(pos.x), f64::from(pos.y))));
+                    }
+                    None
+                })
+                .into(),
+        )
     }
 
     pub(crate) fn with_context<'a>(&'a self, page: Element<'a, Message>) -> Element<'a, Message> {

@@ -16,8 +16,8 @@ pub(super) fn batch(app: &mut App, last: iced::Point, events: Vec<mouse::Event>)
 /// The dot at rest covers over 25 points. None may show on a scroll bar.
 const DOT: usize = 25;
 
-/// Laser red (#EA3323), not the coral Folder Bar handle (#EE6A4D).
-fn laser_red(app: &mut App) -> usize {
+/// Laser red (#EA3323), not the coral handle (#EE6A4D).
+pub(super) fn laser_red(app: &mut App) -> usize {
     draw_only(app, &cove_theme(false));
     let size = Size::new(app.size.width as u32, app.size.height as u32);
     app.renderer

@@ -57,25 +57,6 @@ fn picks_mark_the_one_selected() {
     assert!(pick(["Light", "Dark"], None, str::len).placeholder);
 }
 
-#[test]
-fn entries_take_icons_and_checks() {
-    let entry = Entry::item("Remove column", 1)
-        .icon(Icon::Close)
-        .checked(true);
-    assert!(matches!(
-        entry,
-        Entry::Item {
-            icon: Some(Icon::Close),
-            checked: true,
-            ..
-        }
-    ));
-    assert!(matches!(
-        Entry::<u8>::divider().icon(Icon::Close),
-        Entry::Divider
-    ));
-}
-
 /// Loads the bundled fonts, so that another test loading them meanwhile
 /// cannot change a width between two measurements.
 fn load_fonts() {

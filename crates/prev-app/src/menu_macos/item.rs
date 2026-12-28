@@ -21,6 +21,14 @@ pub(super) fn item(
     entry
 }
 
+/// The system's own item keeps its action and its Globe-F shortcut.
+pub(super) fn full_screen() -> PredefinedMenuItem {
+    let title = MenuState::default().full_screen_title();
+    let entry = PredefinedMenuItem::fullscreen(Some(&title));
+    FULL_SCREEN.set(Some(entry.clone()));
+    entry
+}
+
 /// Show single-letter shortcuts without making AppKit intercept typing.
 pub(super) fn tool_label(title: String, action: Action) -> String {
     if accelerator(action).is_some() {

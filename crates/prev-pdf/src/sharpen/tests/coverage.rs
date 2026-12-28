@@ -318,3 +318,112 @@ fn a_sharpened_picture_follows_a_crop_and_a_redaction() {
         "nothing readable is left"
     );
 }
+
+#[test]
+fn no_copy_of_a_sharpened_picture_keeps_what_was_redacted() {
+    let content = "q 440 0 0 160 20 192 cm /Im Do Q";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Page.pdf");
+    std::fs::write(&path, sample("", content, false)).unwrap();
+    let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path.clone());
+    block_on(opened).unwrap().unwrap();
+    let mut figures = BTreeMap::new();
+    for page in [0, 1] {
+        let shown = block_on(handle.display(page)).unwrap().unwrap();
+        let picture = shown.image_at(Point::new(100., 128.)).unwrap();
+        figures.insert(page, vec![normal(picture)]);
+        let mark = crate::annotation::Annotation::new(
+            crate::annotation::new_id(),
+            crate::annotation::Kind::Redact,
+            crate::geometry::Rect::new(0., 30., 240., 215.),
+        );
+        block_on(handle.edit(page, crate::worker::Edit::Add(mark, None)))
+            .unwrap()
+            .unwrap();
+    }
+    handle.set_figures(figures);
+    let kept = block_on(handle.pages(PageEdit::ApplyRedactions))
+        .unwrap()
+        .unwrap()
+        .figures;
+    assert_eq!(kept.len(), 2, "both stay sharpened");
+    let write = path.clone();
+    let writer: GuardedWriter = Box::new(move |data, _| {
+        std::fs::write(&write, data).unwrap();
+        Ok(Some(FileStamp::of_path(&write).unwrap()))
+    });
+    block_on(handle.save_guarded(writer)).unwrap().unwrap();
+
+    let saved = mupdf::pdf::PdfDocument::open(path.to_str().unwrap()).unwrap();
+    let mut widths = Vec::new();
+    for number in 1..saved.xref_len().unwrap() as i32 {
+        let object = saved.new_indirect(number, 0).unwrap();
+        let entry = |key: &str| object.get_dict(key).unwrap();
+        let picture = entry("Subtype").is_some_and(|kind| kind.as_name().unwrap() == b"Image");
+        if !picture {
+            continue;
+        }
+        let width = entry("Width").unwrap().as_int().unwrap() as usize;
+        let samples = object.read_stream().unwrap();
+        let height = entry("Height").unwrap().as_int().unwrap() as usize;
+        let row = samples.len() / height;
+        // The mark ends in the middle, where sharpening may look across.
+        let under = samples
+            .chunks_exact(row)
+            .flat_map(|row| &row[..row.len() * 45 / 100]);
+        assert!(under.into_iter().all(|dot| *dot == 255), "{width} wide");
+        assert!(samples.iter().any(|dot| *dot < 120), "the rest stays");
+        widths.push(width);
+    }
+    assert!(!widths.is_empty());
+}
+
+/// A scan cut in two, each half seen through a soft mask of its own.
+fn masked_halves(picture: &[u8]) -> Vec<u8> {
+    let half = H / 2;
+    let (top, bottom) = picture.split_at(W * half * 3);
+    let rgb = "/ColorSpace /DeviceRGB";
+    let seen_through = |y: usize| {
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 440 160] /Group << /S /Transparency /CS /DeviceGray >> /Resources << /XObject << /M 7 0 R >> >>",
+            format!("q 440 0 0 80 0 {y} cm /M Do Q").as_bytes(),
+        )
+    };
+    page_of(
+        "/XObject << /T 5 0 R /B 6 0 R >> /ExtGState << /G << /SMask << /S /Luminosity /G 8 0 R >> >> /K << /SMask << /S /Luminosity /G 9 0 R >> >> >>",
+        "q /G gs 440 0 0 80 0 80 cm /T Do Q q /K gs 440 0 0 80 0 0 cm /B Do Q",
+        vec![
+            image(W, half, rgb, top),
+            image(W, half, rgb, bottom),
+            image(W, half, "/ColorSpace /DeviceGray", &vec![255; W * half]),
+            seen_through(half),
+            seen_through(0),
+        ],
+    )
+}
+
+#[test]
+fn every_strip_of_a_scan_brings_its_own_mask_along() {
+    let page = open_display(&masked_halves(&diagram()));
+    let kinds: Vec<_> = (edits(&*page, None).iter()).map(|e| e.image.kind).collect();
+    assert!(
+        kinds.iter().filter(|k| **k == ImageUse::Picture).count() == 2 && kinds.len() == 4,
+        "{kinds:?}"
+    );
+}
+
+#[test]
+fn a_kept_strip_is_never_shown_for_a_scan_that_differs_in_one_spot() {
+    let mut picture = diagram();
+    let shown = |picture: &[u8]| {
+        let page = open_display(&masked_halves(picture));
+        double(&*page.sharpened(&edits(&*page, None)).unwrap())
+    };
+    let before = shown(&picture);
+    for y in 100..108 {
+        picture[(y * W + 200) * 3..][..8 * 3].fill(0);
+    }
+    let after = shown(&picture);
+    assert!(largest_difference(&before, &after) > 60);
+    assert!(shown(&picture) == after);
+}

@@ -1,7 +1,7 @@
 use super::*;
 
 impl PdfViewer {
-    /// Follows the scroll's speed and direction from each move of the view.
+    /// Track scroll speed and direction.
     pub(super) fn note_scroll(&mut self, view: &Area, resized: bool) {
         let now = Instant::now();
         let dx = view.x - self.view.x;
@@ -100,6 +100,15 @@ impl PdfViewer {
         tiles
     }
 
+    /// The preview's worker sharpens the page. A tile asked for before that
+    /// is done would only hold another worker while it waits.
+    fn sharpening_first(&self, page: usize) -> bool {
+        let now = self.generation(page);
+        !self.screen_edits(page).is_empty()
+            && self.sharpened.get(&page) != Some(&now)
+            && (self.previews_requested.get(&page)).is_some_and(|p| p.generation == now)
+    }
+
     pub fn schedule(&mut self) -> Task<PdfMessage> {
         let mut tasks = Vec::new();
         let visible = self.layout.visible_pages(&self.view);
@@ -111,11 +120,10 @@ impl PdfViewer {
             wanted_pages.extend((last + 1 < self.page_count()).then_some(last + 1));
         }
 
+        let waiting = &self.pending_uses;
         self.texts_requested.retain(|page, ticket| {
             let keep = wanted_pages.contains(page)
-                || self
-                    .pending_copy
-                    .is_some_and(|copy| copy.pages().contains(page));
+                || waiting.iter().any(|(text, _)| text.pages().contains(page));
             if !keep {
                 ticket.cancel();
             }
@@ -146,9 +154,7 @@ impl PdfViewer {
         if !moving {
             // A Copy or manual recognition started during a zoom must
             // resume even if its page is no longer on screen.
-            if let Some(copy) = self.pending_copy {
-                tasks.push(self.copy_text(copy));
-            }
+            tasks.push(self.use_waiting_text());
             if !self.ocr_manual_waiting.is_empty() {
                 for page in std::mem::take(&mut self.ocr_manual_waiting) {
                     if let Some(display) = self.displays.get(&page).cloned() {
@@ -190,6 +196,9 @@ impl PdfViewer {
                     if was_ahead {
                         self.pool.raise(ticket, priority);
                     }
+                    continue;
+                }
+                if self.sharpening_first(page) {
                     continue;
                 }
                 let ticket = Ticket::new();
@@ -403,6 +412,10 @@ impl PdfViewer {
                 tasks.push(self.ensure_display(page));
             }
         }
+        // Behind another tab only the tiles in view are kept.
+        if self.tile_share.is_none() {
+            return;
+        }
         let (all, mut chosen, unparsed) = self.plan_ahead(wanted);
         // Don't cancel an entire queue just because it fills the remaining room.
         let already = all.len().saturating_sub(chosen.len());
@@ -430,6 +443,7 @@ impl PdfViewer {
         }
         let chosen: Vec<_> = chosen
             .into_iter()
+            .filter(|(page, ..)| !self.sharpening_first(*page))
             .filter_map(|(page, tile, key)| {
                 Some((page, tile, key, self.displays.get(&page).cloned()?))
             })

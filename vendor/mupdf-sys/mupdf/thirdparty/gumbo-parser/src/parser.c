@@ -572,6 +572,9 @@ static GumboInsertionMode get_appropriate_insertion_mode(
   }
 
   assert(node->type == GUMBO_NODE_ELEMENT || node->type == GUMBO_NODE_TEMPLATE);
+  // Cove: a tag of a drawing or a formula has no say, whatever its name.
+  if (node->v.element.tag_namespace != GUMBO_NAMESPACE_HTML)
+    return is_last ? GUMBO_INSERTION_MODE_IN_BODY : GUMBO_INSERTION_MODE_INITIAL;
   switch (node->v.element.tag) {
     case GUMBO_TAG_SELECT: {
       if (is_last) {
@@ -1546,7 +1549,7 @@ static bool close_current_cell(GumboParser* parser, const GumboToken* token) {
 // resets the insertion mode appropriately.
 static void close_current_select(GumboParser* parser) {
   GumboNode* node = pop_current_node(parser);
-  while (!node_html_tag_is(node, GUMBO_TAG_SELECT)) {
+  while (node && !node_html_tag_is(node, GUMBO_TAG_SELECT)) {
     node = pop_current_node(parser);
   }
   reset_insertion_mode_appropriately(parser);
@@ -2463,7 +2466,8 @@ static bool handle_in_body(GumboParser* parser, GumboToken* token) {
         break;
       }
     }
-    destroy_node(parser, body_node);
+    // Cove: not taken apart here, one call inside another for each level. All of
+    // the tree goes with its pool.
 
     // Insert the <frameset>, and switch the insertion mode.
     insert_element_from_token(parser, token);
@@ -4144,7 +4148,10 @@ GumboOutput* gumbo_parse_with_options(
     ++loop_count;
     assert(loop_count < 1000000000);
 
+    // Cove: every tag may walk past all open ones, so a text ends where 1,024 are
+    // open. xml.c takes half as many levels.
   } while ((token.type != GUMBO_TOKEN_EOF || state->_reprocess_current_token) &&
+           state->_open_elements.length < 1024 &&
            !(options->stop_on_first_error && has_error));
 
   finish_parsing(&parser);

@@ -475,17 +475,30 @@ mod tests {
         scope_redraw([a]);
         let before = Instant::now();
         let _ = take_redraw_scope(1);
-        let until = driven_until(a).expect("the tick redrew it");
+        let noted = || {
+            DRIVEN
+                .with_borrow(Clone::clone)
+                .expect("the tick redrew it")
+        };
+        let (until, windows) = noted();
+        assert_eq!(
+            windows,
+            BTreeSet::from([a]),
+            "the tick redrew only this one"
+        );
         assert!(until >= before + DRIVE_GRACE && until <= Instant::now() + DRIVE_GRACE);
-        assert_eq!(driven_until(b), None, "the tick did not redraw it");
         scope_redraw([]);
         let _ = take_redraw_scope(1);
         assert_eq!(
-            driven_until(a),
-            Some(until),
+            noted().0,
+            until,
             "a batch redrawing nothing changes nothing"
         );
-        std::thread::sleep(DRIVE_GRACE + std::time::Duration::from_millis(2));
+        let later = Instant::now() + std::time::Duration::from_secs(60);
+        DRIVEN.set(Some((later, windows.clone())));
+        assert_eq!(driven_until(a), Some(later));
+        assert_eq!(driven_until(b), None, "the tick did not redraw it");
+        DRIVEN.set(Some((Instant::now(), windows)));
         assert_eq!(
             driven_until(a),
             None,

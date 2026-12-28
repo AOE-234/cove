@@ -971,7 +971,7 @@ fn rotation_399_photo_and_svg_turn_between_frames_but_export_the_exact_orientati
             stage.app.deliver(vec![
                 Message::Image(doc, I::Export),
                 Message::Image(doc, I::ExportFormat("png")),
-                Message::Image(doc, I::ExportTarget(Ok(Some((copy.clone(), vec![]))))),
+                Message::Image(doc, I::ExportTarget(Ok(Some(copy.clone())))),
             ]);
             // Export starts mid-turn. Time the turn before pumping the separate
             // export notification, whose entrance also requests redraws.

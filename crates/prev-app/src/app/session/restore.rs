@@ -102,7 +102,7 @@ impl Prev {
                 let mut kinds = Vec::new();
                 let mut current = None;
                 let mut kept = Vec::new();
-                for (i, file) in tab.files.into_iter().enumerate() {
+                for (i, mut file) in tab.files.into_iter().enumerate() {
                     let Some(kind) = remaining
                         .next()
                         .flatten()
@@ -111,6 +111,11 @@ impl Prev {
                         skipped = true;
                         continue;
                     };
+                    if let Ok(found) = FileIdentity::of_path(&file.path)
+                        && file.identity.is_but_for_the_drive(&found)
+                    {
+                        file.identity = found;
+                    }
                     if seen.iter().any(|other| same_file(&file, other)) {
                         if i == tab.current && index == group.active {
                             // A second name for the selected document should

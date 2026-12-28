@@ -191,7 +191,8 @@ impl geometry::frame::Backend for Frame {
         let options = tessellation::FillOptions::default()
             .with_fill_rule(into_fill_rule(rule));
 
-        if self.transforms.current.is_identity() {
+        // A shape that cannot be cut into triangles is left out.
+        let _ = if self.transforms.current.is_identity() {
             self.fill_tessellator.tessellate_path(
                 path.raw(),
                 &options,
@@ -205,8 +206,7 @@ impl geometry::frame::Backend for Frame {
                 &options,
                 buffer.as_mut(),
             )
-        }
-        .expect("Tessellate path.");
+        };
     }
 
     fn fill_rectangle(
@@ -235,13 +235,13 @@ impl geometry::frame::Backend for Frame {
         let options = tessellation::FillOptions::default()
             .with_fill_rule(into_fill_rule(rule));
 
-        self.fill_tessellator
+        let _ = self
+            .fill_tessellator
             .tessellate_rectangle(
                 &lyon::math::Box2D::new(top_left, top_left + size),
                 &options,
                 buffer.as_mut(),
-            )
-            .expect("Fill rectangle");
+            );
     }
 
     fn stroke<'a>(&mut self, path: &Path, stroke: impl Into<Stroke<'a>>) {
@@ -263,7 +263,7 @@ impl geometry::frame::Backend for Frame {
             Cow::Owned(dashed(path, stroke.line_dash))
         };
 
-        if self.transforms.current.is_identity() {
+        let _ = if self.transforms.current.is_identity() {
             self.stroke_tessellator.tessellate_path(
                 path.raw(),
                 &options,
@@ -277,8 +277,7 @@ impl geometry::frame::Backend for Frame {
                 &options,
                 buffer.as_mut(),
             )
-        }
-        .expect("Stroke path");
+        };
     }
 
     fn stroke_rectangle<'a>(
@@ -310,13 +309,13 @@ impl geometry::frame::Backend for Frame {
         options.end_cap = into_line_cap(stroke.line_cap);
         options.line_join = into_line_join(stroke.line_join);
 
-        self.stroke_tessellator
+        let _ = self
+            .stroke_tessellator
             .tessellate_rectangle(
                 &lyon::math::Box2D::new(top_left, top_left + size),
                 &options,
                 buffer.as_mut(),
-            )
-            .expect("Stroke rectangle");
+            );
     }
 
     fn stroke_text<'a>(
@@ -767,13 +766,18 @@ fn into_fill_rule(rule: fill::Rule) -> lyon::tessellation::FillRule {
     }
 }
 
+/// A longer line than this many dashes is drawn without them. The longest
+/// across a page has a few thousand.
+const MAX_DASH_ENDS: usize = 200_000;
+
 pub(super) fn dashed(path: &Path, line_dash: LineDash<'_>) -> Path {
     use lyon::algorithms::walk::{
         RepeatedPattern, WalkerEvent, walk_along_path,
     };
     use lyon::path::iterator::PathIterator;
 
-    Path::new(|builder| {
+    let mut ends = 0;
+    let dashes = Path::new(|builder| {
         let segments_odd = (line_dash.segments.len() % 2 == 1)
             .then(|| [line_dash.segments, line_dash.segments].concat());
 
@@ -787,6 +791,11 @@ pub(super) fn dashed(path: &Path, line_dash: LineDash<'_>) -> Path {
             lyon::tessellation::StrokeOptions::DEFAULT_TOLERANCE,
             &mut RepeatedPattern {
                 callback: |event: WalkerEvent<'_>| {
+                    ends += 1;
+                    if ends > MAX_DASH_ENDS {
+                        return false;
+                    }
+
                     let point = Point {
                         x: event.position.x,
                         y: event.position.y,
@@ -808,5 +817,11 @@ pub(super) fn dashed(path: &Path, line_dash: LineDash<'_>) -> Path {
                     .unwrap_or(line_dash.segments),
             },
         );
-    })
+    });
+
+    if ends > MAX_DASH_ENDS {
+        path.clone()
+    } else {
+        dashes
+    }
 }

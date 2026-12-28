@@ -55,6 +55,10 @@ fn catalog_lock_for(path: &std::path::Path, wait: std::time::Duration) -> io::Re
         .truncate(false)
         .open(lock_path)?;
     // Other Cove processes hold the lock only across a single merge.
+    lock_file_within(file, wait)
+}
+
+fn lock_file_within(file: std::fs::File, wait: std::time::Duration) -> io::Result<StoreLock> {
     let deadline = std::time::Instant::now() + wait;
     loop {
         match file.try_lock() {
@@ -99,6 +103,9 @@ fn writes(path: &std::path::Path) -> usize {
 
 #[cfg(test)]
 mod real_folder_tests;
+
+#[cfg(test)]
+mod read_back_tests;
 
 #[cfg(test)]
 mod lock_tests {

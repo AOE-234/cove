@@ -60,6 +60,7 @@ jbig2_arith_int_decode(Jbig2Ctx *ctx, Jbig2ArithIntCtx *actx, Jbig2ArithState *a
     int PREV = 1;
     int S;
     int32_t V;
+    uint32_t value;
     int bit;
     int n_tail, offset;
     int i;
@@ -121,21 +122,18 @@ jbig2_arith_int_decode(Jbig2Ctx *ctx, Jbig2ArithIntCtx *actx, Jbig2ArithState *a
         offset = 0;
     }
 
-    V = 0;
+    value = 0;
     for (i = 0; i < n_tail; i++) {
         bit = jbig2_arith_decode(ctx, as, &IAx[PREV]);
         if (bit < 0)
             return jbig2_error(ctx, JBIG2_SEVERITY_WARNING, JBIG2_UNKNOWN_SEGMENT_NUMBER, "failed to decode IAx V bit %d", i);
         PREV = ((PREV << 1) & 511) | (PREV & 256) | bit;
-        V = (V << 1) | bit;
+        value = (value << 1) | bit;
     }
 
     /* offset is always >=0, so underflow can't happen. */
     /* avoid overflow by clamping 32 bit value. */
-    if (V > INT32_MAX - offset)
-        V = INT32_MAX;
-    else
-        V += offset;
+    V = value > (uint32_t) (INT32_MAX - offset) ? INT32_MAX : (int32_t) value + offset;
     V = S ? -V : V;
     *p_result = V;
     return S && V == 0 ? 1 : 0;

@@ -549,8 +549,7 @@ fn ui_invariant_finder_join_cards_edge_splits_and_off_target_guards() {
         numbered_packet(&fallback, &[(430, 610)]);
         app.deliver(vec![Message::DropDecodedTargeted(
             owner,
-            blank.x,
-            blank.y,
+            app.prev.drop_place(owner, blank.x, blank.y),
             prev::drag::Action::Copy,
             prev::drag::Dropped::Files(vec![fallback.clone()]),
             false,

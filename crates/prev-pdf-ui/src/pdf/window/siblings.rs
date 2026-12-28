@@ -1,6 +1,9 @@
 //! Independent views of a single open document. No secondary open of the
 //! original path, and no replay of an edit, undo operation or disk write.
-use super::super::{history::History, viewer::SharedChange};
+use super::super::{
+    history::History,
+    viewer::{Redaction, SharedChange},
+};
 use super::*;
 
 pub struct TabChanges {
@@ -12,6 +15,7 @@ pub struct TabChanges {
     saved: u64,
     original_kept: bool,
     failed: bool,
+    half_redacted: bool,
     saving: bool,
     blocks_reload: bool,
     changing_pages: bool,
@@ -73,6 +77,9 @@ impl PdfWindow {
         other.sidebar = self.sidebar;
         other.note_folders.clone_from(&self.note_folders);
         let ready = other.ready_in_tab(owner.info.clone(), Some(owner));
+        if self.half_redacted() {
+            other.viewer_mut()?.redaction = Redaction::Half;
+        }
         let place = other
             .viewer_mut()?
             .start_reference(owner)
@@ -89,7 +96,7 @@ impl PdfWindow {
         let drafting = self.is_typing_pdf_edit()
             || self
                 .viewer()
-                .is_some_and(|viewer| viewer.circle_edit_owed() || viewer.dragging_mark())
+                .is_some_and(|v| v.circle_edit_owed() || v.dragging_mark() || v.mark_waits())
             || self.pending_note_colors > 0
             || self.active_insert.is_some()
             || !self.pending_inserts.is_empty();
@@ -113,6 +120,7 @@ impl PdfWindow {
             saved: self.saved_generation,
             original_kept: self.original_kept,
             failed: self.save_failed,
+            half_redacted: viewer.redaction == Redaction::Half,
             saving: self.saves_running > 0 || viewer.has_edits_in_flight(),
             blocks_reload,
             changing_pages: viewer.changing_pages(),
@@ -175,7 +183,10 @@ impl PdfWindow {
             self.save_generation = self.save_generation.max(peer.edited);
             self.saved_generation = self.saved_generation.max(peer.saved);
             self.original_kept |= peer.original_kept;
-            if peer.failed && !self.save_failed {
+            let news = peer.half_redacted && viewer.redaction != Redaction::Half;
+            if peer.half_redacted {
+                viewer.redaction = Redaction::Half;
+            } else if peer.failed && !self.save_failed && viewer.redaction != Redaction::Half {
                 self.save_failed = true;
                 self.lasting_notice = Some(crate::fl!("pdf-save-stopped"));
             }
@@ -184,9 +195,12 @@ impl PdfWindow {
                 tasks.push(viewer.show_shared_change(change).map(Message::Viewer));
                 refresh = true;
             }
+            if news {
+                self.show_half_redacted();
+            }
         }
         if refresh {
-            self.clear_redact_confirm();
+            tasks.push(self.recount_redactions());
             let requests = self.viewer_mut().unwrap().take_requests();
             tasks.extend(
                 requests
@@ -196,6 +210,7 @@ impl PdfWindow {
             tasks.push(self.sync_split_viewer());
             tasks.push(self.load_notes());
         }
+        tasks.push(self.redact_once_saved());
         Task::batch(tasks)
     }
 }

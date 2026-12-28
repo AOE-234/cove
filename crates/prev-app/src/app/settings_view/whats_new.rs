@@ -36,16 +36,20 @@ pub(super) fn page() -> iced::widget::Column<'static, Message> {
         })
 }
 
-/// `- **What it is.** What he can do.`
+/// `- **What it is.** What he can do.` The name may end with a colon instead,
+/// stand alone, or be missing.
 fn item(line: &'static str) -> Element<'static, Message> {
-    let line = line.trim_start_matches("- **");
-    let (name, rest) = line.split_once(".**").unwrap_or(("", line));
-    column![
-        ui::aligned(ui::styled(name, Type::BodyLarge)),
-        ui::aligned(
-            ui::styled(rest.trim_start(), Type::BodyMedium).style(style::on_surface_variant)
-        ),
-    ]
-    .spacing(2)
-    .into()
+    let line = line.strip_prefix("- ").unwrap_or(line);
+    let (name, rest) = (line.strip_prefix("**"))
+        .and_then(|line| line.split_once("**"))
+        .unwrap_or(("", line));
+    let name = name.strip_suffix('.').unwrap_or(name);
+    let rest = rest.trim_start().replace('`', "");
+    column![]
+        .push((!name.is_empty()).then(|| ui::aligned(ui::styled(name, Type::BodyLarge))))
+        .push((!rest.is_empty()).then(|| {
+            ui::aligned(ui::styled(rest, Type::BodyMedium).style(style::on_surface_variant))
+        }))
+        .spacing(2)
+        .into()
 }

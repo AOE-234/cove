@@ -269,7 +269,7 @@ static void seek_buffer(fz_context *ctx, fz_stream *stm, int64_t offset, int whe
 		offset = 0;
 	if (offset > stm->pos)
 		offset = stm->pos;
-	stm->rp += (int)(offset - pos);
+	stm->rp += offset - pos; /* Cove: was cut to 32 bits, wrong from 2 GB on */
 }
 
 static void drop_buffer(fz_context *ctx, void *state_)
@@ -296,6 +296,16 @@ fz_open_buffer(fz_context *ctx, fz_buffer *buf)
 	stm->pos = (int64_t)buf->len;
 
 	return stm;
+}
+
+const unsigned char *
+fz_cove_static_data(fz_context *ctx, fz_stream *stm, size_t *len)
+{
+	fz_buffer *buf = stm->state;
+	if (stm->next != next_buffer || !buf || !buf->shared)
+		return NULL;
+	*len = buf->len;
+	return buf->data;
 }
 
 fz_stream *

@@ -369,10 +369,16 @@ impl Prev {
         if !self.session.enabled() && restart.is_none() {
             return geometry;
         }
+        // Clear Recents keeps open files out of the list of the last session,
+        // not out of what a restart opens again a moment later.
+        let forgotten = (restart.is_some()).then(|| std::mem::take(&mut self.session.forgotten));
         let groups = windows
             .into_iter()
             .filter_map(|(_, window)| self.snapshot_window(window))
             .collect();
+        if let Some(forgotten) = forgotten {
+            self.session.forgotten = forgotten;
+        }
         #[cfg(feature = "public-updates")]
         if let Some(path) = restart {
             saved::restart::save(&path, groups)?;

@@ -1,4 +1,5 @@
 use super::*;
+use prev_test_kit::reading::in_own_process;
 
 fn tips_are_open(app: &mut App) -> bool {
     label_bounds(app, &prev::fl!("tips-subtitle")).is_some()
@@ -15,20 +16,6 @@ fn key(app: &mut App, named: keyboard::key::Named, modifiers: Modifiers) {
         .document_key(app.doc(), Key::Named(named), modifiers);
     app.absorb(task);
     app.settle(vec![]);
-}
-
-fn run_isolated_probe(fn_name: &str, env_var: &str) {
-    let test = format!("{}::{fn_name}", module_path!().split_once("::").unwrap().1);
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &test])
-        .env(env_var, "1")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        out.status.success() && stdout.contains("1 passed"),
-        "{stdout}"
-    );
 }
 
 #[test]
@@ -125,20 +112,7 @@ fn row_caps(app: &mut App, title: &str) -> Vec<String> {
 /// follow shortcuts changed in Settings → Shortcuts.
 #[test]
 fn tips_keys_follow_live_bindings() {
-    const PROBE: &str = "COVE_TIPS_BINDING_PROBE";
     let mut app = fixture(889.);
-    if std::env::var_os(PROBE).is_some() {
-        let keys = toml::from_str("zoom-in = \"Ctrl+Alt+Z\"\ngo-to-page = \"\"").unwrap();
-        assert!(shortcuts::configure(&keys).is_empty());
-        show_tips(&mut app);
-        assert_eq!(
-            row_caps(&mut app, &prev::fl!("tips-zoom")),
-            ["⌥", "⌘", "Z", "⌘", "−"]
-        );
-        toolbar_click_label(&mut app, &prev::fl!("tips-more"));
-        assert!(row_caps(&mut app, &prev::fl!("tips-go-to-page")).is_empty());
-        return;
-    }
     show_tips(&mut app);
     assert_eq!(
         row_caps(&mut app, &prev::fl!("tips-zoom")),
@@ -157,7 +131,19 @@ fn tips_keys_follow_live_bindings() {
         row_caps(&mut app, &prev::fl!("tips-back")),
         ["⌘", "[", "⌘", "]"]
     );
-    run_isolated_probe("tips_keys_follow_live_bindings", PROBE);
+    if !in_own_process(module_path!(), "tips_keys_follow_live_bindings") {
+        return;
+    }
+    let mut app = fixture(889.);
+    let keys = toml::from_str("zoom-in = \"Ctrl+Alt+Z\"\ngo-to-page = \"\"").unwrap();
+    assert!(shortcuts::configure(&keys).is_empty());
+    show_tips(&mut app);
+    assert_eq!(
+        row_caps(&mut app, &prev::fl!("tips-zoom")),
+        ["⌥", "⌘", "Z", "⌘", "−"]
+    );
+    toolbar_click_label(&mut app, &prev::fl!("tips-more"));
+    assert!(row_caps(&mut app, &prev::fl!("tips-go-to-page")).is_empty());
 }
 
 #[test]
@@ -217,52 +203,50 @@ fn page_commands_do_nothing_under_tips() {
 
 #[test]
 fn remapped_right_arrow_rearranges_selected_tool_without_changing_document() {
-    const PROBE: &str = "PREV_CUSTOMIZE_ARROW_PROBE";
-    if std::env::var_os(PROBE).is_some() {
-        for (key_name, action) in [
-            ("zoom-in", Action::ZoomIn),
-            ("next-page", Action::NextPage),
-            ("rotate-right", Action::RotateRight),
-        ] {
-            let mut table = toml::Table::new();
-            table.insert(key_name.into(), toml::Value::String("Right".into()));
-            assert!(shortcuts::configure(&table).is_empty());
-            let mut app = fixture(889.);
-            let source = app.pdf().path().to_owned();
-            let before_bytes = std::fs::read(&source).unwrap();
-            let (before_zoom, before_page, before_sizes) = (
-                app.viewer().layout.zoom,
-                app.viewer().current,
-                app.viewer().info.page_sizes.clone(),
-            );
-            open_customizing(&mut app);
-            toolbar_click(&mut app, iced::Point::new(98., 27.));
-            app.shortcut(action);
-            finish(&mut app);
-            let saved = app.pdf().reading_bar_layout().to_settings().unwrap();
-            assert_eq!(&saved.left[..2], ["back", "sidebar"], "{key_name}");
-            assert_eq!(
-                (app.viewer().layout.zoom, app.viewer().current),
-                (before_zoom, before_page)
-            );
-            assert_eq!(app.viewer().info.page_sizes, before_sizes);
-            assert_eq!(std::fs::read(&source).unwrap(), before_bytes);
-
-            toolbar_click_label(&mut app, "Done");
-            assert!(!app.pdf().is_customizing());
-            app.shortcut(action);
-            finish(&mut app);
-            match action {
-                Action::ZoomIn => assert!(app.viewer().layout.zoom > before_zoom),
-                Action::NextPage => assert_eq!(app.viewer().current, before_page + 1),
-                Action::RotateRight => assert_ne!(app.viewer().info.page_sizes, before_sizes),
-                _ => unreachable!(),
-            }
-        }
+    if !in_own_process(
+        module_path!(),
+        "remapped_right_arrow_rearranges_selected_tool_without_changing_document",
+    ) {
         return;
     }
-    run_isolated_probe(
-        "remapped_right_arrow_rearranges_selected_tool_without_changing_document",
-        PROBE,
-    );
+    for (key_name, action) in [
+        ("zoom-in", Action::ZoomIn),
+        ("next-page", Action::NextPage),
+        ("rotate-right", Action::RotateRight),
+    ] {
+        let mut table = toml::Table::new();
+        table.insert(key_name.into(), toml::Value::String("Right".into()));
+        assert!(shortcuts::configure(&table).is_empty());
+        let mut app = fixture(889.);
+        let source = app.pdf().path().to_owned();
+        let before_bytes = std::fs::read(&source).unwrap();
+        let (before_zoom, before_page, before_sizes) = (
+            app.viewer().layout.zoom,
+            app.viewer().current,
+            app.viewer().info.page_sizes.clone(),
+        );
+        open_customizing(&mut app);
+        toolbar_click(&mut app, iced::Point::new(98., 27.));
+        app.shortcut(action);
+        finish(&mut app);
+        let saved = app.pdf().reading_bar_layout().to_settings().unwrap();
+        assert_eq!(&saved.left[..2], ["back", "sidebar"], "{key_name}");
+        assert_eq!(
+            (app.viewer().layout.zoom, app.viewer().current),
+            (before_zoom, before_page)
+        );
+        assert_eq!(app.viewer().info.page_sizes, before_sizes);
+        assert_eq!(std::fs::read(&source).unwrap(), before_bytes);
+
+        toolbar_click_label(&mut app, "Done");
+        assert!(!app.pdf().is_customizing());
+        app.shortcut(action);
+        finish(&mut app);
+        match action {
+            Action::ZoomIn => assert!(app.viewer().layout.zoom > before_zoom),
+            Action::NextPage => assert_eq!(app.viewer().current, before_page + 1),
+            Action::RotateRight => assert_ne!(app.viewer().info.page_sizes, before_sizes),
+            _ => unreachable!(),
+        }
+    }
 }

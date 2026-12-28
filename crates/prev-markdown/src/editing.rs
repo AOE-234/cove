@@ -4,7 +4,7 @@ use super::*;
 impl MarkdownWindow {
     /// Limit keyboard navigation to the save question in this document.
     pub fn edit_sheet_id(&self) -> Option<&Id> {
-        (self.edit.confirm_show_theirs
+        (self.edit.show_theirs != edit::ShowTheirs::No
             || self.edit.conflict_sheet
             || self.edit.pending_leave.is_some()
             || self.edit.revert.is_some())
@@ -13,7 +13,7 @@ impl MarkdownWindow {
 
     /// A conflict can cover a pending close. Dismiss only the front question.
     pub fn cancel_edit_sheet(&self) -> Message {
-        if self.edit.confirm_show_theirs || self.edit.conflict_sheet {
+        if self.edit.show_theirs != edit::ShowTheirs::No || self.edit.conflict_sheet {
             Message::DismissConflict
         } else if self.edit.revert.is_some() {
             Message::Revert(revert::RevertMessage::Cancel)
@@ -24,6 +24,13 @@ impl MarkdownWindow {
 
     pub fn is_editing(&self) -> bool {
         self.edit.active
+    }
+
+    /// Whether the keyboard is in a field of the window's own, not the note.
+    pub fn typing_in_own_field(&self) -> bool {
+        self.chrome.search_focused
+            || self.chrome.name.is_some()
+            || (self.chrome.font_draft.is_some() && self.typing_in_panel.get())
     }
 
     pub fn undo_state(&self) -> prev_chrome::undo::UndoState {
@@ -61,6 +68,10 @@ impl MarkdownWindow {
     /// can arrive after it, and then changes nothing.
     pub(super) fn update_editing(&mut self, message: Message) -> Task<Message> {
         match message {
+            // Not read, or not yet: there is no text to edit.
+            Message::ToggleEdit if !self.edit.active && self.edit.disk_identity.is_none() => {
+                Task::none()
+            }
             Message::ToggleEdit => {
                 self.edit.typing = None;
                 self.edit.more = false;
@@ -173,13 +184,40 @@ impl MarkdownWindow {
             let _ = self.refresh_find(false);
         }
         self.release_if_clean();
-        match self.edit.pane {
+        match self.edit_pane(self.edit.pane_width.get()).0 {
             edit::EditPane::Source => Task::none(),
-            edit::EditPane::Split => self.sync_preview_from_buffer(),
+            edit::EditPane::Split if self.edit.preview_pending => Task::none(),
+            edit::EditPane::Split => {
+                self.edit.preview_pending = true;
+                Task::perform(crate::bg::delay(Duration::from_millis(90)), |()| {
+                    Message::PreviewDue
+                })
+            }
             edit::EditPane::Preview => {
                 Task::batch([self.sync_preview_from_buffer(), self.refresh_find(false)])
             }
         }
+    }
+
+    pub(super) fn preview_due(&mut self) -> Task<Message> {
+        self.edit.preview_pending = false;
+        if self.edit.active && self.edit_pane(self.edit.pane_width.get()).0 == edit::EditPane::Split
+        {
+            self.sync_preview_from_buffer()
+        } else {
+            Task::none()
+        }
+    }
+
+    pub(crate) fn pointed_layout(&self) -> (u8, bool) {
+        self.peer_zoom
+            .get()
+            .map_or((self.font_size, self.full_width), |peer| {
+                (
+                    peer.text_size.unwrap_or(self.font_size),
+                    peer.selected == Some(Action::FitWidth),
+                )
+            })
     }
 
     pub(super) fn sync_preview_from_buffer(&mut self) -> Task<Message> {
@@ -188,9 +226,7 @@ impl MarkdownWindow {
         }
         self.source = Arc::clone(self.edit.text());
         self.content_revision += 1;
-        self.items = markdown::parse(&inline_math::prepare(&self.source)).collect();
-        self.blocks.resize_with(self.items.len(), Id::unique);
-        self.matches.clear();
+        self.set_items(&Arc::clone(&self.source));
         self.counts = (
             self.source.split_whitespace().count(),
             self.source.lines().count(),
@@ -201,6 +237,20 @@ impl MarkdownWindow {
         self.images.retain(|k, _| wanted.contains(k));
         self.images_requested.retain(|k| wanted.contains(k));
         Task::batch([self.request_images(urls), self.request_all_rich()])
+    }
+
+    pub(super) fn report_save_failure(&mut self, error: String, offer_copy: bool) -> Task<Message> {
+        self.edit.saving = false;
+        self.edit.revert = None;
+        self.edit.finish_leave_after_save = false;
+        self.edit.last_save_failed = true;
+        self.edit.conflict_sheet = offer_copy;
+        if offer_copy {
+            self.edit.external_change = false;
+        }
+        self.edit.save_failed_notice = Some(error.clone());
+        self.notice = Some(error);
+        Task::none()
     }
 
     pub(super) fn start_save(&mut self) -> Task<Message> {
@@ -217,10 +267,10 @@ impl MarkdownWindow {
         self.edit.saving = true;
         self.edit.last_save_failed = false;
         self.edit.conflict_sheet = false;
-        self.edit.confirm_show_theirs = false;
+        self.edit.show_theirs = edit::ShowTheirs::No;
         Task::perform(
             crate::bg::spawn(move || {
-                revert::save_keeping(&path, &text, identity.as_ref(), &expected_saved, keep)
+                revert::save_keeping(&path, &text, None, identity.as_ref(), &expected_saved, keep)
             }),
             move |res| {
                 let outcome = res
@@ -281,8 +331,24 @@ impl MarkdownWindow {
         f32::from(self.font_size) / f32::from(NORMAL_SIZE)
     }
 
+    /// Gives the size typed to the note its box was opened for.
+    pub(super) fn commit_text_size(&mut self) -> Task<Message> {
+        let Some(shown) = self.chrome.font_beside.take() else {
+            return self.set_font(self.chrome.valid_size(self.font_size));
+        };
+        let size = self.chrome.valid_size(shown);
+        self.chrome.font_draft = None;
+        self.size_beside = (size != shown).then_some(size);
+        Task::none()
+    }
+
+    pub fn take_size_beside(&mut self) -> Option<u8> {
+        self.size_beside.take()
+    }
+
     pub(super) fn set_font(&mut self, size: u8) -> Task<Message> {
         self.chrome.font_draft = None;
+        self.chrome.font_beside = None;
         if self.font_size == size {
             return Task::none();
         }
@@ -348,9 +414,12 @@ impl MarkdownWindow {
             return Task::none();
         }
         let batch = Arc::downgrade(&self.rich_batch);
+        let ended = Message::RichEnded(batch.clone());
         let (sender, receiver) = mpsc::unbounded();
         let _ = std::thread::Builder::new()
             .name("prev-markdown-rich".into())
+            // As much as `bg::spawn` gives the same work for an export.
+            .stack_size(16 << 20)
             .spawn(move || {
                 for key in pending {
                     if batch.strong_count() == 0 {
@@ -366,6 +435,18 @@ impl MarkdownWindow {
         Task::run(receiver, move |(key, output)| {
             Message::RichReady(generation, key, output)
         })
+        .chain(Task::done(ended))
+    }
+
+    /// The thread is done with its pictures. What still waits for one after
+    /// that would wait for ever.
+    pub(super) fn rich_ended(&mut self, batch: &std::sync::Weak<()>) {
+        if std::sync::Weak::ptr_eq(batch, &Arc::downgrade(&self.rich_batch)) {
+            for key in self.rich_requested.drain() {
+                self.rich
+                    .insert(key, rich::RichOutput::Failed(rich::NOT_DRAWN.to_owned()));
+            }
+        }
     }
 
     pub(super) fn missing_rich(&self, dark: bool) -> std::collections::HashSet<rich::RichKey> {

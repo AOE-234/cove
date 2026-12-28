@@ -2,6 +2,7 @@ use super::*;
 use iced::keyboard::key::Named;
 use prev_pdf::worker::SearchEvent;
 
+mod menu_bar;
 mod numbered_marks;
 
 fn named(key: Named, modifiers: Modifiers) -> Event {
@@ -204,6 +205,64 @@ fn ask(
     );
     let task = app.prev.run_tool_for_user(call, "assistant".into());
     (task, rx)
+}
+
+#[test]
+fn assistant_notes_off_the_page_are_refused_with_its_size() {
+    use prev_test_kit::formats::photo_fixture;
+    use serde_json::json;
+    fn sheet(app: &mut App) -> (prev_pdf::worker::DocumentHandle, PageSize, f32) {
+        let doc = app.doc();
+        if let Some(images) = app.prev.images_mut(doc) {
+            let (_, viewer, scale) = images.agent_markup().unwrap();
+            let viewer = viewer.unwrap();
+            return (viewer.handle.clone(), viewer.info.page_sizes[0], scale);
+        }
+        let viewer = app.viewer();
+        (viewer.handle.clone(), viewer.info.page_sizes[0], 1.0)
+    }
+    let mut photo = photo_fixture(false);
+    let task = photo.prev.update(Message::Image(
+        photo.doc(),
+        image_window::Message::ToggleMarkup,
+    ));
+    photo.wait_for_load(task, "the photo's markup never opened", &|a| {
+        matches!(
+            &a.window().active_tab().content,
+            Content::Document(Document { images: Some(images), .. })
+                if images.agent_markup().is_some_and(|(_, viewer, _)| viewer.is_some())
+        )
+    });
+    photo.settle(vec![]);
+    for (what, mut app) in [("letter", open_numbered(&[(612, 792)])), ("photo", photo)] {
+        let (handle, size, scale) = sheet(&mut app);
+        let [width, height] =
+            [size.width, size.height].map(|side| f64::from((side * scale).round()));
+        let places = [
+            (width + 288.0, height + 108.0, false),
+            (-1.0, 60.0, false),
+            (40.0, height + 2.0, false),
+            (1e39, 60.0, false),
+            (0.0, height - 1.0, true),
+            (40.0, 60.0, true),
+        ];
+        for (x, y, fits) in places {
+            let note = json!({"doc": app.doc().0, "page": 1, "x": x, "y": y, "text": "92"});
+            let (task, answer) = ask(&mut app, "add_note", note);
+            app.load(task);
+            let answer = answer.recv_timeout(std::time::Duration::from_secs(30));
+            match answer.unwrap() {
+                Ok(_) => assert!(fits, "{what}: {x} {y}"),
+                Err(error) => {
+                    assert!(!fits, "{what}: {x} {y}: {}", error.message);
+                    let sides = format!("{width} wide and {height} high");
+                    assert!(error.message.contains(&sides), "{what}: {}", error.message);
+                }
+            }
+        }
+        let markup = iced::futures::executor::block_on(handle.markup(0)).unwrap();
+        assert_eq!(markup.unwrap().annotations.len(), 2, "{what}");
+    }
 }
 
 /// The assistant names a page by its number. While a page is being deleted, or
@@ -414,7 +473,7 @@ fn menu_bar_guards_settings_zero_windows_and_per_view_state() {
     })
     .prev
     .menu_state();
-    assert!(md_state.contents && md_state.hide_sidebar && md_state.find && md_state.tips);
+    assert!(md_state.contents && !md_state.hide_sidebar && md_state.find && md_state.tips);
     assert!(
         !md_state.save && !md_state.rotate && !md_state.adjust_color && !md_state.customize_toolbar
     );

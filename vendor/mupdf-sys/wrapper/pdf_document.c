@@ -31,7 +31,7 @@ fz_buffer *mupdf_pdf_write_document(fz_context *ctx, pdf_document *pdf, pdf_writ
     fz_var(buf);
     fz_try(ctx)
     {
-        buf = fz_new_buffer(ctx, 8192);
+        buf = fz_new_whole_file_buffer(ctx, 8192);
         out = fz_new_output_with_buffer(ctx, buf);
         pdf_write_document(ctx, pdf, out, &pwo);
         fz_close_output(ctx, out);
@@ -131,6 +131,13 @@ pdf_obj *mupdf_pdf_trailer(fz_context *ctx, pdf_document *pdf, mupdf_error_t **e
 pdf_obj *mupdf_pdf_catalog(fz_context *ctx, pdf_document *pdf, mupdf_error_t **errptr)
 {
     TRY_CATCH_KEEP(pdf_dict_get(ctx, pdf_trailer(ctx, pdf), PDF_NAME(Root)));
+}
+
+/* After a change to the settings for which layers show. */
+void mupdf_pdf_reload_layers(fz_context *ctx, pdf_document *pdf)
+{
+    pdf_drop_ocg(ctx, pdf);
+    pdf->ocg = NULL;
 }
 
 int mupdf_pdf_count_objects(fz_context *ctx, pdf_document *pdf, mupdf_error_t **errptr)

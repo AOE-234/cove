@@ -32,8 +32,12 @@
 #include <assert.h>
 #include <math.h>
 #include <float.h>
+#include <limits.h>
 
 #define STACK_SIZE 96
+
+/* Cove: more path clips than this, one inside another, share one mask. */
+#define SEPARATE_CLIPS 32
 
 /* Enable the following to attempt to support knockout and/or isolated
  * blending groups. */
@@ -65,7 +69,26 @@ typedef struct {
 	fz_irect area;
 	int flags;
 	int in_smask;
+	int clips; /* Cove: path clips with a mask, one inside another, up to here */
+	fz_deep_clip *deep; /* Cove: this level holds many of them, see draw-clip.c */
+	int flat; /* Cove: what is painted here goes through the deep clip below */
+	int texture; /* Cove: how this tile is painted, one of the kinds below */
+	fz_irect texture_size;
+	fz_matrix outer_transform; /* Cove: the device's own, around such a tile */
+	float outer_oversampling;
 } fz_draw_state;
+
+/* Cove: a color that was converted before. A page has a few colors and many
+ * marks, and each conversion asks the store that all threads share. */
+#define KNOWN_COLORS 16
+#define KNOWN_INKS 4
+typedef struct
+{
+	fz_colorspace *from, *to; /* kept, so that no other gets their place */
+	fz_color_params params;
+	int display;
+	float color[KNOWN_INKS], converted[KNOWN_INKS];
+} fz_known_color;
 
 typedef struct fz_draw_device
 {
@@ -84,6 +107,8 @@ typedef struct fz_draw_device
 	int stack_cap;
 	fz_draw_state init_stack[STACK_SIZE];
 	fz_shade_color_cache *shade_cache;
+	float oversampling; /* Cove: pixels here to one of the page, 1 except in a texture */
+	fz_known_color known_colors[KNOWN_COLORS];
 } fz_draw_device;
 
 #ifdef DUMP_GROUP_BLENDS
@@ -199,6 +224,7 @@ static fz_draw_state *push_stack(fz_context *ctx, fz_draw_device *dev, const cha
 	state = &dev->stack[dev->top];
 	dev->top++;
 	memcpy(&state[1], state, sizeof(*state));
+	state[1].flat = 0;
 	STACK_PUSHED(message);
 	return state;
 }
@@ -233,6 +259,43 @@ cleanup_post_pop(fz_context *ctx, fz_draw_state *state)
 		fz_drop_pixmap(ctx, state[1].shape);
 		state[1].shape = NULL;
 	}
+}
+
+/* Cove: the state to paint in. Inside a deep clip that is a copy of what is
+ * below, as for other clips, until the next clip begins or ends. */
+static fz_draw_state *
+enter_flat_clip(fz_context *ctx, fz_draw_device *dev)
+{
+	fz_draw_state *state = &dev->stack[dev->top];
+	fz_irect bbox;
+
+	if (!state->deep)
+		return state;
+
+	fz_refresh_deep_clip(ctx, state->deep);
+	state = push_stack(ctx, dev, "flat clip");
+	state[1].deep = NULL;
+	state[1].mask = fz_new_mask_from_deep_clip(ctx, state->deep);
+	bbox = fz_pixmap_bbox(ctx, state[1].mask);
+	state[1].dest = fz_new_pixmap_with_bbox(ctx, state->dest->colorspace, bbox, state->dest->seps, state->dest->alpha);
+	fz_copy_pixmap_rect(ctx, state[1].dest, state->dest, bbox, dev->default_cs);
+	state[1].flat = 1;
+	return &state[1];
+}
+
+/* Cove: ends what enter_flat_clip began. */
+static fz_draw_state *
+leave_flat_clip(fz_context *ctx, fz_draw_device *dev)
+{
+	fz_draw_state *state = &dev->stack[dev->top];
+
+	if (state->flat)
+	{
+		state = pop_stack(ctx, dev, "flat clip");
+		fz_paint_pixmap_with_mask(state[0].dest, state[1].dest, state[1].mask);
+		cleanup_post_pop(ctx, state);
+	}
+	return state;
 }
 
 static fz_draw_state *convert_stack(fz_context *ctx, fz_draw_device *dev, const char *message)
@@ -573,6 +636,42 @@ set_op_from_spaces(fz_context *ctx, fz_overprint *op, const fz_pixmap *dest, fz_
 	return op;
 }
 
+static void
+convert_color(fz_context *ctx, fz_draw_device *dev, fz_colorspace *from, const float *color, fz_colorspace *to, float *converted, fz_color_params params)
+{
+	size_t in = from->n * sizeof *color, out = to->n * sizeof *color;
+	fz_known_color *known;
+	uint32_t word, hash = 0;
+	int i;
+
+	if (from->n > KNOWN_INKS || to->n > KNOWN_INKS)
+	{
+		fz_convert_color(ctx, from, color, to, converted, NULL, params);
+		return;
+	}
+	for (i = 0; i < from->n; i++)
+	{
+		memcpy(&word, &color[i], sizeof word);
+		hash = (hash ^ word) * 0x9E3779B1u;
+		hash ^= hash >> 15;
+	}
+	known = &dev->known_colors[hash % KNOWN_COLORS];
+	if (known->from != from || known->to != to || known->display != ctx->cove_display ||
+		memcmp(&known->params, &params, sizeof params) != 0 || memcmp(known->color, color, in) != 0)
+	{
+		fz_convert_color(ctx, from, color, to, converted, NULL, params);
+		fz_drop_colorspace(ctx, known->from);
+		fz_drop_colorspace(ctx, known->to);
+		known->from = fz_keep_colorspace(ctx, from);
+		known->to = fz_keep_colorspace(ctx, to);
+		known->params = params;
+		known->display = ctx->cove_display;
+		memcpy(known->color, color, in);
+		memcpy(known->converted, converted, out);
+	}
+	memcpy(converted, known->converted, out);
+}
+
 static fz_overprint *
 resolve_color(fz_context *ctx,
 	fz_overprint *op,
@@ -582,7 +681,7 @@ resolve_color(fz_context *ctx,
 	fz_color_params color_params,
 	unsigned char *colorbv,
 	fz_pixmap *dest,
-	int overprint_possible)
+	fz_draw_device *dev)
 {
 	float colorfv[FZ_MAX_COLORS];
 	int i;
@@ -599,7 +698,7 @@ resolve_color(fz_context *ctx,
 	devgray = fz_colorspace_is_device_gray(ctx, colorspace);
 
 	/* We can only overprint when enabled, and when we are in a subtractive colorspace */
-	if (color_params.op == 0 || !fz_colorspace_is_subtractive(ctx, dest->colorspace) || !overprint_possible)
+	if (color_params.op == 0 || !fz_colorspace_is_subtractive(ctx, dest->colorspace) || !dev->overprint_possible)
 		op = NULL;
 
 	else if (devgray)
@@ -623,15 +722,15 @@ resolve_color(fz_context *ctx,
 	{
 		fz_convert_separation_colors(ctx, colorspace, color, dest->seps, dest->colorspace, colorfv, color_params);
 		for (i = 0; i < n; i++)
-			colorbv[i] = colorfv[i] * 255;
+			colorbv[i] = colorfv[i] * 255 + 0.5f;
 		op = set_op_from_spaces(ctx, op, dest, colorspace, effective_opm);
 	}
 	else
 	{
 		int c = n - dest->s;
-		fz_convert_color(ctx, colorspace, color, dest->colorspace, colorfv, NULL, color_params);
+		convert_color(ctx, dev, colorspace, color, dest->colorspace, colorfv, color_params);
 		for (i = 0; i < c; i++)
-			colorbv[i] = colorfv[i] * 255;
+			colorbv[i] = colorfv[i] * 255 + 0.5f;
 		for (; i < n; i++)
 		{
 			colorfv[i] = 0;
@@ -737,9 +836,19 @@ fz_draw_fill_path(fz_context *ctx, fz_device *devp, const fz_path *path, int eve
 	if (state->blendmode & FZ_BLEND_KNOCKOUT && alpha != 1)
 		state = fz_knockout_begin(ctx, dev);
 
-	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev->overprint_possible);
+	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev);
 
-	fz_convert_rasterizer(ctx, rast, even_odd, state->dest, colorbv, eop);
+	if (state->deep)
+	{
+		fz_refresh_deep_clip(ctx, state->deep);
+		rast->within = state->deep;
+	}
+	fz_try(ctx)
+		fz_convert_rasterizer(ctx, rast, even_odd, state->dest, colorbv, eop);
+	fz_always(ctx)
+		rast->within = NULL;
+	fz_catch(ctx)
+		fz_rethrow(ctx);
 	if (state->shape)
 	{
 		if (!rast->fns.reusable)
@@ -761,6 +870,16 @@ fz_draw_fill_path(fz_context *ctx, fz_device *devp, const fz_path *path, int eve
 		fz_knockout_end(ctx, dev);
 }
 
+/* Cove: ISO 32000 calls a line of width 0 the thinnest that the device can draw:
+ * one pixel. Any other line keeps its width, down to what can still be seen. */
+static float
+visible_line_width(float width, float thinnest, float expansion)
+{
+	if (width == 0)
+		return 1 / expansion;
+	return width * expansion < thinnest ? thinnest / expansion : width;
+}
+
 static void
 fz_draw_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, const fz_stroke_state *stroke, fz_matrix in_ctm,
 	fz_colorspace *colorspace_in, const float *color, float alpha, fz_color_params color_params)
@@ -772,10 +891,11 @@ fz_draw_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, const
 	float expansion = fz_matrix_expansion(ctm);
 	float flatness;
 	float linewidth = stroke->linewidth;
+	float coverage = fz_fine_dash_coverage(ctx, path, stroke, ctm);
 	unsigned char colorbv[FZ_MAX_COLORS + 1];
 	fz_irect bbox;
 	float aa_level = 2.0f/(fz_rasterizer_graphics_aa_level(rast)+2);
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	float mlw = fz_rasterizer_graphics_min_line_width(rast);
 	fz_overprint op = { { 0 } };
 	fz_overprint *eop;
@@ -791,23 +911,23 @@ fz_draw_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, const
 		aa_level = mlw;
 	if (expansion < FLT_EPSILON)
 		expansion = 1;
-	if (linewidth * expansion < aa_level)
-		linewidth = aa_level / expansion;
+	linewidth = visible_line_width(linewidth, aa_level, expansion);
 	flatness = 0.3f / expansion;
 	if (flatness < 0.001f)
 		flatness = 0.001f;
 
 	bbox = fz_intersect_irect(fz_pixmap_bbox_no_ctx(state->dest), state->scissor);
-	if (fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, bbox, &bbox))
+	if (fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, coverage, bbox, &bbox))
 		return;
 
+	alpha *= coverage;
 	if (alpha == 0)
 		return;
 
 	if (state->blendmode & FZ_BLEND_KNOCKOUT && alpha != 1)
 		state = fz_knockout_begin(ctx, dev);
 
-	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev->overprint_possible);
+	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev);
 
 #ifdef DUMP_GROUP_BLENDS
 	dump_spaces(dev->top, "");
@@ -822,15 +942,15 @@ fz_draw_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, const
 	if (state->shape)
 	{
 		if (!rast->fns.reusable)
-			(void)fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, bbox, NULL);
+			(void)fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, coverage, bbox, NULL);
 
-		colorbv[0] = 255;
+		colorbv[0] = 255 * coverage;
 		fz_convert_rasterizer(ctx, rast, 0, state->shape, colorbv, 0);
 	}
 	if (state->group_alpha)
 	{
 		if (!rast->fns.reusable)
-			(void)fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, bbox, NULL);
+			(void)fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, coverage, bbox, NULL);
 
 		colorbv[0] = 255 * alpha;
 		fz_convert_rasterizer(ctx, rast, 0, state->group_alpha, colorbv, 0);
@@ -860,7 +980,8 @@ fz_draw_clip_path(fz_context *ctx, fz_device *devp, const fz_path *path, int eve
 	float expansion = fz_matrix_expansion(ctm);
 	float flatness;
 	fz_irect bbox;
-	fz_draw_state *state = &dev->stack[dev->top];
+	int aa_bits = fz_rasterizer_graphics_aa_level(rast);
+	fz_draw_state *state = leave_flat_clip(ctx, dev);
 	fz_colorspace *model;
 
 	if (dev->top == 0 && dev->resolve_spots)
@@ -871,6 +992,12 @@ fz_draw_clip_path(fz_context *ctx, fz_device *devp, const fz_path *path, int eve
 	flatness = 0.3f / expansion;
 	if (flatness < 0.001f)
 		flatness = 0.001f;
+
+	if (state->deep)
+	{
+		fz_begin_deep_clip_level(ctx, state->deep, path, ctm, flatness, even_odd);
+		return;
+	}
 
 	state = push_stack(ctx, dev, "clip path");
 
@@ -887,6 +1014,16 @@ fz_draw_clip_path(fz_context *ctx, fz_device *devp, const fz_path *path, int eve
 #ifdef DUMP_GROUP_BLENDS
 		dump_spaces(dev->top-1, "Clip (rectangular) begin\n");
 #endif
+		return;
+	}
+
+	if (++state[1].clips > SEPARATE_CLIPS && !state->shape && !state->group_alpha
+		&& !(state->blendmode & FZ_BLEND_KNOCKOUT) && aa_bits > 0 && aa_bits <= 8)
+	{
+		state[1].scissor = bbox;
+		state[1].mask = NULL;
+		state[1].deep = fz_new_deep_clip(ctx, &rast->aa, bbox);
+		fz_begin_deep_clip_level(ctx, state[1].deep, path, ctm, flatness, even_odd);
 		return;
 	}
 
@@ -924,8 +1061,10 @@ fz_draw_clip_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, 
 	float expansion = fz_matrix_expansion(ctm);
 	float flatness;
 	float linewidth = stroke->linewidth;
+	float coverage = fz_fine_dash_coverage(ctx, path, stroke, ctm);
+	unsigned char shapebv = 255 * coverage;
 	fz_irect bbox;
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_colorspace *model;
 	float aa_level = 2.0f/(fz_rasterizer_graphics_aa_level(rast)+2);
 	float mlw = fz_rasterizer_graphics_min_line_width(rast);
@@ -937,8 +1076,7 @@ fz_draw_clip_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, 
 		aa_level = mlw;
 	if (expansion < FLT_EPSILON)
 		expansion = 1;
-	if (linewidth * expansion < aa_level)
-		linewidth = aa_level / expansion;
+	linewidth = visible_line_width(linewidth, aa_level, expansion);
 	flatness = 0.3f / expansion;
 	if (flatness < 0.001f)
 		flatness = 0.001f;
@@ -951,7 +1089,7 @@ fz_draw_clip_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, 
 	if (!fz_is_infinite_rect(scissor))
 		bbox = fz_intersect_irect(bbox, fz_irect_from_rect(fz_transform_rect(scissor, dev->transform)));
 
-	if (fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, bbox, &bbox))
+	if (fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, coverage, bbox, &bbox))
 	{
 		state[1].scissor = bbox;
 		state[1].mask = NULL;
@@ -976,7 +1114,7 @@ fz_draw_clip_stroke_path(fz_context *ctx, fz_device *devp, const fz_path *path, 
 		fz_copy_pixmap_rect(ctx, state[1].group_alpha, state[0].group_alpha, bbox, dev->default_cs);
 	}
 
-	fz_convert_rasterizer(ctx, rast, 0, state[1].mask, NULL, 0);
+	fz_convert_rasterizer(ctx, rast, 0, state[1].mask, coverage < 1 ? &shapebv : NULL, 0);
 
 	state[1].blendmode |= FZ_BLEND_ISOLATED;
 	state[1].scissor = bbox;
@@ -1055,13 +1193,45 @@ draw_glyph(unsigned char *colorbv, fz_pixmap *dst, fz_glyph *glyph,
 	}
 }
 
+/* Cove: whether a letter reaches none of these pixels. Each strip of a page
+ * goes through all its letters. Their boxes were measured with the outlines
+ * when the page was recorded. `margin` is in pixels. */
+static int
+is_letter_outside(fz_font *font, int gid, fz_matrix trm, float margin, const fz_irect *scissor)
+{
+	const fz_rect *box = fz_cove_known_glyph_box(font, gid);
+	float ax0, ax1, bx0, bx1, cy0, cy1, dy0, dy1;
+
+	/* An empty box has not been measured. */
+	if (!box || !(box->x0 <= box->x1 && box->y0 <= box->y1))
+		return 0;
+	ax0 = trm.a * box->x0, ax1 = trm.a * box->x1;
+	bx0 = trm.b * box->x0, bx1 = trm.b * box->x1;
+	cy0 = trm.c * box->y0, cy1 = trm.c * box->y1;
+	dy0 = trm.d * box->y0, dy1 = trm.d * box->y1;
+	return fz_max(bx0, bx1) + fz_max(dy0, dy1) + trm.f < scissor->y0 - margin ||
+		fz_min(bx0, bx1) + fz_min(dy0, dy1) + trm.f > scissor->y1 + margin ||
+		fz_max(ax0, ax1) + fz_max(cy0, cy1) + trm.e < scissor->x0 - margin ||
+		fz_min(ax0, ax1) + fz_min(cy0, cy1) + trm.e > scissor->x1 + margin;
+}
+
+/* A letter is drawn up to a quarter of a pixel from its place, and its pixels
+ * are whole ones. */
+#define LETTER_MARGIN 2
+
+static float
+outlined_letter_margin(fz_context *ctx, const fz_stroke_state *stroke, fz_matrix ctm)
+{
+	return LETTER_MARGIN + fz_adjust_rect_for_stroke(ctx, fz_unit_rect, stroke, ctm).x1 - 1;
+}
+
 static void
 fz_draw_fill_text(fz_context *ctx, fz_device *devp, const fz_text *text, fz_matrix in_ctm,
 	fz_colorspace *colorspace_in, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_draw_device *dev = (fz_draw_device*)devp;
 	fz_matrix ctm = fz_concat(in_ctm, dev->transform);
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_colorspace *model = state->dest->colorspace;
 	unsigned char colorbv[FZ_MAX_COLORS + 1];
 	unsigned char shapebv, shapebva;
@@ -1091,7 +1261,7 @@ fz_draw_fill_text(fz_context *ctx, fz_device *devp, const fz_text *text, fz_matr
 	if (state->blendmode & FZ_BLEND_KNOCKOUT && alpha != 1)
 		state = fz_knockout_begin(ctx, dev);
 
-	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev->overprint_possible);
+	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev);
 	shapebv = 255;
 	shapebva = 255 * alpha;
 
@@ -1112,6 +1282,8 @@ fz_draw_fill_text(fz_context *ctx, fz_device *devp, const fz_text *text, fz_matr
 			tm.e = span->items[i].x;
 			tm.f = span->items[i].y;
 			trm = fz_concat(tm, ctm);
+			if (is_letter_outside(span->font, gid, trm, LETTER_MARGIN, &state->scissor))
+				continue;
 
 			glyph = fz_render_glyph(ctx, span->font, gid, &trm, model, &state->scissor, state->dest->alpha, fz_rasterizer_text_aa_level(rast));
 			if (glyph)
@@ -1148,6 +1320,7 @@ fz_draw_fill_text(fz_context *ctx, fz_device *devp, const fz_text *text, fz_matr
 						fz_drop_path(ctx, path);
 					fz_catch(ctx)
 						fz_rethrow(ctx);
+					state = &dev->stack[dev->top];
 				}
 				else
 				{
@@ -1167,7 +1340,7 @@ fz_draw_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, const
 {
 	fz_draw_device *dev = (fz_draw_device*)devp;
 	fz_matrix ctm = fz_concat(in_ctm, dev->transform);
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_colorspace *model = state->dest->colorspace;
 	unsigned char colorbv[FZ_MAX_COLORS + 1];
 	unsigned char solid = 255;
@@ -1176,6 +1349,7 @@ fz_draw_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, const
 	int i;
 	fz_colorspace *colorspace = NULL;
 	int aa = fz_rasterizer_text_aa_level(dev->rast);
+	float margin = outlined_letter_margin(ctx, stroke, ctm);
 	fz_overprint op = { { 0 } };
 	fz_overprint *eop;
 
@@ -1195,7 +1369,7 @@ fz_draw_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, const
 	if (state->blendmode & FZ_BLEND_KNOCKOUT && alpha != 1)
 		state = fz_knockout_begin(ctx, dev);
 
-	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev->overprint_possible);
+	eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev);
 
 	for (span = text->head; span; span = span->next)
 	{
@@ -1214,13 +1388,16 @@ fz_draw_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, const
 			tm.e = span->items[i].x;
 			tm.f = span->items[i].y;
 			trm = fz_concat(tm, ctm);
+			if (is_letter_outside(span->font, gid, trm, margin, &state->scissor))
+				continue;
 
 			glyph = fz_render_stroked_glyph(ctx, span->font, gid, &trm, ctm, model, stroke, &state->scissor, aa);
 			if (glyph)
 			{
 				fz_pixmap *pixmap = glyph->pixmap;
-				int x = (int)trm.e;
-				int y = (int)trm.f;
+				/* Cove: as in fz_draw_fill_text, also left of the page or above it. */
+				int x = floorf(trm.e);
+				int y = floorf(trm.f);
 				if (pixmap == NULL || pixmap->n == 1)
 				{
 					draw_glyph(colorbv, state->dest, glyph, x, y, &state->scissor, eop);
@@ -1252,6 +1429,7 @@ fz_draw_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, const
 						fz_drop_path(ctx, path);
 					fz_catch(ctx)
 						fz_rethrow(ctx);
+					state = &dev->stack[dev->top];
 				}
 			}
 		}
@@ -1278,6 +1456,7 @@ fz_draw_clip_text(fz_context *ctx, fz_device *devp, const fz_text *text, fz_matr
 	if (dev->top == 0 && dev->resolve_spots)
 		state = push_group_for_separations(ctx, dev, fz_default_color_params /* FIXME */, dev->default_cs);
 
+	enter_flat_clip(ctx, dev);
 	state = push_stack(ctx, dev, "clip text");
 
 	model = state->dest->colorspace;
@@ -1293,15 +1472,10 @@ fz_draw_clip_text(fz_context *ctx, fz_device *devp, const fz_text *text, fz_matr
 
 	state[1].mask = fz_new_pixmap_with_bbox(ctx, NULL, bbox, NULL, 1);
 	fz_clear_pixmap(ctx, state[1].mask);
-	/* When there is no alpha in the current destination (state[0].dest->alpha == 0)
-	 * we have a choice. We can either create the new destination WITH alpha, or
-	 * we can copy the old pixmap contents in. We opt for the latter here, but
-	 * may want to revisit this decision in the future. */
+	/* Cove: always start from what is there, as for a path. A cleared one took
+	 * away what a group already had under the letters. */
 	state[1].dest = fz_new_pixmap_with_bbox(ctx, model, bbox, state[0].dest->seps, state[0].dest->alpha);
-	if (state[0].dest->alpha)
-		fz_clear_pixmap(ctx, state[1].dest);
-	else
-		fz_copy_pixmap_rect(ctx, state[1].dest, state[0].dest, bbox, dev->default_cs);
+	fz_copy_pixmap_rect(ctx, state[1].dest, state[0].dest, bbox, dev->default_cs);
 	if (state->shape)
 	{
 		state[1].shape = fz_new_pixmap_with_bbox(ctx, NULL, bbox, NULL, 1);
@@ -1339,12 +1513,14 @@ fz_draw_clip_text(fz_context *ctx, fz_device *devp, const fz_text *text, fz_matr
 				tm.e = span->items[i].x;
 				tm.f = span->items[i].y;
 				trm = fz_concat(tm, ctm);
+				if (is_letter_outside(span->font, gid, trm, LETTER_MARGIN, &bbox))
+					continue;
 
 				glyph = fz_render_glyph(ctx, span->font, gid, &trm, model, &state->scissor, state[1].dest->alpha, fz_rasterizer_text_aa_level(rast));
 				if (glyph)
 				{
-					int x = (int)trm.e;
-					int y = (int)trm.f;
+					int x = floorf(trm.e);
+					int y = floorf(trm.f);
 					draw_glyph(NULL, state[1].mask, glyph, x, y, &bbox, 0);
 					if (state[1].shape)
 						draw_glyph(NULL, state[1].shape, glyph, x, y, &bbox, 0);
@@ -1398,10 +1574,11 @@ fz_draw_clip_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, 
 	fz_matrix tm, trm;
 	fz_glyph *glyph;
 	int i, gid;
-	fz_draw_state *state = push_stack(ctx, dev, "clip stroke text");
+	fz_draw_state *state = (enter_flat_clip(ctx, dev), push_stack(ctx, dev, "clip stroke text"));
 	fz_colorspace *model = state->dest->colorspace;
 	fz_text_span *span;
 	int aa = fz_rasterizer_text_aa_level(dev->rast);
+	float margin = outlined_letter_margin(ctx, stroke, ctm);
 
 	if (dev->top == 0 && dev->resolve_spots)
 		state = push_group_for_separations(ctx, dev, fz_default_color_params /* FIXME */, dev->default_cs);
@@ -1417,15 +1594,10 @@ fz_draw_clip_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, 
 
 	state[1].mask = mask = fz_new_pixmap_with_bbox(ctx, NULL, bbox, NULL, 1);
 	fz_clear_pixmap(ctx, mask);
-	/* When there is no alpha in the current destination (state[0].dest->alpha == 0)
-	 * we have a choice. We can either create the new destination WITH alpha, or
-	 * we can copy the old pixmap contents in. We opt for the latter here, but
-	 * may want to revisit this decision in the future. */
+	/* Cove: always start from what is there, as for a path. A cleared one took
+	 * away what a group already had under the letters. */
 	state[1].dest = fz_new_pixmap_with_bbox(ctx, model, bbox, state[0].dest->seps, state[0].dest->alpha);
-	if (state[0].dest->alpha)
-		fz_clear_pixmap(ctx, state[1].dest);
-	else
-		fz_copy_pixmap_rect(ctx, state[1].dest, state[0].dest, bbox, dev->default_cs);
+	fz_copy_pixmap_rect(ctx, state[1].dest, state[0].dest, bbox, dev->default_cs);
 	if (state->shape)
 	{
 		state[1].shape = shape = fz_new_pixmap_with_bbox(ctx, NULL, bbox, NULL, 1);
@@ -1463,12 +1635,14 @@ fz_draw_clip_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, 
 				tm.e = span->items[i].x;
 				tm.f = span->items[i].y;
 				trm = fz_concat(tm, ctm);
+				if (is_letter_outside(span->font, gid, trm, margin, &bbox))
+					continue;
 
 				glyph = fz_render_stroked_glyph(ctx, span->font, gid, &trm, ctm, model, stroke, &state->scissor, aa);
 				if (glyph)
 				{
-					int x = (int)trm.e;
-					int y = (int)trm.f;
+					int x = floorf(trm.e);
+					int y = floorf(trm.f);
 					draw_glyph(NULL, mask, glyph, x, y, &bbox, 0);
 					if (shape)
 						draw_glyph(NULL, shape, glyph, x, y, &bbox, 0);
@@ -1483,8 +1657,9 @@ fz_draw_clip_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, 
 					{
 						fz_pixmap *old_dest;
 						float white = 1;
+						int top = dev->top;
 
-						state = &dev->stack[dev->top];
+						state = &dev->stack[top];
 						old_dest = state[0].dest;
 						state[0].dest = state[0].mask;
 						state[0].mask = NULL;
@@ -1494,6 +1669,8 @@ fz_draw_clip_stroke_text(fz_context *ctx, fz_device *devp, const fz_text *text, 
 						}
 						fz_always(ctx)
 						{
+							/* Cove: a level that began for the line may have moved the stack. */
+							state = &dev->stack[top];
 							state[0].mask = state[0].dest;
 							state[0].dest = old_dest;
 							fz_drop_path(ctx, path);
@@ -1527,7 +1704,7 @@ fz_draw_fill_shade(fz_context *ctx, fz_device *devp, fz_shade *shade, fz_matrix 
 	fz_pixmap *dest, *shape, *group_alpha;
 	unsigned char colorbv[FZ_MAX_COLORS + 1];
 	unsigned char alpha_byte = 255 * alpha;
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_overprint op = { { 0 } };
 	fz_overprint *eop;
 	fz_colorspace *colorspace = fz_default_colorspace(ctx, dev->default_cs, shade->colorspace);
@@ -1589,7 +1766,8 @@ fz_draw_fill_shade(fz_context *ctx, fz_device *devp, fz_shade *shade, fz_matrix 
 			/* Disable OPM */
 			color_params.opm = 0;
 
-			eop = resolve_color(ctx, &op, shade->background, colorspace, alpha, color_params, colorbv, state->dest, dev->overprint_possible);
+			/* Cove: opaque, since the whole picture is faded once below. */
+			eop = resolve_color(ctx, &op, shade->background, colorspace, 1, color_params, colorbv, state->dest, dev);
 
 			/* Without full opacity, dest, shape and group_alpha are only as big as bbox. */
 			n = dest->n;
@@ -1597,12 +1775,12 @@ fz_draw_fill_shade(fz_context *ctx, fz_device *devp, fz_shade *shade, fz_matrix 
 			{
 				for (y = bbox.y0; y < bbox.y1; y++)
 				{
-					s = dest->samples + (unsigned int)((y - dest->y) * dest->stride + (bbox.x0 - dest->x) * n);
+					s = dest->samples + (y - dest->y) * (size_t)dest->stride + (bbox.x0 - dest->x) * (size_t)n;
 					for (x = bbox.x0; x < bbox.x1; x++)
 					{
-						for (i = 0; i < n; i++)
+						for (i = 0; i < n; i++, s++)
 							if (fz_overprint_component(eop, i))
-								*s++ = colorbv[i];
+								*s = colorbv[i];
 					}
 				}
 			}
@@ -1610,7 +1788,7 @@ fz_draw_fill_shade(fz_context *ctx, fz_device *devp, fz_shade *shade, fz_matrix 
 			{
 				for (y = bbox.y0; y < bbox.y1; y++)
 				{
-					s = dest->samples + (unsigned int)((y - dest->y) * dest->stride + (bbox.x0 - dest->x) * n);
+					s = dest->samples + (y - dest->y) * (size_t)dest->stride + (bbox.x0 - dest->x) * (size_t)n;
 					for (x = bbox.x0; x < bbox.x1; x++)
 					{
 						for (i = 0; i < n; i++)
@@ -1622,7 +1800,7 @@ fz_draw_fill_shade(fz_context *ctx, fz_device *devp, fz_shade *shade, fz_matrix 
 			{
 				for (y = bbox.y0; y < bbox.y1; y++)
 				{
-					s = shape->samples + (unsigned int)((y - shape->y) * shape->stride + (bbox.x0 - shape->x));
+					s = shape->samples + (y - shape->y) * (size_t)shape->stride + (bbox.x0 - shape->x);
 					for (x = bbox.x0; x < bbox.x1; x++)
 					{
 						*s++ = 255;
@@ -1633,7 +1811,7 @@ fz_draw_fill_shade(fz_context *ctx, fz_device *devp, fz_shade *shade, fz_matrix 
 			{
 				for (y = bbox.y0; y < bbox.y1; y++)
 				{
-					s = group_alpha->samples + (unsigned int)((y - group_alpha->y) * group_alpha->stride + (bbox.x0 - group_alpha->x));
+					s = group_alpha->samples + (y - group_alpha->y) * (size_t)group_alpha->stride + (bbox.x0 - group_alpha->x);
 					for (x = bbox.x0; x < bbox.x1; x++)
 					{
 						*s++ = alpha_byte;
@@ -1697,6 +1875,8 @@ fz_draw_fill_shade(fz_context *ctx, fz_device *devp, fz_shade *shade, fz_matrix 
 	}
 }
 
+static fz_irect find_src_area_required(fz_matrix local_ctm, int image_w, int image_h, fz_irect clip);
+
 static fz_pixmap *
 fz_transform_pixmap(fz_context *ctx, fz_draw_device *dev, const fz_pixmap *image, fz_matrix *ctm, int x, int y, int dx, int dy, int gridfit, const fz_irect *clip)
 {
@@ -1750,8 +1930,11 @@ fz_transform_pixmap(fz_context *ctx, fz_draw_device *dev, const fz_pixmap *image
 	/* Downscale, non rectilinear case */
 	if (dx > 0 && dy > 0)
 	{
-		scaled = fz_scale_pixmap_cached(ctx, image, 0, 0, dx, dy, NULL, dev->cache_x, dev->cache_y);
-		return scaled;
+		/* Cove: one tile or strip shows only some rows, and reads no others. */
+		fz_irect area = clip ? find_src_area_required(*ctm, dx, dy, *clip) : fz_empty_irect;
+		if (fz_is_empty_irect(area))
+			area.y0 = 0, area.y1 = dy;
+		return fz_scale_pixmap_rows(ctx, image, dx, dy, area.y0, area.y1, dev->cache_x, dev->cache_y);
 	}
 
 	return NULL;
@@ -1765,7 +1948,7 @@ fz_default_image_scale(void *arg, int dst_w, int dst_h, int src_w, int src_h)
 }
 
 static fz_pixmap *
-convert_pixmap_for_painting(fz_context *ctx, fz_pixmap *pixmap, fz_colorspace *model, fz_colorspace *src_cs, fz_pixmap *dest, fz_color_params color_params, fz_draw_device *dev, fz_overprint **eop)
+convert_pixmap_for_painting(fz_context *ctx, fz_pixmap *pixmap, fz_matrix ctm, fz_irect clip, fz_colorspace *model, fz_colorspace *src_cs, fz_pixmap *dest, fz_color_params color_params, fz_draw_device *dev, fz_overprint **eop)
 {
 	fz_pixmap *converted;
 
@@ -1777,7 +1960,11 @@ convert_pixmap_for_painting(fz_context *ctx, fz_pixmap *pixmap, fz_colorspace *m
 	}
 	else
 	{
-		converted = fz_convert_pixmap(ctx, pixmap, model, NULL, dev->default_cs, color_params, 1);
+		/* Cove: of a tall picture one tile or strip shows only some rows. */
+		fz_irect area = find_src_area_required(ctm, pixmap->w, pixmap->h, clip);
+		if (fz_is_empty_irect(area))
+			area.y0 = 0, area.y1 = pixmap->h;
+		converted = fz_convert_pixmap_rows(ctx, pixmap, area.y0, area.y1, model, NULL, dev->default_cs, color_params, 1);
 		if (*eop)
 		{
 			if (fz_colorspace_type(ctx, model) != FZ_COLORSPACE_CMYK)
@@ -1804,7 +1991,7 @@ convert_pixmap_for_painting(fz_context *ctx, fz_pixmap *pixmap, fz_colorspace *m
 }
 
 static fz_irect
-find_src_area_required(fz_matrix local_ctm, fz_image *image, fz_irect clip)
+find_src_area_required(fz_matrix local_ctm, int image_w, int image_h, fz_irect clip)
 {
 	fz_matrix inverse;
 	fz_irect src_area;
@@ -1817,9 +2004,9 @@ find_src_area_required(fz_matrix local_ctm, fz_image *image, fz_irect clip)
 		/* Not invertible. Could just bail? Use the whole image
 		 * for now. */
 		src_area.x0 = 0;
-		src_area.x1 = image->w;
+		src_area.x1 = image_w;
 		src_area.y0 = 0;
-		src_area.y1 = image->h;
+		src_area.y1 = image_h;
 	}
 	else
 	{
@@ -1827,7 +2014,7 @@ find_src_area_required(fz_matrix local_ctm, fz_image *image, fz_irect clip)
 		fz_rect rect;
 		fz_irect sane;
 		/* We want to scale from image coords, not from unit square */
-		inverse = fz_post_scale(inverse, image->w, image->h);
+		inverse = fz_post_scale(inverse, image_w, image_h);
 		/* Are we scaling up or down? exp < 1 means scaling down. */
 		exp = fz_matrix_max_expansion(inverse);
 		rect = fz_rect_from_irect(clip);
@@ -1837,12 +2024,23 @@ find_src_area_required(fz_matrix local_ctm, fz_image *image, fz_irect clip)
 		src_area = fz_irect_from_rect(rect);
 		sane.x0 = 0;
 		sane.y0 = 0;
-		sane.x1 = image->w;
-		sane.y1 = image->h;
+		sane.x1 = image_w;
+		sane.y1 = image_h;
 		src_area = fz_intersect_irect(src_area, sane);
 	}
 
 	return src_area;
+}
+
+/* Cove: a picture that cannot be read leaves out only itself. An error that
+ * leaves the device would end it, and lose all that comes after the picture. */
+static void
+leave_out_picture(fz_context *ctx)
+{
+	fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
+	fz_rethrow_if(ctx, FZ_ERROR_TRYLATER);
+	fz_rethrow_if(ctx, FZ_ERROR_ABORT);
+	fz_report_error(ctx);
 }
 
 static void
@@ -1853,7 +2051,7 @@ fz_draw_fill_image(fz_context *ctx, fz_device *devp, fz_image *image, fz_matrix 
 	fz_pixmap *pixmap;
 	int after;
 	int dx, dy;
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_colorspace *model;
 	fz_irect clip;
 	fz_irect src_area;
@@ -1880,14 +2078,22 @@ fz_draw_fill_image(fz_context *ctx, fz_device *devp, fz_image *image, fz_matrix 
 	if (color_params.op == 0)
 		eop = NULL;
 
-	if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
+	if (image->cove_exact)
+		local_ctm = fz_make_matrix(image->w, 0, 0, image->h, roundf(local_ctm.e), roundf(local_ctm.f));
+	else if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
 		local_ctm = fz_gridfit_matrix(devp->flags & FZ_DEVFLAG_GRIDFIT_AS_TILED, local_ctm);
 
-	src_area = find_src_area_required(local_ctm, image, clip);
+	src_area = find_src_area_required(local_ctm, image->w, image->h, clip);
 	if (fz_is_empty_irect(src_area))
 		return;
 
-	pixmap = fz_get_pixmap_from_image(ctx, image, &src_area, &local_ctm, &dx, &dy);
+	fz_try(ctx)
+		pixmap = fz_get_pixmap_from_image(ctx, image, &src_area, &local_ctm, &dx, &dy);
+	fz_catch(ctx)
+	{
+		leave_out_picture(ctx);
+		return;
+	}
 	src_cs = fz_default_colorspace(ctx, dev->default_cs, pixmap->colorspace);
 
 	/* convert images with more components (cmyk->rgb) before scaling */
@@ -1920,9 +2126,9 @@ fz_draw_fill_image(fz_context *ctx, fz_device *devp, fz_image *image, fz_matrix 
 		}
 
 		if (conversion_required && !after)
-			pixmap = convert_pixmap_for_painting(ctx, pixmap, model, src_cs, state->dest, color_params, dev, &eop);
+			pixmap = convert_pixmap_for_painting(ctx, pixmap, local_ctm, clip, model, src_cs, state->dest, color_params, dev, &eop);
 
-		if (!(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
+		if (!image->cove_exact && !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
 		{
 			int gridfit = alpha == 1.0f && !(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3);
 			fz_pixmap *scaled = fz_transform_pixmap(ctx, dev, pixmap, &local_ctm, state->dest->x, state->dest->y, dx, dy, gridfit, &clip);
@@ -1952,10 +2158,10 @@ fz_draw_fill_image(fz_context *ctx, fz_device *devp, fz_image *image, fz_matrix 
 			}
 			else
 #endif
-				pixmap = convert_pixmap_for_painting(ctx, pixmap, model, src_cs, state->dest, color_params, dev, &eop);
+				pixmap = convert_pixmap_for_painting(ctx, pixmap, local_ctm, clip, model, src_cs, state->dest, color_params, dev, &eop);
 		}
 
-		fz_paint_image(ctx, state->dest, &state->scissor, state->shape, state->group_alpha, pixmap, local_ctm, alpha * 255, !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES), eop);
+		fz_paint_image(ctx, state->dest, &state->scissor, state->shape, state->group_alpha, pixmap, local_ctm, alpha * 255, !image->cove_exact && !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES), eop);
 
 		if (state->blendmode & FZ_BLEND_KNOCKOUT && alpha != 1)
 			fz_knockout_end(ctx, dev);
@@ -1976,7 +2182,7 @@ fz_draw_fill_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 	fz_pixmap *scaled = NULL;
 	fz_pixmap *pixmap;
 	int dx, dy;
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_irect clip;
 	fz_irect src_area;
 	fz_colorspace *colorspace = NULL;
@@ -2005,11 +2211,17 @@ fz_draw_fill_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 	if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
 		local_ctm = fz_gridfit_matrix(devp->flags & FZ_DEVFLAG_GRIDFIT_AS_TILED, local_ctm);
 
-	src_area = find_src_area_required(local_ctm, image, clip);
+	src_area = find_src_area_required(local_ctm, image->w, image->h, clip);
 	if (fz_is_empty_irect(src_area))
 		return;
 
-	pixmap = fz_get_pixmap_mask_from_image(ctx, image, &src_area, &local_ctm, &dx, &dy, state->in_smask);
+	fz_try(ctx)
+		pixmap = fz_get_pixmap_mask_from_image(ctx, image, &src_area, &local_ctm, &dx, &dy, state->in_smask);
+	fz_catch(ctx)
+	{
+		leave_out_picture(ctx);
+		return;
+	}
 
 	fz_var(pixmap);
 
@@ -2037,7 +2249,7 @@ fz_draw_fill_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 			}
 		}
 
-		eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev->overprint_possible);
+		eop = resolve_color(ctx, &op, color, colorspace, alpha, color_params, colorbv, state->dest, dev);
 
 		fz_paint_image_with_color(ctx, state->dest, &state->scissor, state->shape, state->group_alpha, pixmap, local_ctm, colorbv, !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES), eop);
 
@@ -2059,7 +2271,7 @@ fz_draw_clip_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 	fz_pixmap *scaled = NULL;
 	fz_pixmap *pixmap = NULL;
 	int dx, dy;
-	fz_draw_state *state = push_stack(ctx, dev, "clip image mask");
+	fz_draw_state *state = (enter_flat_clip(ctx, dev), push_stack(ctx, dev, "clip image mask"));
 	fz_colorspace *model = state->dest->colorspace;
 	fz_irect clip;
 	fz_irect src_area;
@@ -2082,10 +2294,12 @@ fz_draw_clip_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 		return;
 	}
 
-	if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
+	if (image->cove_exact)
+		local_ctm = fz_make_matrix(image->w, 0, 0, image->h, roundf(local_ctm.e), roundf(local_ctm.f));
+	else if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
 		local_ctm = fz_gridfit_matrix(devp->flags & FZ_DEVFLAG_GRIDFIT_AS_TILED, local_ctm);
 
-	src_area = find_src_area_required(local_ctm, image, clip);
+	src_area = find_src_area_required(local_ctm, image->w, image->h, clip);
 	if (fz_is_empty_irect(src_area))
 	{
 #ifdef DUMP_GROUP_BLENDS
@@ -2117,10 +2331,19 @@ fz_draw_clip_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 	dump_spaces(dev->top-1, "Clip (image mask) begin\n");
 #endif
 
+	/* Cove: what a mask that cannot be read belongs to is left out, not the rest of the page. */
+	fz_try(ctx)
+		pixmap = fz_get_pixmap_mask_from_image(ctx, image, &src_area, &local_ctm, &dx, &dy, state->in_smask);
+	fz_catch(ctx)
+	{
+		leave_out_picture(ctx);
+		state[1].scissor = fz_empty_irect;
+		state[1].mask = NULL;
+		return;
+	}
+
 	fz_try(ctx)
 	{
-		pixmap = fz_get_pixmap_mask_from_image(ctx, image, &src_area, &local_ctm, &dx, &dy, state->in_smask);
-
 		state[1].mask = fz_new_pixmap_with_bbox(ctx, NULL, bbox, NULL, 1);
 		fz_clear_pixmap(ctx, state[1].mask);
 
@@ -2140,7 +2363,7 @@ fz_draw_clip_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 		state[1].blendmode |= FZ_BLEND_ISOLATED;
 		state[1].scissor = bbox;
 
-		if (!(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
+		if (!image->cove_exact && !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
 		{
 			int gridfit = !(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3);
 			scaled = fz_transform_pixmap(ctx, dev, pixmap, &local_ctm, state->dest->x, state->dest->y, dx, dy, gridfit, &clip);
@@ -2194,6 +2417,18 @@ fz_draw_pop_clip(fz_context *ctx, fz_device *devp)
 
 	if (dev->top == 0)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "unexpected pop clip");
+
+	state = leave_flat_clip(ctx, dev);
+	if (state->deep)
+	{
+		if (fz_end_deep_clip_level(ctx, state->deep) == 0)
+		{
+			fz_drop_deep_clip(ctx, state->deep);
+			state->deep = NULL;
+			pop_stack(ctx, dev, "clip");
+		}
+		return;
+	}
 
 	state = pop_stack(ctx, dev, "clip");
 
@@ -2257,7 +2492,7 @@ fz_draw_begin_mask(fz_context *ctx, fz_device *devp, fz_rect area, int luminosit
 	fz_draw_device *dev = (fz_draw_device*)devp;
 	fz_pixmap *dest;
 	fz_irect bbox;
-	fz_draw_state *state = push_stack(ctx, dev, "mask");
+	fz_draw_state *state = (enter_flat_clip(ctx, dev), push_stack(ctx, dev, "mask"));
 	fz_pixmap *shape = state->shape;
 	fz_pixmap *group_alpha = state->group_alpha;
 	fz_rect trect;
@@ -2389,7 +2624,7 @@ fz_draw_end_mask(fz_context *ctx, fz_device *devp, fz_function *tr)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "unexpected end mask");
 
 	state = convert_stack(ctx, dev, "mask");
-	state[1].in_smask = 0;
+	state[1].in_smask = state[0].in_smask;
 
 #ifdef DUMP_GROUP_BLENDS
 	dump_spaces(dev->top-1, "Mask -> Clip: ");
@@ -2455,7 +2690,7 @@ fz_draw_begin_group(fz_context *ctx, fz_device *devp, fz_rect area, fz_colorspac
 	fz_draw_device *dev = (fz_draw_device*)devp;
 	fz_irect bbox;
 	fz_pixmap *dest;
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_colorspace *model;
 	fz_rect trect;
 
@@ -2755,17 +2990,185 @@ fz_tile_size(fz_context *ctx, tile_record *tile)
 	return sizeof(*tile) + fz_pixmap_size(ctx, tile->dest) + fz_pixmap_size(ctx, tile->shape) + fz_pixmap_size(ctx, tile->group_alpha);
 }
 
+/* Cove: a tile is drawn on whole pixels and copied to whole pixels. Cells the
+ * size of a pixel then all look like the one that was drawn, and those of a
+ * turned pattern jump by up to a pixel and let the background through where
+ * they meet. Such a tile is drawn as a texture instead: one cell, upright, that
+ * repeats without a seam. */
+enum
+{
+	TEXTURE_SAMPLED = 1, /* larger than on the page, and read where each pixel lies */
+	TEXTURE_AVERAGED /* cells of up to a pixel: all that shows is their color */
+};
+
+#define TEXTURE_OVERSAMPLING 4
+#define TEXTURE_MAX_CELL 128 /* pixels of the page */
+#define TEXTURE_AVERAGED_SIZE 64
+
+static int
+tile_texture(const fz_draw_device *dev, const fz_draw_state *state, fz_rect view, float xstep, float ystep, fz_matrix ctm, fz_irect *size)
+{
+	float w = hypotf(ctm.a, ctm.b) * xstep / dev->oversampling;
+	float h = hypotf(ctm.c, ctm.d) * ystep / dev->oversampling;
+	int texture;
+
+	/* Cells that overlap do not repeat as one, and a knockout group needs to
+	 * know the shape of every cell. */
+	if (xstep < (view.x1 - view.x0) * 0.999f || ystep < (view.y1 - view.y0) * 0.999f)
+		return 0;
+	if (state->shape || state->group_alpha || (state->blendmode & FZ_BLEND_KNOCKOUT))
+		return 0;
+
+	if (w > 0 && h > 0 && w < 1.001f && h < 1.001f)
+	{
+		texture = TEXTURE_AVERAGED;
+		*size = fz_make_irect(0, 0, TEXTURE_AVERAGED_SIZE, TEXTURE_AVERAGED_SIZE);
+	}
+	else if (w >= 1 && h >= 1 && w <= TEXTURE_MAX_CELL && h <= TEXTURE_MAX_CELL && !fz_is_rectilinear(ctm)
+		&& fabsf(ctm.a * ctm.d - ctm.b * ctm.c) > 0.1f * hypotf(ctm.a, ctm.b) * hypotf(ctm.c, ctm.d))
+	{
+		texture = TEXTURE_SAMPLED;
+		*size = fz_make_irect(0, 0, ceilf(w * TEXTURE_OVERSAMPLING), ceilf(h * TEXTURE_OVERSAMPLING));
+	}
+	else
+		return 0;
+	return texture;
+}
+
+/* The part of a cell that is left of v whole ones, where 2^64 is a whole cell. */
+static uint64_t
+part_of_cell(double v)
+{
+	return (uint64_t)((v - floor(v)) * 0x1p63) << 1;
+}
+
+static inline void
+sample_texture(unsigned char *d, int w, int comps, const fz_pixmap *texture, uint64_t u, uint64_t v, uint64_t du, uint64_t dv, const uint64_t (*at)[2], int shift)
+{
+	int x, i, k;
+
+	for (x = 0; x < w; x++)
+	{
+		unsigned int sum[FZ_MAX_COLORS + 1] = { 0 };
+		for (i = 0; i < 1 << shift; i++)
+		{
+			uint64_t tx = (((u + at[i][0]) >> 32) * texture->w) >> 32;
+			uint64_t ty = (((v + at[i][1]) >> 32) * texture->h) >> 32;
+			const unsigned char *s = texture->samples + ty * texture->stride + tx * comps;
+			for (k = 0; k < comps; k++)
+				sum[k] += s[k];
+		}
+		for (k = 0; k < comps; k++)
+			*d++ = (sum[k] + ((1 << shift) >> 1)) >> shift;
+		u += du;
+		v += dv;
+	}
+}
+
+/* Covers area with a texture. The matrix takes the unit square to a cell. */
+static void
+paint_texture(fz_context *ctx, fz_pixmap *dest, fz_irect area, const fz_pixmap *texture, fz_matrix cell)
+{
+	double det = (double)cell.a * cell.d - (double)cell.b * cell.c;
+	double ux, uy, vx, vy;
+	uint64_t at[64][2];
+	int side = 1, shift = 0, i, y;
+	fz_irect line = area;
+	fz_pixmap *row;
+
+	if (texture->w == 1 && texture->h == 1)
+		ux = uy = vx = vy = 0;
+	else
+	{
+		if (det == 0)
+			return;
+		ux = cell.d / det;
+		uy = -cell.c / det;
+		vx = -cell.b / det;
+		vy = cell.a / det;
+		for (; side < 8 && side < fz_max(texture->w / hypotf(cell.a, cell.b), texture->h / hypotf(cell.c, cell.d)); side *= 2)
+			shift += 2;
+	}
+	for (i = 0; i < side * side; i++)
+	{
+		double sx = (i % side + 0.5) / side, sy = (i / side + 0.5) / side;
+		at[i][0] = part_of_cell(sx * ux + sy * uy);
+		at[i][1] = part_of_cell(sx * vx + sy * vy);
+	}
+
+	line.y1 = line.y0 + 1;
+	row = fz_new_pixmap_with_bbox(ctx, texture->colorspace, line, texture->seps, 1);
+	fz_try(ctx)
+	{
+		for (y = area.y0; y < area.y1; y++)
+		{
+			/* Whole numbers, so that a pixel is the same whichever part of the page is drawn. */
+			uint64_t du = part_of_cell(ux), dv = part_of_cell(vx);
+			uint64_t u = part_of_cell(-cell.e * ux - cell.f * uy) + (int64_t)area.x0 * du + (int64_t)y * part_of_cell(uy);
+			uint64_t v = part_of_cell(-cell.e * vx - cell.f * vy) + (int64_t)area.x0 * dv + (int64_t)y * part_of_cell(vy);
+
+			row->y = y;
+			if (texture->n == 4)
+				sample_texture(row->samples, row->w, 4, texture, u, v, du, dv, at, shift);
+			else
+				sample_texture(row->samples, row->w, texture->n, texture, u, v, du, dv, at, shift);
+			fz_paint_pixmap_with_bbox(dest, row, 255, area);
+		}
+	}
+	fz_always(ctx)
+		fz_drop_pixmap(ctx, row);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
+static fz_pixmap *
+average_of_texture(fz_context *ctx, const fz_pixmap *texture)
+{
+	fz_pixmap *average = fz_new_pixmap(ctx, texture->colorspace, 1, 1, texture->seps, 1);
+	unsigned int count = texture->w * texture->h;
+	int x, y, k;
+
+	for (k = 0; k < texture->n; k++)
+	{
+		unsigned int sum = 0;
+		for (y = 0; y < texture->h; y++)
+			for (x = 0; x < texture->w; x++)
+				sum += texture->samples[y * texture->stride + x * texture->n + k];
+		average->samples[k] = (sum + count / 2) / count;
+	}
+	return average;
+}
+
+/* Cove: the same pixels at the corner of the box. */
+static fz_pixmap *
+pixmap_at(fz_context *ctx, fz_pixmap *pix, fz_irect box)
+{
+	fz_pixmap *moved = fz_new_pixmap_from_pixmap(ctx, pix, NULL);
+	if (moved)
+	{
+		moved->x = box.x0;
+		moved->y = box.y0;
+	}
+	return moved;
+}
+
 static int
 fz_draw_begin_tile(fz_context *ctx, fz_device *devp, fz_rect area, fz_rect view, float xstep, float ystep, fz_matrix in_ctm, int id, int doc_id)
 {
 	fz_draw_device *dev = (fz_draw_device*)devp;
 	fz_matrix ctm = fz_concat(in_ctm, dev->transform);
 	fz_pixmap *dest = NULL;
-	fz_pixmap *shape, *group_alpha;
+	fz_pixmap *shape = NULL;
+	fz_pixmap *group_alpha = NULL;
 	fz_irect bbox;
-	fz_draw_state *state = &dev->stack[dev->top];
+	fz_draw_state *state = enter_flat_clip(ctx, dev);
 	fz_colorspace *model = state->dest->colorspace;
 	fz_rect local_view;
+	fz_matrix key_ctm, inverse;
+
+	fz_var(dest);
+	fz_var(shape);
+	fz_var(group_alpha);
 
 	if (dev->top == 0 && dev->resolve_spots)
 		state = push_group_for_separations(ctx, dev, fz_default_color_params /* FIXME */, dev->default_cs);
@@ -2801,15 +3204,32 @@ fz_draw_begin_tile(fz_context *ctx, fz_device *devp, fz_rect area, fz_rect view,
 	if (bbox.y1 == bbox.y0)
 		bbox.y1 = bbox.y0 + 1;
 
+	/* Cove: MuPDF draws no cell of 2 GB. One that repeats within itself is not worth it. */
+	if ((view.x1 - view.x0 > 2 * xstep || view.y1 - view.y0 > 2 * ystep) &&
+		(double)fz_irect_width(bbox) * fz_irect_height(bbox) * (fz_colorspace_n(ctx, model) + 1) > INT_MAX)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "pattern cell is too large");
+
+	key_ctm = ctm;
+	inverse = fz_invert_matrix(in_ctm);
+	state[1].texture = 0;
+	if (inverse.a != 0 || inverse.b != 0)
+		state[1].texture = tile_texture(dev, state, view, xstep, ystep, ctm, &state[1].texture_size);
+	if (state[1].texture)
+	{
+		bbox = state[1].texture_size;
+		key_ctm = fz_make_matrix(bbox.x1, bbox.y1, 0, 0, 0, 0);
+		ctm = fz_pre_scale(fz_pre_translate(ctm, view.x0, view.y0), xstep, ystep);
+	}
+
 	/* Check to see if we have one cached */
 	if (id)
 	{
 		tile_key tk;
 		tile_record *tile;
-		tk.ctm[0] = ctm.a;
-		tk.ctm[1] = ctm.b;
-		tk.ctm[2] = ctm.c;
-		tk.ctm[3] = ctm.d;
+		tk.ctm[0] = key_ctm.a;
+		tk.ctm[1] = key_ctm.b;
+		tk.ctm[2] = key_ctm.c;
+		tk.ctm[3] = key_ctm.d;
 		tk.id = id;
 		tk.doc_id = doc_id;
 		tk.cs = state[1].dest->colorspace;
@@ -2818,11 +3238,40 @@ fz_draw_begin_tile(fz_context *ctx, fz_device *devp, fz_rect area, fz_rect view,
 		tk.display = ctx->cove_display;
 
 		tile = fz_find_item(ctx, fz_drop_tile_record_imp, &tk, &fz_tile_store_type);
+		/* Cove: where the cell was first drawn it may have covered a pixel more or less. */
+		if (tile && !state[1].texture && (tile->dest->w != fz_irect_width(bbox) || tile->dest->h != fz_irect_height(bbox)))
+		{
+			fz_drop_tile_record(ctx, tile);
+			tile = NULL;
+		}
 		if (tile)
 		{
-			state[1].dest = fz_keep_pixmap(ctx, tile->dest);
-			state[1].shape = fz_keep_pixmap(ctx, tile->shape);
-			state[1].group_alpha = fz_keep_pixmap(ctx, tile->group_alpha);
+			fz_try(ctx)
+			{
+				if (state[1].texture)
+				{
+					dest = fz_keep_pixmap(ctx, tile->dest);
+					shape = fz_keep_pixmap(ctx, tile->shape);
+					group_alpha = fz_keep_pixmap(ctx, tile->group_alpha);
+				}
+				else
+				{
+					dest = pixmap_at(ctx, tile->dest, bbox);
+					shape = pixmap_at(ctx, tile->shape, bbox);
+					group_alpha = pixmap_at(ctx, tile->group_alpha, bbox);
+				}
+			}
+			fz_always(ctx)
+				fz_drop_tile_record(ctx, tile);
+			fz_catch(ctx)
+			{
+				fz_drop_pixmap(ctx, dest);
+				fz_drop_pixmap(ctx, shape);
+				fz_rethrow(ctx);
+			}
+			state[1].dest = dest;
+			state[1].shape = shape;
+			state[1].group_alpha = group_alpha;
 			state[1].blendmode |= FZ_BLEND_ISOLATED;
 			state[1].xstep = xstep;
 			state[1].ystep = ystep;
@@ -2837,7 +3286,6 @@ fz_draw_begin_tile(fz_context *ctx, fz_device *devp, fz_rect area, fz_rect view,
 			dump_spaces(dev->top-1, "Tile begin (cached)\n");
 #endif
 
-			fz_drop_tile_record(ctx, tile);
 			return 1;
 		}
 	}
@@ -2867,12 +3315,447 @@ fz_draw_begin_tile(fz_context *ctx, fz_device *devp, fz_rect area, fz_rect view,
 	state[1].area = fz_irect_from_rect(area);
 	state[1].ctm = ctm;
 	state[1].scissor = bbox;
+	if (state[1].texture)
+	{
+		fz_matrix fit = fz_pre_translate(fz_scale(bbox.x1 / xstep, bbox.y1 / ystep), -view.x0, -view.y0);
+		state[1].outer_transform = dev->transform;
+		state[1].outer_oversampling = dev->oversampling;
+		dev->transform = fz_concat(inverse, fit);
+		dev->oversampling = TEXTURE_OVERSAMPLING;
+		state[1].scissor = fz_intersect_irect(bbox, fz_irect_from_rect(fz_transform_rect(view, fit)));
+	}
 
 #ifdef DUMP_GROUP_BLENDS
 	dump_spaces(dev->top-1, "Tile begin\n");
 #endif
 
 	return 0;
+}
+
+#define TILE_MOST_COPIES (1 << 22)
+
+/* Cove: as many whole steps as fit in one pixel, at least one. */
+static float
+whole_steps_in_a_pixel(float step, float along, float across)
+{
+	double pixels = fabs((double)step) * fz_max(fabsf(along), fabsf(across));
+	return pixels < 1 ? step * floor(1 / pixels) : step;
+}
+
+/* Cove: when the steps are far smaller than a pixel, millions of copies of
+ * the same tile land on the same pixels. Painting one thousand times or so
+ * already gives the final value of any 8-bit alpha, so skip the rest. */
+#define TILE_MAX_REPEATS 1024
+
+static float
+tile_copies_per_pixel(float dx, float dy)
+{
+	float step = fz_max(fabsf(dx), fabsf(dy));
+	return step > 0 && step < 1 ? fz_min(1 / step, (float)INT_MAX) : 1;
+}
+
+static void
+tile_skip(fz_matrix ctm, float xstep, float ystep, int64_t *skip_x, int64_t *skip_y)
+{
+	float nx = tile_copies_per_pixel(ctm.a * xstep, ctm.b * xstep);
+	float ny = tile_copies_per_pixel(ctm.c * ystep, ctm.d * ystep);
+	float excess = fz_max(nx * ny / TILE_MAX_REPEATS, 1);
+
+	*skip_x = fz_min(excess, nx);
+	*skip_y = fz_max(excess / *skip_x, 1);
+	*skip_x = fz_maxi64(*skip_x, 1);
+	*skip_y = fz_maxi64(*skip_y, 1);
+}
+
+/* Cove: a tile a thousandth of a pixel before a whole one belongs there. Cut
+ * down, it would leave a gap, and so would rounding up left of the page. */
+static int
+whole_pixels(float v)
+{
+	return (int)floorf(v + 0.001f);
+}
+
+/* Cove: turns 1 for every column or row with marks, from the second number on, into how
+ * many there are so far. Fewer than 16 empty ones between two of them count as well: to
+ * paint them is faster than to start anew. */
+static void
+count_marks(int *counted, int count)
+{
+	int i, last = INT_MIN;
+
+	for (i = 1; i <= count; i++)
+	{
+		if (!counted[i])
+			continue;
+		if (last > 0 && i - last <= 16)
+			while (++last < i)
+				counted[last] = 1;
+		last = i;
+	}
+	for (i = 1; i <= count; i++)
+		counted[i] += counted[i - 1];
+}
+
+/* Cove: where a cell has marks: how many of its first columns do, for every number
+ * of columns, and behind that the same for its rows. It is solid if all of it is
+ * opaque, and sharp if every pixel of it is that or empty. */
+static int *
+marks_of_cell(fz_context *ctx, const fz_pixmap *cell, int *solid, int *sharp)
+{
+	int *cols = fz_calloc(ctx, (size_t)cell->w + cell->h + 2, sizeof(int));
+	int *rows = cols + cell->w + 1;
+	int x, y;
+
+	*solid = *sharp = 1;
+	for (y = 0; y < cell->h; y++)
+	{
+		const unsigned char *alpha = cell->samples + y * cell->stride + cell->n - 1;
+		for (x = 0; x < cell->w; x++, alpha += cell->n)
+		{
+			if (*alpha)
+				cols[x + 1] = rows[y + 1] = 1;
+			if (*alpha != 255)
+			{
+				*solid = 0;
+				if (*alpha)
+					*sharp = 0;
+			}
+		}
+	}
+	count_marks(cols, cell->w);
+	count_marks(rows, cell->h);
+	return cols;
+}
+
+/* Cove: the next columns or rows with marks in them, from `from` on. */
+static int
+next_marks(const int *counted, int *from, int *to, int end)
+{
+	int i = *from;
+
+	while (i < end && counted[i + 1] == counted[i])
+		i++;
+	*from = i;
+	while (i < end && counted[i + 1] != counted[i])
+		i++;
+	*to = i;
+	return *from < i;
+}
+
+/* Cove: paints a copy of a cell on this part of the page, but not its empty rows and
+ * columns, which change nothing. */
+static void
+paint_marks_of_cell(fz_pixmap *page, const fz_pixmap *cell, const int *cols, fz_irect part)
+{
+	const int *rows = cols + cell->w + 1;
+	int left = part.x0 - cell->x, right = part.x1 - cell->x, end = part.y1 - cell->y;
+	int x0, x1, y0, y1;
+
+	if (fz_is_empty_irect(part) || cols[left] == cols[right])
+		return;
+	for (y0 = part.y0 - cell->y; next_marks(rows, &y0, &y1, end); y0 = y1)
+		for (x0 = left; next_marks(cols, &x0, &x1, right); x0 = x1)
+			fz_paint_pixmap_with_bbox(page, cell, 255, fz_make_irect(cell->x + x0, cell->y + y0, cell->x + x1, cell->y + y1));
+}
+
+/* Cove: the copies of a cell, in the order in which they are painted: across, then
+ * down. */
+typedef struct
+{
+	fz_matrix ctm;
+	float xstep, ystep;
+	int64_t x0, y0, x1, y1, skip_x, skip_y;
+} tile_copies;
+
+/* The pixels that a pattern may paint. Past the first number the copies of a sharp cell
+ * are put together before they are painted, and past the second those of any other. What
+ * cannot be put together is left out then. */
+#define TILE_MUCH_WORK 0x1p30
+#define TILE_MOST_WORK 0x1p32
+/* A copy costs as much as this many pixels, however small it is. */
+#define TILE_COPY_WORK 64
+#define TILE_MOST_LOOKS (1 << 24)
+#define TILE_MOST_BYTES (1 << 28)
+
+/* Cove: puts a cell in the place of one of its copies. Gives the part of that inside
+ * of the clip. */
+static fz_irect
+place_copy(fz_pixmap *cell, const tile_copies *all, int64_t x, int64_t y, fz_irect clip)
+{
+	fz_matrix ttm = fz_pre_translate(all->ctm, x * all->xstep, y * all->ystep);
+
+	cell->x = whole_pixels(ttm.e);
+	cell->y = whole_pixels(ttm.f);
+	if (cell->x > INT_MAX - cell->w || cell->y > INT_MAX - cell->h)
+		return fz_empty_irect;
+	return fz_intersect_irect(clip, fz_make_irect(cell->x, cell->y, cell->x + cell->w, cell->y + cell->h));
+}
+
+/* Cove: whether a copy that is painted later covers all that can be seen of this one,
+ * of a solid cell. */
+static int
+is_covered(const fz_pixmap *cell, const tile_copies *all, int64_t x, int64_t y, fz_irect part)
+{
+	int i;
+
+	for (i = 0; i < 2; i++)
+	{
+		int64_t later_x = i ? x : x + all->skip_x, later_y = i ? y + all->skip_y : y;
+		fz_matrix ttm = fz_pre_translate(all->ctm, later_x * all->xstep, later_y * all->ystep);
+		int64_t x0 = whole_pixels(ttm.e), y0 = whole_pixels(ttm.f);
+		if (later_x < all->x1 && later_y < all->y1 && x0 <= part.x0 && y0 <= part.y0 &&
+			x0 + cell->w >= part.x1 && y0 + cell->h >= part.y1)
+			return 1;
+	}
+	return 0;
+}
+
+/* Cove: paints every copy by itself, or only counts the pixels of that. Without `cols`
+ * nobody has looked where the cell has marks, and all of it is painted. */
+static double
+paint_each_copy(fz_pixmap *page, fz_pixmap *cell, const int *cols, int solid, const tile_copies *all, fz_irect clip)
+{
+	const int *rows = cols ? cols + cell->w + 1 : NULL;
+	double work = 0;
+	int64_t x, y;
+
+	for (y = all->y0; y < all->y1; y += all->skip_y)
+	{
+		for (x = all->x0; x < all->x1; x += all->skip_x)
+		{
+			fz_irect part = place_copy(cell, all, x, y, clip);
+			if (fz_is_empty_irect(part) || (solid && is_covered(cell, all, x, y, part)))
+				continue;
+			if (!cols)
+				fz_paint_pixmap_with_bbox(page, cell, 255, part);
+			else if (page)
+				paint_marks_of_cell(page, cell, cols, part);
+			else
+				work += TILE_COPY_WORK +
+					(double)(cols[part.x1 - cell->x] - cols[part.x0 - cell->x]) *
+					(rows[part.y1 - cell->y] - rows[part.y0 - cell->y]);
+		}
+	}
+	return work;
+}
+
+static void
+move_along(fz_pixmap *pixmap, int down, int to)
+{
+	if (down)
+		pixmap->y = to;
+	else
+		pixmap->x = to;
+}
+
+static fz_pixmap *
+clear_pixmap_along(fz_context *ctx, const fz_pixmap *cell, int down, int from, int to)
+{
+	fz_irect size = fz_make_irect(cell->x, cell->y, cell->x + cell->w, cell->y + cell->h);
+	fz_pixmap *pixmap;
+
+	if (down)
+		size.y0 = from, size.y1 = to;
+	else
+		size.x0 = from, size.x1 = to;
+	pixmap = fz_new_pixmap_with_bbox(ctx, cell->colorspace, size, cell->seps, cell->alpha);
+	fz_clear_pixmap(ctx, pixmap);
+	return pixmap;
+}
+
+/* Cove: puts all copies that lie along one line together, in the same order, and gives
+ * the result: every copy of that is then painted in one go. Where all are equally far
+ * apart, as many as there are so far are added each time, so that a few dozen steps do
+ * for millions. NULL if that is too much work all the same.
+ *
+ * at: Where each copy begins.
+ * from, to: What can be seen of them. */
+static fz_pixmap *
+put_copies_together(fz_context *ctx, fz_pixmap *cell, const int *at, int count, int down, int from, int to)
+{
+	int length = down ? cell->h : cell->w, across = down ? cell->w : cell->h;
+	int step = count > 1 ? at[1] - at[0] : 0;
+	int i, solid, sharp, bits = 0, even = 1;
+	int64_t begin, end;
+	double work = 0, bytes;
+	int *marks = NULL;
+	fz_pixmap *together = NULL, *before = NULL;
+
+	fz_var(marks);
+	fz_var(together);
+	fz_var(before);
+
+	fz_try(ctx)
+	{
+		const int *along, *beside;
+
+		marks = marks_of_cell(ctx, cell, &solid, &sharp);
+		along = down ? marks + cell->w + 1 : marks;
+		beside = down ? marks : marks + cell->w + 1;
+		for (i = 0; i < count; i++)
+		{
+			int64_t first = fz_clamp64((int64_t)from - at[i], 0, length), last = fz_clamp64((int64_t)to - at[i], 0, length);
+			work += TILE_COPY_WORK + (double)beside[across] * (along[last] - along[first]);
+			if (i > 0 && (int64_t)at[i] - at[i - 1] != step)
+				even = 0;
+		}
+		while (count >> bits > 1)
+			bits++;
+
+		/* All that can move into sight later on is needed too, for now. */
+		begin = fz_mini(from, at[0]);
+		end = fz_maxi64(to, (int64_t)at[0] + length);
+		bytes = ((double)end - begin) * across * cell->n;
+		if (even && end <= INT_MAX && bytes <= TILE_MOST_BYTES && 2.0 * (bits + 1) * bytes / cell->n < work)
+		{
+			int64_t done = 1;
+
+			together = clear_pixmap_along(ctx, cell, down, begin, end);
+			before = clear_pixmap_along(ctx, cell, down, begin, end);
+			move_along(cell, down, at[0]);
+			fz_paint_pixmap_with_bbox(together, cell, 255, fz_infinite_irect);
+			while (bits-- > 0)
+			{
+				if (llabs(done * step) < end - begin)
+				{
+					memcpy(before->samples, together->samples, (size_t)before->stride * before->h);
+					move_along(before, down, begin + done * step);
+					fz_paint_pixmap_with_bbox(together, before, 255, fz_infinite_irect);
+				}
+				done *= 2;
+				if (count >> bits & 1)
+				{
+					if (llabs(done * step) < end - begin)
+					{
+						move_along(cell, down, at[0] + done * step);
+						fz_paint_pixmap_with_bbox(together, cell, 255, fz_infinite_irect);
+					}
+					done++;
+				}
+			}
+			/* Only what can be seen goes on. */
+			fz_drop_pixmap(ctx, before);
+			before = together;
+			together = NULL;
+			together = clear_pixmap_along(ctx, cell, down, from, to);
+			fz_paint_pixmap_with_bbox(together, before, 255, fz_infinite_irect);
+		}
+		else if (work <= TILE_MOST_WORK && ((double)to - from) * across * cell->n <= TILE_MOST_BYTES)
+		{
+			together = clear_pixmap_along(ctx, cell, down, from, to);
+			for (i = 0; i < count; i++)
+			{
+				move_along(cell, down, at[i]);
+				paint_marks_of_cell(together, cell, marks, fz_intersect_irect(fz_pixmap_bbox(ctx, cell), fz_pixmap_bbox(ctx, together)));
+			}
+		}
+	}
+	fz_always(ctx)
+	{
+		fz_drop_pixmap(ctx, before);
+		fz_free(ctx, marks);
+	}
+	fz_catch(ctx)
+	{
+		fz_drop_pixmap(ctx, together);
+		fz_rethrow(ctx);
+	}
+	return together;
+}
+
+/* Cove: puts together the copies beside each other, and then the rows of them. Only for
+ * a pattern that is not slanted, whose rows are all alike. */
+static fz_pixmap *
+put_rows_together(fz_context *ctx, fz_pixmap *cell, const tile_copies *all, fz_irect clip)
+{
+	int upright = all->ctm.b == 0 && all->ctm.c == 0;
+	double across = ceil(((double)all->x1 - all->x0) / all->skip_x), down = ceil(((double)all->y1 - all->y0) / all->skip_y);
+	fz_pixmap *row = NULL, *rows = NULL;
+	int *at = NULL;
+	int i;
+
+	if (!upright && (all->ctm.a != 0 || all->ctm.d != 0))
+		return NULL;
+	if (!(across >= 1 && down >= 1 && across <= TILE_MOST_LOOKS && down <= TILE_MOST_LOOKS))
+		return NULL;
+
+	fz_var(at);
+	fz_var(row);
+	fz_var(rows);
+	fz_try(ctx)
+	{
+		at = fz_malloc_array(ctx, (size_t)fmax(across, down), int);
+		for (i = 0; i < across; i++)
+		{
+			(void)place_copy(cell, all, all->x0 + i * all->skip_x, all->y0, clip);
+			at[i] = upright ? cell->x : cell->y;
+		}
+		row = put_copies_together(ctx, cell, at, across, !upright, upright ? clip.x0 : clip.y0, upright ? clip.x1 : clip.y1);
+		if (row)
+		{
+			for (i = 0; i < down; i++)
+			{
+				(void)place_copy(cell, all, all->x0, all->y0 + i * all->skip_y, clip);
+				at[i] = upright ? cell->y : cell->x;
+			}
+			rows = put_copies_together(ctx, row, at, down, upright, upright ? clip.y0 : clip.x0, upright ? clip.y1 : clip.x1);
+		}
+	}
+	fz_always(ctx)
+	{
+		fz_drop_pixmap(ctx, row);
+		fz_free(ctx, at);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+	return rows;
+}
+
+/* Cove: paints a cell that lies over itself. What leaves nothing to see is left out: its
+ * empty rows and columns, and a copy of a solid one that a later copy covers. */
+static void
+paint_overlapping_copies(fz_context *ctx, fz_pixmap *page, fz_pixmap *cell, const tile_copies *all, fz_irect clip)
+{
+	double copies = ceil(((double)all->x1 - all->x0) / all->skip_x) * ceil(((double)all->y1 - all->y0) / all->skip_y);
+	double work = INFINITY;
+	fz_pixmap *together = NULL;
+	int solid, sharp;
+	int *marks;
+
+	clip = fz_intersect_irect(clip, fz_pixmap_bbox(ctx, page));
+	if (all->x0 >= all->x1 || all->y0 >= all->y1 || fz_is_empty_irect(clip))
+		return;
+
+	/* To look at all of a cell takes as long as to paint it once. */
+	if (copies * fz_mini(cell->w, fz_irect_width(clip)) * fz_mini(cell->h, fz_irect_height(clip)) <= (double)cell->w * cell->h)
+	{
+		(void)paint_each_copy(page, cell, NULL, 0, all, clip);
+		return;
+	}
+
+	marks = marks_of_cell(ctx, cell, &solid, &sharp);
+	fz_var(together);
+	fz_try(ctx)
+	{
+		if (copies <= TILE_MOST_LOOKS)
+			work = paint_each_copy(NULL, cell, marks, solid, all, clip);
+		/* See-through pixels are rounded in another way when they are put together first. */
+		if (work > (sharp ? TILE_MUCH_WORK : TILE_MOST_WORK))
+			together = put_rows_together(ctx, cell, all, clip);
+		if (together)
+			fz_paint_pixmap_with_bbox(page, together, 255, clip);
+		else if (work <= TILE_MOST_WORK)
+			(void)paint_each_copy(page, cell, marks, solid, all, clip);
+		else
+			fz_warn(ctx, "leaving out a pattern whose cells lie over each other too often");
+	}
+	fz_always(ctx)
+	{
+		fz_drop_pixmap(ctx, together);
+		fz_free(ctx, marks);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
 }
 
 static void
@@ -2883,7 +3766,9 @@ fz_draw_end_tile(fz_context *ctx, fz_device *devp)
 	fz_matrix ttm, ctm, shapectm, gactm;
 	fz_irect area, scissor, tile_bbox;
 	fz_rect scissor_tmp, tile_tmp;
-	int x0, y0, x1, y1, x, y, extra_x, extra_y;
+	int extra_x, extra_y;
+	int64_t x, y, x0, y0, x1, y1, skip_x, skip_y;
+	double left, top, right, bottom;
 	fz_draw_state *state;
 	fz_pixmap *dest = NULL;
 	fz_pixmap *shape = NULL;
@@ -2894,6 +3779,11 @@ fz_draw_end_tile(fz_context *ctx, fz_device *devp)
 
 	state = pop_stack(ctx, dev, "tile");
 	dev->flags = state[1].flags;
+	if (state[1].texture && state[1].encache)
+	{
+		dev->transform = state[1].outer_transform;
+		dev->oversampling = state[1].outer_oversampling;
+	}
 
 	xstep = state[1].xstep;
 	ystep = state[1].ystep;
@@ -2929,10 +3819,28 @@ fz_draw_end_tile(fz_context *ctx, fz_device *devp)
 	extra_y = tile_tmp.y1 - tile_tmp.y0 - ystep;
 	if (extra_y < 0)
 		extra_y = 0;
-	x0 = floorf((area.x0 - tile_tmp.x0 - extra_x) / xstep);
-	y0 = floorf((area.y0 - tile_tmp.y0 - extra_y) / ystep);
-	x1 = ceilf((area.x1 - tile_tmp.x0 + extra_x) / xstep);
-	y1 = ceilf((area.y1 - tile_tmp.y0 + extra_y) / ystep);
+	tile_skip(ctm, xstep, ystep, &skip_x, &skip_y);
+	/* Cove: with a large cell that is still millions of copies. One a pixel
+	 * covers them all. */
+	if (((double)area.x1 - area.x0 + extra_x) / xstep / skip_x * (((double)area.y1 - area.y0 + extra_y) / ystep / skip_y) > TILE_MOST_COPIES)
+	{
+		xstep = whole_steps_in_a_pixel(xstep, ctm.a, ctm.b);
+		ystep = whole_steps_in_a_pixel(ystep, ctm.c, ctm.d);
+		tile_skip(ctm, xstep, ystep, &skip_x, &skip_y);
+	}
+	left = floorf((area.x0 - tile_tmp.x0 - extra_x) / xstep);
+	top = floorf((area.y0 - tile_tmp.y0 - extra_y) / ystep);
+	right = ceilf((area.x1 - tile_tmp.x0 + extra_x) / xstep);
+	bottom = ceilf((area.y1 - tile_tmp.y0 + extra_y) / ystep);
+	/* Cove: without a sound step there are no copies. */
+	x0 = y0 = x1 = y1 = 0;
+	if (fabs(left) < 0x1p53 && fabs(top) < 0x1p53 && fabs(right) < 0x1p53 && fabs(bottom) < 0x1p53)
+	{
+		x0 = left;
+		y0 = top;
+		x1 = right;
+		y1 = bottom;
+	}
 
 	ctm.e = state[1].dest->x;
 	ctm.f = state[1].dest->y;
@@ -2968,18 +3876,48 @@ fz_draw_end_tile(fz_context *ctx, fz_device *devp)
 
 	fz_try(ctx)
 	{
+		if (state[1].texture)
+		{
+			if (state[1].texture == TEXTURE_AVERAGED && state[1].encache)
+			{
+				fz_pixmap *average = average_of_texture(ctx, state[1].dest);
+				fz_drop_pixmap(ctx, state[1].dest);
+				state[1].dest = average;
+			}
+			paint_texture(ctx, state[0].dest, fz_intersect_irect(state[0].scissor, fz_pixmap_bbox(ctx, state[0].dest)), state[1].dest, state[1].ctm);
+			ctm = fz_make_matrix(state[1].texture_size.x1, state[1].texture_size.y1, 0, 0, 0, 0);
+			x1 = x0; /* no copies */
+		}
+
 		dest = fz_new_pixmap_from_pixmap(ctx, state[1].dest, NULL);
 
 		shape = fz_new_pixmap_from_pixmap(ctx, state[1].shape, NULL);
 		group_alpha = fz_new_pixmap_from_pixmap(ctx, state[1].group_alpha, NULL);
 
-		for (y = y0; y < y1; y++)
+		if (dest->alpha && ((double)extra_x / xstep / skip_x + 1) * ((double)extra_y / ystep / skip_y + 1) > 4)
 		{
-			for (x = x0; x < x1; x++)
+			tile_copies all = { ctm, xstep, ystep, x0, y0, x1, y1, skip_x, skip_y };
+			paint_overlapping_copies(ctx, state[0].dest, dest, &all, state[0].scissor);
+			if (shape)
+			{
+				all.ctm = shapectm;
+				paint_overlapping_copies(ctx, state[0].shape, shape, &all, state[0].scissor);
+			}
+			if (group_alpha)
+			{
+				all.ctm = gactm;
+				paint_overlapping_copies(ctx, state[0].group_alpha, group_alpha, &all, state[0].scissor);
+			}
+			x1 = x0; /* no more copies */
+		}
+
+		for (y = y0; y < y1; y += skip_y)
+		{
+			for (x = x0; x < x1; x += skip_x)
 			{
 				ttm = fz_pre_translate(ctm, x * xstep, y * ystep);
-				dest->x = ttm.e;
-				dest->y = ttm.f;
+				dest->x = whole_pixels(ttm.e);
+				dest->y = whole_pixels(ttm.f);
 				/* Check for overflow due to float -> int conversions */
 				if (dest->x > 0 && dest->x + dest->w < 0)
 					continue;
@@ -2989,15 +3927,15 @@ fz_draw_end_tile(fz_context *ctx, fz_device *devp)
 				if (shape)
 				{
 					ttm = fz_pre_translate(shapectm, x * xstep, y * ystep);
-					shape->x = ttm.e;
-					shape->y = ttm.f;
+					shape->x = whole_pixels(ttm.e);
+					shape->y = whole_pixels(ttm.f);
 					fz_paint_pixmap_with_bbox(state[0].shape, shape, 255, state[0].scissor);
 				}
 				if (group_alpha)
 				{
 					ttm = fz_pre_translate(gactm, x * xstep, y * ystep);
-					group_alpha->x = ttm.e;
-					group_alpha->y = ttm.f;
+					group_alpha->x = whole_pixels(ttm.e);
+					group_alpha->y = whole_pixels(ttm.f);
 					fz_paint_pixmap_with_bbox(state[0].group_alpha, group_alpha, 255, state[0].scissor);
 				}
 			}
@@ -3121,6 +4059,7 @@ fz_draw_drop_device(fz_context *ctx, fz_device *devp)
 {
 	fz_draw_device *dev = (fz_draw_device*)devp;
 	fz_rasterizer *rast = dev->rast;
+	int i;
 
 	fz_drop_default_colorspaces(ctx, dev->default_cs);
 	fz_drop_colorspace(ctx, dev->proof_cs);
@@ -3129,6 +4068,8 @@ fz_draw_drop_device(fz_context *ctx, fz_device *devp)
 	for (; dev->top > 0; dev->top--)
 	{
 		fz_draw_state *state = &dev->stack[dev->top - 1];
+		if (state[1].deep != state[0].deep)
+			fz_drop_deep_clip(ctx, state[1].deep);
 		if (state[1].mask != state[0].mask)
 			fz_drop_pixmap(ctx, state[1].mask);
 		if (state[1].dest != state[0].dest)
@@ -3150,6 +4091,11 @@ fz_draw_drop_device(fz_context *ctx, fz_device *devp)
 	fz_drop_scale_cache(ctx, dev->cache_y);
 	fz_drop_rasterizer(ctx, rast);
 	fz_drop_shade_color_cache(ctx, dev->shade_cache);
+	for (i = 0; i < KNOWN_COLORS; i++)
+	{
+		fz_drop_colorspace(ctx, dev->known_colors[i].from);
+		fz_drop_colorspace(ctx, dev->known_colors[i].to);
+	}
 }
 
 static fz_device *
@@ -3191,6 +4137,7 @@ new_draw_device(fz_context *ctx, fz_matrix transform, fz_pixmap *dest, const fz_
 
 	dev->proof_cs = fz_keep_colorspace(ctx, proof_cs);
 	dev->transform = transform;
+	dev->oversampling = 1;
 	dev->flags = 0;
 	dev->resolve_spots = 0;
 	dev->top = 0;
@@ -3300,7 +4247,7 @@ fz_bound_path_accurate(fz_context *ctx, fz_irect *bbox, fz_irect scissor, const 
 	fz_try(ctx)
 	{
 		if (stroke)
-			(void)fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, scissor, bbox);
+			(void)fz_flatten_stroke_path(ctx, rast, path, stroke, ctm, flatness, linewidth, 1, scissor, bbox);
 		else
 			(void)fz_flatten_fill_path(ctx, rast, path, ctm, flatness, scissor, bbox);
 	}

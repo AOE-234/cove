@@ -32,6 +32,23 @@ void pdf_repair_xref_aux(fz_context *ctx, pdf_document *doc, void (*mid)(fz_cont
 
 pdf_obj *pdf_lookup_mcid_in_mcids(fz_context *ctx, int id, pdf_obj *mcids);
 
-void pdf_process_image_instances(fz_context *ctx, pdf_processor *proc, pdf_obj *contents, pdf_obj *res, fz_buffer **out_buf, pdf_obj **out_res, pdf_cycle_list *cycle_up);
+fz_irect pdf_redacted_pixels(fz_quad q, fz_matrix ctm, int w, int h);
+
+void pdf_set_filter_caller(fz_context *ctx, pdf_processor *proc, pdf_cycle_list *cycle_up, pdf_processor *caller);
+int pdf_xref_has_room(pdf_document *doc, int64_t limit);
+int pdf_match_tag_text(const char *text, size_t len, int uni);
+
+void pdf_process_image_instances(fz_context *ctx, pdf_processor *proc, pdf_obj *contents, pdf_obj *res, fz_buffer **out_buf, pdf_obj **out_res);
+
+/* Cove: layers, forms and patterns can name each other any number of times, so
+ * a small file can ask for endless work. All that a page shows, down to its
+ * letters and patterns, shares these. What is left when the steps run out shows,
+ * layers begin and end without a name after too many of them, and forms and
+ * patterns after the last one that counts are left out. */
+#define MAX_LAYER_STEPS 10000000
+#define MAX_LAYER_NAMES 1000000
+#define MAX_FORMS 2000000
+
+int pdf_resources_blend(fz_context *ctx, pdf_obj *rdb, pdf_cycle_list *cycle_up);
 
 #endif /* MUPDF_PDF_PDF_IMP_H */

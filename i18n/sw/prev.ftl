@@ -223,7 +223,6 @@ pages-paste = { $count ->
     [one] Bandika Ukurasa
    *[other] Bandika Kurasa { $count }
 }
-pages-crop = Punguza hadi Uteuzi
 pages-select-all = Chagua Kurasa Zote
 pages-delete = { $count ->
     [one] Futa Ukurasa
@@ -249,8 +248,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Imeshindwa kufuta matoleo ya awali: { $error }
 pages-redact-title = Tekeleza ufichaji?
 pages-redact-body = { $count ->
-    [one] Maandishi, picha na michoro iliyo chini ya alama inaondolewa kwenye hati kabisa, na alama inakuwa kisanduku cheusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo Cove huhifadhi yanafutwa.
-   *[other] Maandishi, picha na michoro iliyo chini ya alama { $count } inaondolewa kwenye hati kabisa, na alama zinakuwa visanduku vyeusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo Cove huhifadhi yanafutwa.
+    [one] Maandishi, picha, ufafanuzi, sehemu za fomu na michoro iliyo chini ya alama inaondolewa kwenye hati kabisa, na alama inakuwa kisanduku cheusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo Cove huhifadhi yanafutwa.
+   *[other] Maandishi, picha, ufafanuzi, sehemu za fomu na michoro iliyo chini ya alama { $count } inaondolewa kwenye hati kabisa, na alama zinakuwa visanduku vyeusi. Hatua hii haiwezi kutenduliwa, na matoleo ya awali ya faili hii ambayo Cove huhifadhi yanafutwa.
 }
 pages-redact-apply = Tekeleza
 
@@ -625,6 +624,7 @@ menu-zoom-to-fit = Kuza Kutosheleza
 menu-inspector = Onyesha Kikaguzi
 menu-slideshow = Onyesho la Slaidi
 menu-full-screen = Ingia Skrini Nzima
+menu-exit-full-screen = Ondoka kwenye Skrini Nzima
 menu-go = Nenda
 menu-next-page = Ukurasa Unaofuata
 menu-previous-page = Ukurasa Uliotangulia

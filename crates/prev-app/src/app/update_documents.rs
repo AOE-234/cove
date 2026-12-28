@@ -250,7 +250,11 @@ impl Prev {
             &message,
             image_window::Message::Laser(event) if is_laser_pref_event(event)
         );
-        let task = self.with_images(id, |images| images.update(message));
+        let destination = prev::ask::Destination::from_settings(&self.settings);
+        let task = self.with_images(id, |images| {
+            images.ask_destination = destination;
+            images.update(message)
+        });
         if let Some(orientation) = new_split_orientation {
             self.save_and_broadcast_split_orientation(orientation);
         }
@@ -267,13 +271,14 @@ impl Prev {
         id: DocId,
         from: PathBuf,
         result: prev_pdf::worker::RenameMove,
+        problem: Option<String>,
     ) -> Task<Message> {
         let moved = match &result {
             prev_pdf::worker::RenameMove::Moved { path, .. } => Some(path.clone()),
             _ => None,
         };
         let task = self.update_markdown(id, |md| {
-            md.update(markdown::Message::Renamed(from.clone(), result))
+            md.update(markdown::Message::Renamed(from.clone(), result, problem))
         });
         let refresh = moved.map_or_else(Task::none, |new| self.renamed_recent(id, &from, new));
         Task::batch([task, refresh])
@@ -310,7 +315,26 @@ impl Prev {
             &message,
             markdown::Message::Laser(event) if is_laser_pref_event(event)
         );
-        let task = self.update_markdown(id, |document| document.update(message));
+        if matches!(message, markdown::Message::TextSizeBegin) {
+            self.open_size_box(id);
+        }
+        let output = matches!(
+            message,
+            markdown::Message::ExportTarget(Ok(Some(_)))
+                | markdown::Message::SaveAsCopyChosen(Ok(Some(_)))
+                | markdown::Message::OutputReady { print: false, .. }
+        );
+        let mut task = self.update_markdown(id, |document| document.update(message));
+        if output
+            && task.units() > 0
+            && let Some(doc) = self.document_mut(id)
+        {
+            doc.markdown_outputs += 1;
+            task = task.chain(Task::done(Message::MarkdownOutputFinished(id)));
+        }
+        if self.save_state(id) == SaveState::Failed {
+            self.forget_paused_restart();
+        }
         if let Some(orientation) = new_split_orientation {
             self.save_and_broadcast_split_orientation(orientation);
         }
@@ -363,7 +387,7 @@ impl Prev {
         });
         let closing = if close_confirmed {
             match self.close_prompts.remove(&id) {
-                Some(Scope::Quit) => self.begin_quit(),
+                Some(Scope::Quit) => self.resume_quit(),
                 Some(Scope::Window(window)) => self.begin_close(window, Some(id)),
                 _ => self.begin_tab_close(id, true),
             }

@@ -34,6 +34,7 @@ typedef enum
 	FLUSH_COLOR_S = 4,
 	FLUSH_TEXT = 8,
 	FLUSH_OP = 16,
+	FLUSH_TEXT_STATE = 32, /* Cove: with FLUSH_TEXT, also outside of BT and ET */
 
 	FLUSH_ALL = 15,
 	FLUSH_STROKE = 1+4,
@@ -78,11 +79,13 @@ typedef enum
 typedef struct filter_gstate
 {
 	struct filter_gstate *next;
+	struct pdf_sanitize_processor *font_from; /* the list that names the font */
 	int pushed;
 	fz_rect clip_rect;
 	pdf_filter_gstate pending;
 	pdf_filter_gstate sent;
 	clip_op_t clip_op;
+	int clip_removed; /* clip_rect is empty because its shape was removed */
 	/* Opacity values are not queued, so don't go into pending/sent.
 	 * We only track these for invisible text removal. */
 	float ca;
@@ -111,13 +114,14 @@ typedef struct tag_record
 	struct tag_record *prev;
 } tag_record;
 
-typedef struct
+typedef struct pdf_sanitize_processor
 {
 	pdf_processor super;
 	pdf_document *doc;
 	int structparents;
 	pdf_obj *structarray;
 	filter_gstate *gstate;
+	int own_q; /* Cove: how many q of the content are open */
 	pdf_text_object_state tos;
 	/* If Td_pending, then any Tm_pending can be ignored and we can just
 	 * send a Td with Td_value rather than the Tm. */
@@ -126,13 +130,14 @@ typedef struct
 	int Tm_pending;
 	int BT_pending;
 	int in_BT;
-	float Tm_adjust;
+	float Tm_adjust; /* Cove: the gap to leave, as a distance */
 	tag_record *current_tags;
 	tag_record *pending_tags;
 	pdf_resource_stack *new_rstack;
 	pdf_obj *image_calls; /* source and generated names for each Do */
 	pdf_obj *mask_calls; /* the same for each gs that sets a soft mask group */
-	pdf_cycle_list *image_ancestors;
+	int last_name; /* Cove: the number in the last name made up */
+	pdf_cycle_list *form_ancestors;
 	pdf_sanitize_filter_options *options;
 	fz_matrix transform;
 	/* Has any marking text been sent so far this text object? */
@@ -141,6 +146,7 @@ typedef struct
 	int text_removed;
 	pdf_filter_options *global_options;
 	fz_path *path;
+	fz_hash_table *letters; /* those keep_letter_resources has read */
 } pdf_sanitize_processor;
 
 static void
@@ -149,6 +155,10 @@ copy_resource(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *key, const ch
 	pdf_obj *res, *obj;
 
 	if (!name || name[0] == 0)
+		return;
+
+	/* Cove: it may be the copy of keep_letter_resources. */
+	if (key == PDF_NAME(Font) && pdf_dict_gets(ctx, pdf_dict_get(ctx, p->new_rstack->resources, key), name))
 		return;
 
 	obj = pdf_lookup_resource(ctx, p->super.rstack, key, name);
@@ -160,7 +170,7 @@ copy_resource(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *key, const ch
 			res = pdf_new_dict(ctx, pdf_get_bound_document(ctx, p->new_rstack->resources), 1);
 			pdf_dict_put_drop(ctx, p->new_rstack->resources, key, res);
 		}
-		pdf_dict_putp(ctx, res, name, obj);
+		pdf_dict_puts(ctx, res, name, obj);
 	}
 }
 
@@ -173,20 +183,123 @@ add_resource(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *key, const cha
 	pdf_dict_puts(ctx, res, name, val);
 }
 
+static pdf_obj *
+kind_named_by(const char *op)
+{
+	if (!strcmp(op, "Tf")) return PDF_NAME(Font);
+	if (!strcmp(op, "Do")) return PDF_NAME(XObject);
+	if (!strcmp(op, "gs")) return PDF_NAME(ExtGState);
+	if (!strcmp(op, "sh")) return PDF_NAME(Shading);
+	if (!strcmp(op, "cs") || !strcmp(op, "CS")) return PDF_NAME(ColorSpace);
+	if (!strcmp(op, "scn") || !strcmp(op, "SCN")) return PDF_NAME(Pattern);
+	if (!strcmp(op, "BDC") || !strcmp(op, "DP")) return PDF_NAME(Properties);
+	return NULL;
+}
+
+static void
+keep_for_letter(fz_context *ctx, pdf_sanitize_processor *p, const char *fontname, pdf_obj *key, const char *name)
+{
+	pdf_obj *obj = pdf_lookup_resource(ctx, p->super.rstack, key, name);
+	pdf_obj *fonts = pdf_dict_get(ctx, p->new_rstack->resources, PDF_NAME(Font));
+	pdf_obj *font = pdf_dict_gets(ctx, fonts, fontname);
+	pdf_obj *list, *part;
+
+	if (!obj || !font)
+		return;
+	list = pdf_dict_get(ctx, font, PDF_NAME(Resources));
+	if (!list)
+	{
+		font = pdf_add_object_drop(ctx, p->doc, pdf_copy_dict(ctx, font));
+		pdf_dict_puts_drop(ctx, fonts, fontname, font);
+		list = pdf_dict_put_dict(ctx, font, PDF_NAME(Resources), 1);
+	}
+	part = pdf_dict_get(ctx, list, key);
+	if (!part)
+		part = pdf_dict_put_dict(ctx, list, key, 1);
+	pdf_dict_puts(ctx, part, name, obj);
+}
+
+/* Cove: letters that are drawings can take what they name from the list around
+ * the text. The new one has only what the text itself names, so their font gets
+ * a copy with a list of its own, for the letters that stay. */
+static void
+keep_letter_resources(fz_context *ctx, pdf_sanitize_processor *p)
+{
+	filter_gstate *gstate = p->gstate;
+	pdf_text_state *text = &gstate->pending.text;
+	const char *fontname = text->fontname ? text->fontname->str : NULL;
+	fz_font *shown = text->font->font;
+	int gid = p->tos.gid;
+	struct { pdf_obj *font; size_t gid; } key;
+	char name[256] = "";
+	int names_space = 0, c = 0, before, last;
+	fz_stream *stm = NULL;
+	pdf_lexbuf lex;
+	pdf_token tok;
+
+	/* A form can show letters in the font of its caller. */
+	if (gstate->font_from)
+		p = gstate->font_from;
+	if (!shown->t3procs || gid < 0 || gid > 255 || !shown->t3procs[gid] || !fontname || p->image_calls)
+		return;
+	key.font = pdf_lookup_resource(ctx, p->super.rstack, PDF_NAME(Font), fontname);
+	key.gid = gid;
+	if (!key.font || pdf_dict_get(ctx, key.font, PDF_NAME(Resources)))
+		return;
+	if (!p->letters)
+		p->letters = fz_new_hash_table(ctx, 64, sizeof key, -1, NULL);
+	if (fz_hash_find(ctx, p->letters, &key))
+		return;
+	fz_hash_insert(ctx, p->letters, &key, key.font);
+
+	fz_var(stm);
+	pdf_lexbuf_init(ctx, &lex, PDF_LEXBUF_SMALL);
+	fz_try(ctx)
+	{
+		stm = fz_open_buffer(ctx, shown->t3procs[gid]);
+		while ((tok = pdf_lex(ctx, stm, &lex)) != PDF_TOK_EOF)
+		{
+			if (tok == PDF_TOK_NAME)
+			{
+				if (names_space)
+					keep_for_letter(ctx, p, fontname, PDF_NAME(ColorSpace), lex.scratch);
+				names_space = !strcmp(lex.scratch, "CS") || !strcmp(lex.scratch, "ColorSpace");
+				fz_strlcpy(name, lex.scratch, sizeof name);
+			}
+			else if (tok == PDF_TOK_KEYWORD)
+			{
+				pdf_obj *kind = kind_named_by(lex.scratch);
+				if (kind && name[0])
+					keep_for_letter(ctx, p, fontname, kind, name);
+				/* The dots of an inline picture are no words. */
+				if (!strcmp(lex.scratch, "ID"))
+					for (before = last = 0; c != EOF && !(before <= ' ' && last == 'E' && c == 'I'); )
+						before = last, last = c, c = fz_read_byte(ctx, stm);
+				c = names_space = name[0] = 0;
+			}
+			else
+				names_space = 0;
+		}
+	}
+	fz_always(ctx)
+	{
+		fz_drop_stream(ctx, stm);
+		pdf_lexbuf_fin(ctx, &lex);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
+
 static void
 create_resource_name(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *key, const char *prefix, char *buf, int len)
 {
-	int i;
 	pdf_obj *res = pdf_dict_get(ctx, p->new_rstack->resources, key);
 	if (!res)
 		res = pdf_dict_put_dict(ctx, p->new_rstack->resources, key, 8);
-	for (i = 1; i < 65536; ++i)
-	{
-		fz_snprintf(buf, len, "%s%d", prefix, i);
-		if (!pdf_dict_gets(ctx, res, buf))
-			return;
-	}
-	fz_throw(ctx, FZ_ERROR_LIMIT, "Cannot create unique resource name");
+	/* Cove: goes on from the last name, as a page can use a form many times. */
+	do
+		fz_snprintf(buf, len, "%s%d", prefix, ++p->last_name);
+	while (pdf_dict_gets(ctx, res, buf));
 }
 
 static void
@@ -228,24 +341,32 @@ filter_pop(fz_context *ctx, pdf_sanitize_processor *p)
 	return 0;
 }
 
-static void flush_tags(fz_context *ctx, pdf_sanitize_processor *p, tag_record **tags)
+static void flush_tags(fz_context *ctx, pdf_sanitize_processor *p)
 {
-	tag_record *tag = *tags;
+	tag_record *tag, *oldest = NULL;
 
-	if (tag == NULL)
-		return;
-	if (tag->prev)
-		flush_tags(ctx, p, &tag->prev);
-	if (tag->bdc)
+	/* Cove: the oldest goes first. This turns the list round rather than calling
+	 * itself for each tag, as a page can open any number of them. */
+	while ((tag = p->pending_tags) != NULL)
 	{
-		if (p->super.chain->op_BDC)
-			p->super.chain->op_BDC(ctx, p->super.chain, tag->tag, tag->raw, tag->cooked);
+		p->pending_tags = tag->prev;
+		tag->prev = oldest;
+		oldest = tag;
 	}
-	else if (p->super.chain->op_BMC)
-		p->super.chain->op_BMC(ctx, p->super.chain, tag->tag);
-	tag->prev = p->current_tags;
-	p->current_tags = tag;
-	*tags = NULL;
+	p->pending_tags = oldest;
+	while ((tag = p->pending_tags) != NULL)
+	{
+		if (tag->bdc)
+		{
+			if (p->super.chain->op_BDC)
+				p->super.chain->op_BDC(ctx, p->super.chain, tag->tag, tag->raw, tag->cooked);
+		}
+		else if (p->super.chain->op_BMC)
+			p->super.chain->op_BMC(ctx, p->super.chain, tag->tag);
+		p->pending_tags = tag->prev;
+		tag->prev = p->current_tags;
+		p->current_tags = tag;
+	}
 }
 
 static filter_gstate *
@@ -283,17 +404,27 @@ ensure_pushed(fz_context *ctx, pdf_sanitize_processor *p)
 	return p->gstate;
 }
 
+static void
+text_state_is_sent(fz_context *ctx, filter_gstate *gstate)
+{
+	pdf_drop_font(ctx, gstate->sent.text.font);
+	fz_drop_string(ctx, gstate->sent.text.fontname);
+	gstate->sent.text = gstate->pending.text;
+	gstate->sent.text.font = pdf_keep_font(ctx, gstate->pending.text.font);
+	gstate->sent.text.fontname = fz_keep_string(ctx, gstate->pending.text.fontname);
+}
+
 static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 {
 	filter_gstate *gstate = p->gstate;
-	int i;
+	int i, new_cs;
 
 	/* No point in sending anything if we're clipping it away! */
 	if (fz_is_empty_rect(p->gstate->clip_rect))
 		return;
 
 	if (flush)
-		flush_tags(ctx, p, &p->pending_tags);
+		flush_tags(ctx, p);
 
 	if (flush & FLUSH_OP)
 		gstate = ensure_pushed(ctx, p);
@@ -355,7 +486,10 @@ static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 			goto done_sc;
 		}
 
-		if (strcmp(gstate->pending.cs.name, gstate->sent.cs.name))
+		/* Cove: a new color space starts at a color of its own, so equal
+		 * numbers have to be sent again. */
+		new_cs = strcmp(gstate->pending.cs.name, gstate->sent.cs.name);
+		if (new_cs)
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_cs)
@@ -365,7 +499,7 @@ static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 		/* pattern or shading */
 		if (gstate->pending.sc.name[0])
 		{
-			int emit = 0;
+			int emit = new_cs;
 			if (strcmp(gstate->pending.sc.name, gstate->sent.sc.name))
 				emit = 1;
 			if (gstate->pending.sc.n != gstate->sent.sc.n)
@@ -389,14 +523,14 @@ static void filter_flush(fz_context *ctx, pdf_sanitize_processor *p, int flush)
 		/* plain color */
 		else
 		{
-			int emit = 0;
+			int emit = new_cs;
 			if (gstate->pending.sc.n != gstate->sent.sc.n)
 				emit = 1;
 			else
 				for (i = 0; i < gstate->pending.sc.n; ++i)
 					if (gstate->pending.sc.c[i] != gstate->sent.sc.c[i])
 						emit = 1;
-			if (emit)
+			if (emit && gstate->pending.sc.n > 0)
 			{
 				gstate = ensure_pushed(ctx, p);
 				if (p->super.chain->op_sc_color)
@@ -438,7 +572,8 @@ done_sc:
 			goto done_SC;
 		}
 
-		if (strcmp(gstate->pending.CS.name, gstate->sent.CS.name))
+		new_cs = strcmp(gstate->pending.CS.name, gstate->sent.CS.name);
+		if (new_cs)
 		{
 			gstate = ensure_pushed(ctx, p);
 			if (p->super.chain->op_CS)
@@ -448,7 +583,7 @@ done_sc:
 		/* pattern or shading */
 		if (gstate->pending.SC.name[0])
 		{
-			int emit = 0;
+			int emit = new_cs;
 			if (strcmp(gstate->pending.SC.name, gstate->sent.SC.name))
 				emit = 1;
 			if (gstate->pending.SC.n != gstate->sent.SC.n)
@@ -472,14 +607,14 @@ done_sc:
 		/* plain color */
 		else
 		{
-			int emit = 0;
+			int emit = new_cs;
 			if (gstate->pending.SC.n != gstate->sent.SC.n)
 				emit = 1;
 			else
 				for (i = 0; i < gstate->pending.SC.n; ++i)
 					if (gstate->pending.SC.c[i] != gstate->sent.SC.c[i])
 						emit = 1;
-			if (emit)
+			if (emit && gstate->pending.SC.n > 0)
 			{
 				gstate = ensure_pushed(ctx, p);
 				if (p->super.chain->op_SC_color)
@@ -533,7 +668,7 @@ done_SC:
 			p->text_sent = 0;
 			p->text_removed = 0;
 		}
-		if (p->in_BT)
+		if (p->in_BT || (flush & FLUSH_TEXT_STATE))
 		{
 			if (gstate->pending.text.char_space != gstate->sent.text.char_space)
 			{
@@ -580,12 +715,10 @@ done_SC:
 				if (p->super.chain->op_Ts)
 					p->super.chain->op_Ts(ctx, p->super.chain, gstate->pending.text.rise);
 			}
-			pdf_drop_font(ctx, gstate->sent.text.font);
-			fz_drop_string(ctx, gstate->sent.text.fontname);
-			gstate->sent.text = gstate->pending.text;
-			gstate->sent.text.font = pdf_keep_font(ctx, gstate->pending.text.font);
-			gstate->sent.text.fontname = fz_keep_string(ctx, gstate->pending.text.fontname);
-
+			text_state_is_sent(ctx, gstate);
+		}
+		if (p->in_BT)
+		{
 			if (p->Td_pending != 0)
 			{
 				gstate = ensure_pushed(ctx, p);
@@ -626,7 +759,7 @@ filter_show_char(fz_context *ctx, pdf_sanitize_processor *p, int cid, int *unico
 		ucsbuf[0] = fontdesc->cid_to_ucs[cid];
 		ucslen = 1;
 	}
-	if (ucslen == 0 || (ucslen == 1 && ucsbuf[0] == 0))
+	if (ucslen == 0 || ucsbuf[0] == 0)
 	{
 		ucsbuf[0] = FZ_REPLACEMENT_CHARACTER;
 		ucslen = 1;
@@ -685,55 +818,50 @@ filter_show_space(fz_context *ctx, pdf_sanitize_processor *p, float tadj)
 		p->tos.tm = fz_pre_translate(p->tos.tm, 0, tadj);
 }
 
+/* Cove: how many of the len bytes of text a letter shown on the page
+ * accounts for, or -1 when it is not what comes next. */
+int
+pdf_match_tag_text(const char *text, size_t len, int uni)
+{
+	size_t at = 0;
+	int rune = 32;
+
+	/* PDF often leaves out the spaces that the text has. */
+	while (rune == 32 && at < len)
+	{
+		at += fz_chartorune(&rune, text + at);
+		if (rune == uni)
+			return (int)at;
+		if (uni == 32)
+			break;
+	}
+	/* A space on the page that the text lacks accounts for nothing. */
+	return uni == 32 ? 0 : -1;
+}
+
 static void
 walk_string(fz_context *ctx, int uni, int remove, editable_str *str)
 {
-	int rune;
+	char *s;
+	size_t len;
+	int n;
 
 	if (str->utf8 == NULL || str->pos == -1)
 		return;
 
-	do
+	s = &str->utf8[str->pos];
+	len = strlen(s);
+	n = pdf_match_tag_text(s, len, uni);
+	if (n < 0)
+		/* No point in tracking through any more. */
+		str->pos = -1;
+	else if (!remove)
+		str->pos += n;
+	else if (n > 0)
 	{
-		char *s = &str->utf8[str->pos];
-		size_t len;
-		int n = fz_chartorune(&rune, s);
-		if (rune == uni)
-		{
-			/* Match. Skip over that one. */
-		}
-		else if (uni == 32)
-		{
-			/* We don't care if we're given whitespace
-			 * and it doesn't match the string. Don't
-			 * skip forward. Nothing to remove. */
-			break;
-		}
-		else if (rune == 32)
-		{
-			/* The string has a whitespace, and we
-			 * don't match it; that's forgivable as
-			 * PDF often misses out spaces. Remove this
-			 * if we are removing stuff. */
-		}
-		else
-		{
-			/* Mismatch. No point in tracking through any more. */
-			str->pos = -1;
-			break;
-		}
-		if (remove)
-		{
-			len = strlen(s+n);
-			memmove(s, s+n, len+1);
-			str->edited = 1;
-		}
-		else
-		{
-			str->pos += n;
-		}
+		memmove(s, s + n, len - n + 1);
+		str->edited = 1;
 	}
-	while (rune != uni);
 }
 
 /* Cove: forget every description a structure element and those around it give
@@ -743,7 +871,8 @@ forget_struct_text(fz_context *ctx, pdf_obj *obj)
 {
 	int depth;
 
-	for (depth = 0; obj && depth < 100; ++depth)
+	/* A damaged file can name a parent that it lacks. */
+	for (depth = 0; pdf_is_dict(ctx, obj) && depth < 100; ++depth)
 	{
 		pdf_dict_del(ctx, obj, PDF_NAME(E));
 		pdf_dict_del(ctx, obj, PDF_NAME(T));
@@ -778,6 +907,21 @@ forget_tags_if_removed(fz_context *ctx, pdf_sanitize_processor *p, int removed_b
 		forget_tag_text(ctx, tr);
 	for (tr = p->current_tags; tr != NULL; tr = tr->prev)
 		forget_tag_text(ctx, tr);
+}
+
+/* Cove: whether nothing drawn now can show. What the crop of a removed shape
+ * hides is taken out with it, so its tags go as well. */
+static int
+clipped_away(fz_context *ctx, pdf_sanitize_processor *p)
+{
+	if (!fz_is_empty_rect(p->gstate->clip_rect))
+		return 0;
+	if (p->gstate->clip_removed)
+	{
+		p->options->removed++;
+		forget_tags_if_removed(ctx, p, p->options->removed - 1);
+	}
+	return 1;
 }
 
 /* For a given character we've processed (removed or not)
@@ -897,7 +1041,11 @@ filter_string_to_segment(fz_context *ctx, pdf_sanitize_processor *p, unsigned ch
 			remove = 0;
 		}
 		else
+		{
 			remove = filter_show_char(ctx, p, cid, &uni);
+			if (!remove)
+				keep_letter_resources(ctx, p);
+		}
 
 		/* FIXME: Should check for marking/non-marking! For
 		 * now assume space is the only non-marking. */
@@ -927,32 +1075,45 @@ filter_string_to_segment(fz_context *ctx, pdf_sanitize_processor *p, unsigned ch
 static void
 adjust_text(fz_context *ctx, pdf_sanitize_processor *p, float x, float y)
 {
-	float skip_dist = p->tos.fontdesc->wmode == 1 ? -y : -x;
-	skip_dist = skip_dist / p->gstate->pending.text.size;
-	p->Tm_adjust += skip_dist;
+	p->Tm_adjust -= p->tos.fontdesc->wmode == 1 ? y : x;
 }
 
 static void
 adjust_for_removed_space(fz_context *ctx, pdf_sanitize_processor *p)
 {
-	filter_gstate *gstate = p->gstate;
-	float adj = gstate->pending.text.word_space;
-	adjust_text(ctx, p, adj, adj);
+	pdf_text_state *text = &p->gstate->pending.text;
+	adjust_text(ctx, p, text->word_space * text->scale, text->word_space);
+}
+
+/* Cove: the gap as TJ writes it in the size and width that count now. They can
+ * have changed since it arose. Letters of no size cannot write it, so it waits. */
+static float
+take_adjustment(pdf_sanitize_processor *p)
+{
+	pdf_text_state *text = &p->gstate->pending.text;
+	float unit = p->tos.fontdesc->wmode == 1 ? text->size : text->size * text->scale;
+	float adjust;
+
+	if (unit == 0)
+		return 0;
+	adjust = p->Tm_adjust / unit * 1000;
+	p->Tm_adjust = 0;
+	return adjust;
 }
 
 static void
 flush_adjustment(fz_context *ctx, pdf_sanitize_processor *p)
 {
+	float adjust = take_adjustment(p);
 	pdf_obj *arr;
 
-	if (p->Tm_adjust == 0)
+	if (adjust == 0)
 		return;
 
-	filter_flush(ctx, p, FLUSH_ALL);
 	arr = pdf_new_array(ctx, p->doc, 1);
 	fz_try(ctx)
 	{
-		pdf_array_push_real(ctx, arr, p->Tm_adjust * 1000);
+		pdf_array_push_real(ctx, arr, adjust);
 		if (p->super.chain->op_TJ)
 			p->super.chain->op_TJ(ctx, p->super.chain, arr);
 	}
@@ -960,17 +1121,15 @@ flush_adjustment(fz_context *ctx, pdf_sanitize_processor *p)
 		pdf_drop_obj(ctx, arr);
 	fz_catch(ctx)
 		fz_rethrow(ctx);
-
-	p->Tm_adjust = 0;
 }
 
 static void
 push_adjustment_to_array(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *arr)
 {
-	if (p->Tm_adjust == 0)
-		return;
-	pdf_array_push_real(ctx, arr, p->Tm_adjust * 1000);
-	p->Tm_adjust = 0;
+	float adjust = take_adjustment(p);
+
+	if (adjust != 0)
+		pdf_array_push_real(ctx, arr, adjust);
 }
 
 static void
@@ -1000,7 +1159,7 @@ filter_show_string(fz_context *ctx, pdf_sanitize_processor *p, unsigned char *bu
 		}
 		if (i != len)
 		{
-			adjust_text(ctx, p, p->tos.char_tx / p->gstate->pending.text.scale, p->tos.char_ty);
+			adjust_text(ctx, p, p->tos.char_tx, p->tos.char_ty);
 			i += inc;
 		}
 		if (removed_space)
@@ -1057,7 +1216,7 @@ filter_show_text(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *text)
 					}
 					if (j != len)
 					{
-						adjust_text(ctx, p, p->tos.char_tx / p->gstate->pending.text.scale, p->tos.char_ty);
+						adjust_text(ctx, p, p->tos.char_tx, p->tos.char_ty);
 						j += inc;
 					}
 					if (removed_space)
@@ -1066,17 +1225,12 @@ filter_show_text(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *text)
 			}
 			else
 			{
-				float tadj = - pdf_to_real(ctx, item) * gstate->pending.text.size * 0.001f;
-				if (fontdesc->wmode == 0)
-				{
-					adjust_text(ctx, p, tadj, 0);
-					p->tos.tm = fz_pre_translate(p->tos.tm, tadj * p->gstate->pending.text.scale, 0);
-				}
-				else
-				{
-					adjust_text(ctx, p, 0, tadj);
-					p->tos.tm = fz_pre_translate(p->tos.tm, 0, tadj);
-				}
+				/* Cove: not the state from above, which a flush can have left. */
+				float tadj = - pdf_to_real(ctx, item) * p->gstate->pending.text.size * 0.001f;
+				float tx = fontdesc->wmode == 0 ? tadj * p->gstate->pending.text.scale : 0;
+				float ty = fontdesc->wmode == 0 ? 0 : tadj;
+				adjust_text(ctx, p, tx, ty);
+				p->tos.tm = fz_pre_translate(p->tos.tm, tx, ty);
 			}
 		}
 		if (p->super.chain->op_TJ && pdf_array_len(ctx, new_arr))
@@ -1242,24 +1396,23 @@ static void
 filter_mask_instance(fz_context *ctx, pdf_sanitize_processor *p, const char *name, pdf_obj *extgstate, pdf_obj *group)
 {
 	fz_matrix transform = fz_concat(p->gstate->sent.ctm, p->transform);
-	pdf_obj *res = p->super.rstack ? p->super.rstack->resources : p->new_rstack->resources;
+	pdf_obj *res = p->super.rstack->resources;
 	pdf_obj *copy = NULL, *mask = NULL, *state = NULL;
 	char buf[40];
-	int i = 0;
 
 	fz_var(copy);
 	fz_var(mask);
 	fz_var(state);
 	/* The new state joins the original ones, so avoid their names too. */
 	do
-		fz_snprintf(buf, sizeof buf, "Gm%d", ++i);
+		fz_snprintf(buf, sizeof buf, "Gm%d", ++p->last_name);
 	while (pdf_dict_gets(ctx, pdf_dict_get(ctx, res, PDF_NAME(ExtGState)), buf) ||
 		pdf_dict_gets(ctx, pdf_dict_get(ctx, p->new_rstack->resources, PDF_NAME(ExtGState)), buf));
 	p->options->mask_group(ctx, p->options->opaque, 1);
 	fz_try(ctx)
 	{
-		copy = pdf_filter_xobject_instance(ctx, group, res, transform,
-			p->global_options, p->image_ancestors);
+		copy = pdf_filter_xobject_instance(ctx, group, &p->super, transform,
+			p->global_options, p->form_ancestors);
 		mask = pdf_copy_dict(ctx, pdf_dict_get(ctx, extgstate, PDF_NAME(SMask)));
 		pdf_dict_put(ctx, mask, PDF_NAME(G), copy);
 		state = pdf_copy_dict(ctx, extgstate);
@@ -1290,7 +1443,7 @@ pdf_filter_gs_begin(fz_context *ctx, pdf_processor *proc, const char *name, pdf_
 	if (fz_is_empty_rect(p->gstate->clip_rect))
 		return;
 
-	filter_flush(ctx, p, FLUSH_ALL | FLUSH_OP);
+	filter_flush(ctx, p, FLUSH_ALL | FLUSH_OP | FLUSH_TEXT_STATE);
 	if (p->mask_calls && (group = soft_mask_group(ctx, extgstate)) != NULL)
 	{
 		filter_mask_instance(ctx, p, name, extgstate, group);
@@ -1363,6 +1516,11 @@ pdf_filter_gs_end(fz_context *ctx, pdf_processor *proc)
 
 	if (p->super.chain->op_gs_end)
 		p->super.chain->op_gs_end(ctx, p->super.chain);
+
+	/* Cove: what the graphics state set holds for the reader too. Its font has
+	 * no name that could be written. */
+	p->gstate->sent.stroke = p->gstate->pending.stroke;
+	text_state_is_sent(ctx, p->gstate);
 }
 
 /* special graphics state */
@@ -1373,6 +1531,7 @@ pdf_filter_q(fz_context *ctx, pdf_processor *proc)
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
 	filter_push(ctx, p);
+	p->own_q++;
 }
 
 static void
@@ -1579,6 +1738,7 @@ end_segment(fz_context *ctx, segmenter_data_t *sd)
 	if (sd->p->options->culler && sd->p->options->culler(ctx, sd->p->options->opaque, r, sd->type))
 	{
 		/* This segment can be skipped */
+		sd->p->options->removed++;
 	}
 	else
 	{
@@ -1660,6 +1820,7 @@ static int
 cull_path(fz_context *ctx, pdf_sanitize_processor *p, int type, int flush)
 {
 	segmenter_data_t sd = { 0 };
+	int removed = p->options->removed;
 	static const fz_path_walker segmenter = {
 		cull_segmenter_moveto,
 		cull_segmenter_lineto,
@@ -1736,6 +1897,16 @@ cull_path(fz_context *ctx, pdf_sanitize_processor *p, int type, int flush)
 	fz_catch(ctx)
 		fz_rethrow(ctx);
 
+	forget_tags_if_removed(ctx, p, removed);
+
+	if (sd.any_sent == 0 && p->gstate->clip_op != NO_CLIP_OP && p->options->removed != removed)
+	{
+		/* Cove: what the removed shape cropped lay inside it, so it goes
+		 * too, and the shape after it does not crop in its place. */
+		p->gstate->clip_rect = fz_empty_rect;
+		p->gstate->clip_removed = 1;
+		p->gstate->clip_op = NO_CLIP_OP;
+	}
 	if (sd.any_sent != 0 && p->gstate->clip_op != NO_CLIP_OP)
 	{
 		fz_rect r;
@@ -1769,7 +1940,7 @@ pdf_filter_S(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_STROKE, FLUSH_STROKE))
@@ -1784,7 +1955,7 @@ pdf_filter_s(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_STROKE, FLUSH_STROKE))
@@ -1799,7 +1970,7 @@ pdf_filter_F(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_FILL, FLUSH_FILL))
@@ -1814,7 +1985,7 @@ pdf_filter_f(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_FILL, FLUSH_FILL))
@@ -1829,7 +2000,7 @@ pdf_filter_fstar(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_FILL, FLUSH_FILL))
@@ -1844,7 +2015,7 @@ pdf_filter_B(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_FILL_STROKE, FLUSH_ALL))
@@ -1859,7 +2030,7 @@ pdf_filter_Bstar(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_FILL_STROKE, FLUSH_ALL))
@@ -1874,7 +2045,7 @@ pdf_filter_b(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_FILL_STROKE, FLUSH_ALL))
@@ -1889,7 +2060,7 @@ pdf_filter_bstar(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (cull_path(ctx, p, FZ_CULL_PATH_FILL_STROKE, FLUSH_ALL))
@@ -1960,6 +2131,7 @@ pdf_filter_BT(fz_context *ctx, pdf_processor *proc)
 	p->text_removed = 0;
 	p->Td_pending = 0;
 	p->Td_value.x = p->Td_value.y = 0;
+	p->Tm_adjust = 0;
 }
 
 static void
@@ -1970,7 +2142,7 @@ pdf_filter_ET(fz_context *ctx, pdf_processor *proc)
 	if (fz_is_empty_rect(p->gstate->clip_rect))
 		return;
 
-	if (!p->BT_pending)
+	if (p->in_BT)
 	{
 		filter_flush(ctx, p, FLUSH_OP);
 		if (p->super.chain->op_ET)
@@ -2005,6 +2177,11 @@ static void
 pdf_filter_Q(fz_context *ctx, pdf_processor *proc)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
+
+	/* Cove: readers ignore a Q too many. The filter's own q is not for it. */
+	if (p->own_q == 0)
+		return;
+	p->own_q--;
 
 	filter_flush(ctx, p, FLUSH_TEXT);
 	if (p->in_BT)
@@ -2079,6 +2256,7 @@ pdf_filter_Tf(fz_context *ctx, pdf_processor *proc, const char *name, pdf_font_d
 	pdf_drop_font(ctx, p->gstate->pending.text.font);
 	p->gstate->pending.text.font = pdf_keep_font(ctx, font);
 	p->gstate->pending.text.size = size;
+	p->gstate->font_from = p;
 	copy_resource(ctx, p, PDF_NAME(Font), name);
 }
 
@@ -2173,15 +2351,41 @@ pdf_filter_Tstar(fz_context *ctx, pdf_processor *proc)
 
 /* text showing */
 
+/* Cove: readers also show text outside of BT and ET, from where the last text
+ * ended. It gets a block of its own, which its place and font are written in. */
+static void
+filter_show(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *array, char *str, size_t len)
+{
+	int loose = !p->BT_pending && !p->in_BT;
+	fz_matrix line = p->tos.tlm;
+
+	if (loose)
+	{
+		p->tos.tlm = p->tos.tm;
+		p->BT_pending = p->Tm_pending = 1;
+		p->text_sent = p->text_removed = p->Td_pending = 0;
+		p->Tm_adjust = 0;
+	}
+	if (array)
+		filter_show_text(ctx, p, array);
+	else
+		filter_show_string(ctx, p, (unsigned char *)str, len);
+	if (loose)
+	{
+		pdf_filter_ET(ctx, &p->super);
+		p->tos.tlm = line;
+	}
+}
+
 static void
 pdf_filter_TJ(fz_context *ctx, pdf_processor *proc, pdf_obj *array)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
-	filter_show_text(ctx, p, array);
+	filter_show(ctx, p, array, NULL, 0);
 }
 
 static void
@@ -2189,10 +2393,10 @@ pdf_filter_Tj(fz_context *ctx, pdf_processor *proc, char *str, size_t len)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
-	filter_show_string(ctx, p, (unsigned char *)str, len);
+	filter_show(ctx, p, NULL, str, len);
 }
 
 static void
@@ -2201,7 +2405,7 @@ pdf_filter_squote(fz_context *ctx, pdf_processor *proc, char *str, size_t len)
 	/* Note, we convert all T' operators to (maybe) a T* and a Tj */
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	/* need to flush text state and clear adjustment before we emit a newline */
@@ -2214,7 +2418,7 @@ pdf_filter_squote(fz_context *ctx, pdf_processor *proc, char *str, size_t len)
 	 * need to do it manually. */
 	if (!p->Tm_pending && p->super.chain->op_Tstar)
 		p->super.chain->op_Tstar(ctx, p->super.chain);
-	filter_show_string(ctx, p, (unsigned char *)str, len);
+	filter_show(ctx, p, NULL, str, len);
 }
 
 static void
@@ -2224,7 +2428,7 @@ pdf_filter_dquote(fz_context *ctx, pdf_processor *proc, float aw, float ac, char
 	 * (maybe) Tc, (maybe) Tw and a Tj. */
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	/* need to flush text state and clear adjustment before we emit a newline */
@@ -2239,7 +2443,7 @@ pdf_filter_dquote(fz_context *ctx, pdf_processor *proc, float aw, float ac, char
 	 * need to do it manually. */
 	if (!p->Tm_pending && p->super.chain->op_Tstar)
 		p->super.chain->op_Tstar(ctx, p->super.chain);
-	filter_show_string(ctx, p, (unsigned char*)str, len);
+	filter_show(ctx, p, NULL, str, len);
 }
 
 /* type 3 fonts */
@@ -2272,40 +2476,18 @@ pdf_filter_d1(fz_context *ctx, pdf_processor *proc, float wx, float wy, float ll
 
 /* color */
 
+/* Cove: the kind of color space decides, as pdf_set_colorspace does. The name
+ * is most often one that the page gave it. */
 static void
-set_default_cs_values(pdf_filter_gstate_sc *sc, const char *name, fz_colorspace *cs)
+set_default_cs_values(fz_context *ctx, pdf_filter_gstate_sc *sc, fz_colorspace *cs)
 {
-	int n = cs ? cs->n : 0;
-	int i;
-	if (strcmp(name, "Separation") == 0 || strcmp(name, "DeviceN") == 0) {
-		for (i = 0; i < n; ++i)
-			sc->c[i] = 1;
-	}
-	else if (strcmp(name, "DeviceGray") == 0 ||
-		strcmp(name, "DeviceRGB") == 0 ||
-		strcmp(name, "CalGray") == 0 ||
-		strcmp(name, "CalRGB") == 0 ||
-		strcmp(name, "Indexed") == 0)
-	{
-		for (i = 0; i < n; ++i)
-			sc->c[i] = 0;
-	}
-	else if (strcmp(name, "DeviceCMYK") == 0)
-	{
-		sc->c[0] = 0;
-		sc->c[1] = 0;
-		sc->c[2] = 0;
+	int i, n = fz_colorspace_n(ctx, cs);
+	float tint = pdf_is_tint_colorspace(ctx, cs);
+
+	for (i = 0; i < n; ++i)
+		sc->c[i] = tint;
+	if (n == 4)
 		sc->c[3] = 1;
-	}
-	else if (strcmp(name, "Lab") == 0 ||
-		strcmp(name, "ICCBased") == 0)
-	{
-		/* Really we should clamp c[i] to the appropriate range. */
-		for (i = 0; i < n; ++i)
-			sc->c[i] = 0;
-	}
-	else
-		return;
 	sc->pat = NULL;
 	sc->shd = NULL;
 	sc->name[0] = 0;
@@ -2324,7 +2506,7 @@ pdf_filter_CS(fz_context *ctx, pdf_processor *proc, const char *name, fz_colorsp
 	fz_strlcpy(gstate->pending.CS.name, name, sizeof gstate->pending.CS.name);
 	gstate->pending.CS.cs = cs;
 	copy_resource(ctx, p, PDF_NAME(ColorSpace), name);
-	set_default_cs_values(&gstate->pending.SC, name, cs);
+	set_default_cs_values(ctx, &gstate->pending.SC, cs);
 }
 
 static void
@@ -2339,7 +2521,7 @@ pdf_filter_cs(fz_context *ctx, pdf_processor *proc, const char *name, fz_colorsp
 	fz_strlcpy(gstate->pending.cs.name, name, sizeof gstate->pending.cs.name);
 	gstate->pending.cs.cs = cs;
 	copy_resource(ctx, p, PDF_NAME(ColorSpace), name);
-	set_default_cs_values(&gstate->pending.sc, name, cs);
+	set_default_cs_values(ctx, &gstate->pending.sc, cs);
 }
 
 static void
@@ -2533,7 +2715,7 @@ pdf_filter_BI(fz_context *ctx, pdf_processor *proc, fz_image *image, const char 
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (p->options->culler)
@@ -2560,6 +2742,9 @@ pdf_filter_BI(fz_context *ctx, pdf_processor *proc, fz_image *image, const char 
 			forget_tags_if_removed(ctx, p, removed);
 			if (image)
 			{
+				/* Cove: a changed one may have other colors than its name says. */
+				if (image->colorspace != original->colorspace)
+					colorspace = NULL;
 				fz_try(ctx)
 				{
 					copy_resource(ctx, p, PDF_NAME(ColorSpace), colorspace);
@@ -2584,7 +2769,7 @@ pdf_filter_sh(fz_context *ctx, pdf_processor *proc, const char *name, fz_shade *
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (p->options->culler)
@@ -2621,7 +2806,7 @@ pdf_filter_Do_image(fz_context *ctx, pdf_processor *proc, const char *name, fz_i
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 	fz_image *new_image;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
 	if (p->options->culler)
@@ -2712,10 +2897,10 @@ pdf_filter_Do_form(fz_context *ctx, pdf_processor *proc, const char *name, pdf_o
 	pdf_sanitize_processor *p = (pdf_sanitize_processor*)proc;
 	fz_matrix transform;
 
-	if (fz_is_empty_rect(p->gstate->clip_rect))
+	if (clipped_away(ctx, p))
 		return;
 
-	filter_flush(ctx, p, FLUSH_ALL);
+	filter_flush(ctx, p, FLUSH_ALL | FLUSH_TEXT_STATE);
 
 	if (p->global_options->instance_forms)
 	{
@@ -2725,11 +2910,12 @@ pdf_filter_Do_form(fz_context *ctx, pdf_processor *proc, const char *name, pdf_o
 		int removed = p->options->removed;
 		create_resource_name(ctx, p, PDF_NAME(XObject), "Fm", buf, sizeof buf);
 		transform = fz_concat(p->gstate->sent.ctm, p->transform);
-		/* A form with no Resources reads its parent's original names. The
-		 * destination dictionary does not contain those names yet. */
-		new_xobj = pdf_filter_xobject_instance(ctx, xobj,
-			p->image_calls && proc->rstack ? proc->rstack->resources : p->new_rstack->resources,
-			transform, p->global_options, p->image_ancestors);
+		/* Cove: what a form's own list lacks it takes by its original name from
+		 * those around it, as when it is drawn. The new list has no such names. */
+		new_xobj = pdf_filter_xobject_instance(ctx, xobj, proc,
+			transform, p->global_options, p->form_ancestors);
+		if (!new_xobj)
+			return;
 		fz_try(ctx)
 		{
 			forget_tags_if_removed(ctx, p, removed);
@@ -2978,6 +3164,7 @@ pdf_drop_sanitize_processor(fz_context *ctx, pdf_processor *proc)
 		pop_tag(ctx, p, &p->current_tags);
 
 	fz_drop_path(ctx, p->path);
+	fz_drop_hash_table(ctx, p->letters);
 	pdf_drop_obj(ctx, p->image_calls);
 	pdf_drop_obj(ctx, p->mask_calls);
 	pdf_drop_obj(ctx, p->structarray);
@@ -3246,6 +3433,9 @@ pdf_new_sanitize_filter(
 	{
 		proc->path = fz_new_path(ctx);
 		proc->gstate = fz_malloc_struct(ctx, filter_gstate);
+		/* Cove: text can be shown before the first BT, from the corner. */
+		proc->tos.tm = fz_identity;
+		proc->tos.tlm = fz_identity;
 		proc->gstate->pending.ctm = fz_identity;
 		proc->gstate->sent.ctm = fz_identity;
 		proc->gstate->pending.text.scale = 1;
@@ -3270,6 +3460,27 @@ pdf_new_sanitize_filter(
 	proc->super.requirements = proc->super.chain->requirements;
 
 	return (pdf_processor*)proc;
+}
+
+/* Cove: the forms this content is inside of, so that a form that draws itself
+ * is noticed. A form also starts with the font and lines of what draws it, all
+ * written by then. Colors stay unknown: another list can call others the same. */
+void
+pdf_set_filter_caller(fz_context *ctx, pdf_processor *proc, pdf_cycle_list *cycle_up, pdf_processor *caller)
+{
+	pdf_sanitize_processor *p = (pdf_sanitize_processor *)proc;
+	filter_gstate *from;
+
+	p->form_ancestors = cycle_up;
+	if (!caller)
+		return;
+	from = ((pdf_sanitize_processor *)caller)->gstate;
+	p->gstate->pending.stroke = p->gstate->sent.stroke = from->sent.stroke;
+	p->gstate->pending.text = from->sent.text;
+	p->gstate->font_from = from->font_from;
+	pdf_keep_font(ctx, p->gstate->pending.text.font);
+	fz_keep_string(ctx, p->gstate->pending.text.fontname);
+	text_state_is_sent(ctx, p->gstate);
 }
 
 /* Cove's image-only copy uses the same interpreter and instance selection as
@@ -3388,7 +3599,7 @@ copy_mask_states(fz_context *ctx, pdf_sanitize_processor *p, pdf_obj *res, pdf_o
 
 void
 pdf_process_image_instances(fz_context *ctx, pdf_processor *proc, pdf_obj *contents,
-	pdf_obj *res, fz_buffer **out_buf, pdf_obj **out_res, pdf_cycle_list *cycle_up)
+	pdf_obj *res, fz_buffer **out_buf, pdf_obj **out_res)
 {
 	pdf_sanitize_processor *p = (pdf_sanitize_processor *)proc;
 	fz_stream *input = NULL, *stm = NULL;
@@ -3398,7 +3609,6 @@ pdf_process_image_instances(fz_context *ctx, pdf_processor *proc, pdf_obj *conte
 	const size_t limit = 16 * 1024 * 1024;
 	size_t n;
 
-	p->image_ancestors = cycle_up;
 	pdf_process_contents(ctx, proc, p->doc, res, contents, NULL, out_res);
 	pdf_close_processor(ctx, proc);
 	if (!pdf_is_dict(ctx, res) || !p->image_calls)

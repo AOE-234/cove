@@ -95,9 +95,18 @@ impl Drop for Setup {
 }
 
 pub fn setup(source_name: &str, source_bytes: Option<Vec<u8>>) -> Setup {
+    setup_target("pdf", source_name, source_bytes)
+}
+
+pub fn setup_target(target_kind: &str, source_name: &str, source_bytes: Option<Vec<u8>>) -> Setup {
     let (dir, form) = form_in_folder();
     let root = form.parent().unwrap().to_path_buf();
-    let target_path = student(&root, &form, "Student B.pdf");
+    let target_path = root.join(format!("Student B.{target_kind}"));
+    if let Some(data) = sample(target_kind).1 {
+        std::fs::write(&target_path, data).unwrap();
+    } else {
+        std::fs::copy(&form, &target_path).unwrap();
+    }
     let source_path = match source_bytes {
         Some(bytes) => {
             let path = root.join(source_name);
@@ -107,7 +116,11 @@ pub fn setup(source_name: &str, source_bytes: Option<Vec<u8>>) -> Setup {
         None => student(&root, &form, source_name),
     };
     let mut driver = Driver::new();
-    let target = driver.open(&target_path);
+    let target = if target_kind == "md" {
+        driver.open_markdown(&target_path, LIMIT).0
+    } else {
+        driver.open(&target_path)
+    };
     let target_doc = driver.prev.doc(target);
     place(&mut driver, target, TARGET);
     let size = driver.prev.windows[&target].size;
@@ -115,7 +128,14 @@ pub fn setup(source_name: &str, source_bytes: Option<Vec<u8>>) -> Setup {
         Point::new(0.0, 92.0),
         Size::new(size.width, size.height - 92.0),
     );
-    driver.pdf(target).unwrap().lay_out_canvas(canvas);
+    if let Some(pdf) = driver.pdf(target) {
+        pdf.lay_out_canvas(canvas);
+    } else {
+        let mut view = AppHarness::from_window(test_folder(), driver.prev, target, size);
+        super::reading::draw_only(&mut view, &super::reading::cove_theme(false));
+        assert!(view.window().document_area().is_some(), "{target_kind}");
+        driver.prev = view.prev;
+    }
     let (source, source_doc) = own_window(&mut driver, &source_path);
     assert_ne!(source, target);
     let home = Point::new(TARGET.x + size.width + 100.0, TARGET.y);

@@ -7,8 +7,8 @@ use std::{
 use mupdf_sys::*;
 
 use crate::{
-    context, ColorParams, Colorspace, Device, DisplayList, Error, Function, Image, Matrix, Path,
-    Rect, Shade, StrokeState, Text,
+    context, ColorParams, Colorspace, Device, DisplayList, Error, Function, Image, Matrix, Page,
+    Path, Rect, Shade, StrokeState, Text,
 };
 
 use super::{BlendMode, DefaultColorspaces, DeviceFlags, Metatext, Structure};
@@ -165,20 +165,37 @@ pub trait NativeDevice {
 
 impl DisplayList {
     /// Sends every drawing command of the list to `device`, then hands it back.
-    pub fn replay<D: NativeDevice>(&self, mut device: D, ctm: &Matrix) -> Result<D, Error> {
-        let target = create(&raw mut device)?;
-        self.run(&target, ctm, Rect::INF)?;
-        // SAFETY: `create` made it a `CDevice<D>`.
-        let missed = unsafe { (*target.dev.cast::<CDevice<D>>()).missed };
-        // It points at `device`.
-        drop(target);
-        if missed {
-            return Err(Error::InvalidArgument(
-                "a drawing command was missed".into(),
-            ));
-        }
-        Ok(device)
+    pub fn replay<D: NativeDevice>(&self, device: D, ctm: &Matrix) -> Result<D, Error> {
+        lend(device, |target| self.run(target, ctm, Rect::INF))
     }
+}
+
+impl Page {
+    /// Sends what the page draws to `device`, then hands it back. Unlike a
+    /// [`DisplayList`], this leaves out no text that is off the page or empty.
+    pub fn show_contents<D: NativeDevice>(&self, device: D) -> Result<D, Error> {
+        lend(device, |target| {
+            self.run_contents(target, &Matrix::IDENTITY)
+        })
+    }
+}
+
+fn lend<D: NativeDevice>(
+    mut device: D,
+    run: impl FnOnce(&Device) -> Result<(), Error>,
+) -> Result<D, Error> {
+    let target = create(&raw mut device)?;
+    run(&target)?;
+    // SAFETY: `create` made it a `CDevice<D>`.
+    let missed = unsafe { (*target.dev.cast::<CDevice<D>>()).missed };
+    // It points at `device`.
+    drop(target);
+    if missed {
+        return Err(Error::InvalidArgument(
+            "a drawing command was missed".into(),
+        ));
+    }
+    Ok(device)
 }
 
 /// `device` must outlive the answer, and only the answer may use it until then.

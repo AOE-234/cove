@@ -192,6 +192,7 @@ void fz_drop_key_storable(fz_context *ctx, const fz_key_storable *sc)
 	if (s == NULL)
 		return;
 
+	/* A key can replace a caller's reference without changing the total. */
 	fz_lock(ctx, FZ_LOCK_ALLOC);
 	assert(fz_count_refs(&s->storable.refs) != 0);
 	if (fz_count_refs(&s->storable.refs) > 0)
@@ -680,6 +681,8 @@ fz_remove_item(fz_context *ctx, fz_store_drop_fn *drop, void *key, const fz_stor
 				item->prev->next = item->next;
 			else
 				store->head = item->next;
+			/* Cove: what is not in the list yet has not been counted. */
+			(void)__atomic_sub_fetch(&store->size, item->size, __ATOMIC_RELAXED);
 		}
 		if (fz_count_refs(&item->val->refs) > 0)
 			(void)Memento_dropRef(item->val);

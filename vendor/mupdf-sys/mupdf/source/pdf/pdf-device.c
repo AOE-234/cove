@@ -22,6 +22,7 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
+#include "pdf-annot-imp.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -597,9 +598,12 @@ pdf_dev_text_span(fz_context *ctx, pdf_device *pdev, fz_text_span *span)
 		else if (enc == ENC_IDENTITY)
 			fz_append_printf(ctx, gs->buf, "%04x", it->gid);
 		else if (enc == ENC_UNICODE)
-			fz_append_printf(ctx, gs->buf, "%04x", it->ucs);
+			pdf_append_utf16(ctx, gs->buf, it->ucs);
 
-		if (it->gid != -1)
+		/* Cove: such a font names no widths, so a reader moves on by its full size after every letter. */
+		if (enc == ENC_UNICODE && span->wmode == 0)
+			trm = fz_pre_translate(trm, 1, 0);
+		else if (it->gid != -1)
 		{
 			adv = fz_advance_glyph(ctx, span->font, it->gid, span->wmode);
 			if (span->wmode == 0)

@@ -175,6 +175,11 @@ impl PdfDocument {
         Self::from_buffer(Buffer::from_bytes(bytes)?)
     }
 
+    /// Uses `bytes` where they are, without a copy.
+    pub fn from_static(bytes: &'static [u8]) -> Result<Self, Error> {
+        Self::from_buffer(Buffer::from_static(bytes)?)
+    }
+
     /// Read exactly one snapshot. Keep the buffer private so nobody can append
     /// to it and invalidate the stream's pointers while the PDF is open.
     pub fn from_reader(reader: impl Read, size: u64) -> Result<Self, Error> {
@@ -212,11 +217,17 @@ impl PdfDocument {
         }
     }
 
-    /// MuPDF believes the number in the file until it looks a page up, and
-    /// then corrects one that is too high. So look one up first.
     pub fn page_count(&self) -> Result<i32, Error> {
-        let _ = self.find_page(0);
         unsafe { ffi_try!(mupdf_document_page_count(context(), self.base())) }
+    }
+
+    /// Whether the document lists a group of pages in two places, so that a
+    /// page taken out of one place would go from the other too.
+    pub fn lists_pages_twice(&self) -> Result<bool, Error> {
+        // MuPDF finds this out while it counts.
+        self.page_count()?;
+        // SAFETY: the document lives as long as this reference to it.
+        Ok(unsafe { (*self.inner).page_group_twice } != 0)
     }
 
     /// Empty when the document does not say.
@@ -392,6 +403,11 @@ impl PdfDocument {
             .map(|inner| unsafe { PdfObject::from_raw(inner) })
     }
 
+    /// Reads the settings for which layers show again.
+    pub fn reload_layers(&mut self) {
+        unsafe { mupdf_pdf_reload_layers(context(), self.inner) }
+    }
+
     pub fn permissions(&self) -> Permission {
         let bits = unsafe { pdf_document_permissions(context(), self.inner) };
         // PDF sets reserved high bits in /P. Keep the known permission
@@ -514,5 +530,6 @@ impl Drop for PdfDocument {
     fn drop(&mut self) {
         // SAFETY: this reference is ours to drop.
         unsafe { pdf_drop_document(context(), self.inner) };
+        crate::system_font::give_back();
     }
 }

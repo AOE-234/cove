@@ -1338,7 +1338,8 @@ void pdf_encrypt_data(fz_context *ctx, pdf_crypt *crypt, int num, int gen, void 
 
 size_t pdf_encrypted_len(fz_context *ctx, pdf_crypt *crypt, int num, int gen, size_t len)
 {
-	if (crypt == NULL)
+	/* Cove: `pdf_encrypt_data` writes nothing for nothing. */
+	if (crypt == NULL || len == 0)
 		return len;
 
 	if (crypt->strf.method == PDF_CRYPT_AESV2 || crypt->strf.method == PDF_CRYPT_AESV3)

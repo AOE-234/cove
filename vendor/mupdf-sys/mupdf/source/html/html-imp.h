@@ -602,14 +602,9 @@ void fz_add_css_font_faces(fz_context *ctx, fz_html_font_set *set, fz_archive *d
 
 void fz_layout_html(fz_context *ctx, fz_html *html, float w, float h, float em);
 void fz_draw_html(fz_context *ctx, fz_device *dev, fz_matrix ctm, fz_html *html, int page);
-fz_outline *fz_load_html_outline(fz_context *ctx, fz_html *node);
 
-float fz_find_html_target(fz_context *ctx, fz_html *html, const char *id);
-fz_link *fz_load_html_links(fz_context *ctx, fz_html *html, int page, const char *base_uri);
 fz_html *fz_keep_html(fz_context *ctx, fz_html *html);
 void fz_drop_html(fz_context *ctx, fz_html *html);
-fz_bookmark fz_make_html_bookmark(fz_context *ctx, fz_html *html, int page);
-int fz_lookup_html_bookmark(fz_context *ctx, fz_html *html, fz_bookmark mark);
 void fz_debug_html(fz_context *ctx, fz_html_box *box);
 
 fz_html *fz_store_html(fz_context *ctx, fz_html *html, void *doc, int chapter);
@@ -620,15 +615,11 @@ void fz_restartable_layout_html(fz_context *ctx, fz_html_tree *tree, float start
 
 fz_html_flow *fz_html_split_flow(fz_context *ctx, fz_pool *pool, fz_html_flow *flow, size_t offset);
 
-fz_archive *fz_extract_html_from_mobi(fz_context *ctx, fz_buffer *mobi);
-
 fz_structure fz_html_tag_to_structure(const char *tag);
 
 fz_html *fz_parse_html(fz_context *ctx,
 	fz_html_font_set *set, fz_archive *dir, const char *base_uri, fz_buffer *buf, const char *user_css,
 	int try_xml, int try_html5, int patch_mobi);
-
-fz_buffer *fz_txt_buffer_to_html(fz_context *ctx, fz_buffer *in);
 
 /* The only styles valid on cols are:
  *

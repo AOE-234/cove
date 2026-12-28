@@ -4,7 +4,7 @@ use super::*;
 
 type Kind = Result<Option<FileKind>, String>;
 
-pub(super) fn or_by_name(kind: Kind, path: &Path) -> Kind {
+pub(in crate::app) fn or_by_name(kind: Kind, path: &Path) -> Kind {
     match kind {
         Ok(Some(_)) => kind,
         _ if !path.is_file() => kind,

@@ -299,6 +299,6 @@ fn button_down() -> bool {
     }
     #[cfg(not(headless))]
     {
-        prev::drag_preview_macos::left_button_down()
+        prev::ui::reading::left_mouse_button_down()
     }
 }

@@ -347,45 +347,32 @@ impl PdfWindow {
         (Task::none(), Some(self.queue_pending_insert(map, gap)))
     }
 
-    /// This whole document as a PDF with every edit accepted in it, for its
-    /// pages to be copied into another window. Typing is
-    /// committed first; the worker takes it before writing, and validates
-    /// the PDF it writes. The drop's pages never go into this document's
-    /// file; only its own committed typing is saved to it, by the usual
-    /// autosave, as when switching tabs.
-    #[expect(
-        clippy::type_complexity,
-        reason = "Return immediate UI work separately from the deferred PDF bytes"
-    )]
-    pub fn export_document(
-        &mut self,
-    ) -> (
-        Task<Message>,
-        Option<
-            std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, String>> + Send>>,
-        >,
-    ) {
-        if self.image_mode || self.page_commands_wait() {
+    /// Export a validated copy for another window. Commit typing before the
+    /// snapshot and let ordinary autosave persist those edits to the source.
+    pub fn export_document(&mut self) -> (Task<Message>, Option<crate::pdf::window::DocumentCopy>) {
+        if self.half_redacted() {
+            self.show_half_redacted();
             return (Task::none(), None);
         }
-        let commit = self.commit_typing();
-        let Some(viewer) = self.viewer() else {
-            return (commit, None);
-        };
-        let (send, bytes) = iced::futures::channel::oneshot::channel();
-        let receiver = viewer.handle.export(
-            prev_pdf::engine::ExportOptions::default(),
-            Box::new(move |written| {
-                let _ = send.send(written.to_vec());
-                Ok(())
-            }),
-        );
-        let ready = async move {
-            prev_pdf::worker::flatten(receiver.await)
-                .map_err(|error| crate::i18n::Describe::describe(&error))?;
-            bytes.await.map_err(|_| crate::fl!("pages-export-stopped"))
-        };
-        (commit, Some(Box::pin(ready)))
+        if self.image_mode || self.page_commands_wait() || self.viewer().is_none() {
+            return (Task::none(), None);
+        }
+        let (leave, copy) = self.leaving_copy(|handle| {
+            let (send, bytes) = iced::futures::channel::oneshot::channel();
+            let receiver = handle.export(
+                prev_pdf::engine::ExportOptions::default(),
+                Box::new(move |written| {
+                    let _ = send.send(written.to_vec());
+                    Ok(())
+                }),
+            );
+            Box::pin(async move {
+                prev_pdf::worker::flatten(receiver.await)
+                    .map_err(|error| crate::i18n::Describe::describe(&error))?;
+                bytes.await.map_err(|_| crate::fl!("pages-export-stopped"))
+            })
+        });
+        (leave, Some(copy))
     }
 
     /// Takes a drop at `x`, `y` in the window. With `to_panel` (Ctrl held),
@@ -429,9 +416,57 @@ impl PdfWindow {
         to_panel: bool,
         target: DropTarget,
     ) -> (Task<Message>, Vec<PathBuf>, bool) {
-        let target = if target == DropTarget::Default
-            && (self.canvas_drop_hover.is_some() || matches!(dropped, Dropped::Pages(_)))
-        {
+        let target = match target {
+            DropTarget::Default if self.canvas_drop_hover.is_some() => {
+                self.take_drop_target(x, y, to_panel)
+            }
+            DropTarget::Default
+                if !matches!(dropped, Dropped::Pages(_)) && self.drops_on_pages(x, y) =>
+            {
+                self.thumbnail_gap_for(y)
+                    .map_or(target, DropTarget::PagesGap)
+            }
+            target => target,
+        };
+        let place = self.drop_place(x, y);
+        self.drop_arrived(&place, dropped, action, to_panel, target)
+    }
+
+    /// Notes where a drop at `x`, `y` in the window goes, before its contents
+    /// are read. One beside the pages goes in the middle of what shows.
+    pub fn drop_place(&self, x: f32, y: f32) -> DropPlace {
+        let over = self.document_point(x, y);
+        let viewer = self.viewer();
+        DropPlace {
+            x,
+            y,
+            marks: self.markup_bar,
+            on_page: viewer
+                .zip(over)
+                .is_some_and(|(viewer, (x, y))| viewer.layout.hit(x, y).is_some()),
+            nearest: viewer.and_then(|viewer| {
+                let (page, point) = match over {
+                    Some((x, y)) => viewer.layout.hit_nearest(x, y)?,
+                    None => viewer.middle_shown()?,
+                };
+                Some(ImageDrop::on(viewer, page, point))
+            }),
+        }
+    }
+
+    /// Takes what was let go at `place` now that it has been read. Marks go
+    /// on the page they were dropped on. Where that page or gap can no longer
+    /// be told, nothing changes and a notice says so.
+    pub fn drop_arrived(
+        &mut self,
+        place: &DropPlace,
+        dropped: Dropped,
+        action: Action,
+        to_panel: bool,
+        target: DropTarget,
+    ) -> (Task<Message>, Vec<PathBuf>, bool) {
+        let &DropPlace { x, y, .. } = place;
+        let target = if target == DropTarget::Default && matches!(dropped, Dropped::Pages(_)) {
             self.take_drop_target(x, y, to_panel)
         } else {
             target
@@ -466,9 +501,6 @@ impl PdfWindow {
         let explicit_open_tab = target == DropTarget::OpenInNewTab;
         let on_pages_gap = match target {
             DropTarget::PagesGap(gap) if !self.image_mode => Some(gap),
-            DropTarget::Default if self.drops_on_pages(x, y) && !self.image_mode => {
-                self.thumbnail_gap(y)
-            }
             _ => None,
         };
         let on_pages = on_pages_gap.is_some();
@@ -488,8 +520,21 @@ impl PdfWindow {
         } else {
             self.viewer().map(|viewer| viewer.page_count())
         };
-        let at = self.document_point(x, y);
+        // The end stays the end however the pages change, but a gap is a number.
+        let gap_holds = place.nearest.as_ref().is_some_and(|nearest| {
+            self.viewer().is_some_and(|viewer| {
+                if on_pages {
+                    nearest.order.still_in(viewer)
+                } else {
+                    nearest.order.same_viewer(viewer)
+                }
+            })
+        });
         match dropped {
+            Dropped::Pages(_) | Dropped::Image(_) | Dropped::Files(_) if to_pages && !gap_holds => {
+                self.notice = Some(crate::fl!("pages-insert-cancelled"));
+                (Task::none(), Vec::new(), false)
+            }
             Dropped::Pages(_) if !self.image_mode && self.page_commands_wait() => {
                 self.notice = Some(crate::fl!("pages-insert-busy"));
                 (Task::none(), Vec::new(), false)
@@ -521,10 +566,11 @@ impl PdfWindow {
                     );
                 }
                 let task = viewer.insert_document(gap, bytes);
+                let sent = viewer.page_change_pending();
                 (
                     Task::batch([commit, self.viewer_task(task)]),
                     Vec::new(),
-                    true,
+                    sent,
                 )
             }
             Dropped::Pages(_) => {
@@ -540,86 +586,75 @@ impl PdfWindow {
                 let insert = self.insert_images_at(vec![image], gap);
                 (Task::batch([commit, insert]), Vec::new(), true)
             }
-            Dropped::Image(image) if self.markup_bar => (
-                self.viewer_update(PdfMessage::Editing(EditMessage::PasteImage(
-                    Arc::new(image),
-                    at,
-                ))),
-                Vec::new(),
-                true,
-            ),
+            Dropped::Image(image) if place.marks => {
+                let Some(at) = self.landing(place.nearest.as_ref()) else {
+                    return (Task::none(), Vec::new(), false);
+                };
+                (
+                    self.viewer_update(PdfMessage::Editing(EditMessage::PasteImage(
+                        Arc::new(image),
+                        Some(at),
+                    ))),
+                    Vec::new(),
+                    true,
+                )
+            }
             Dropped::Image(_) => (Task::none(), Vec::new(), false),
-            Dropped::Text(text) => (
-                self.viewer_update(PdfMessage::Editing(EditMessage::PasteText(text, at))),
-                Vec::new(),
-                true,
-            ),
+            Dropped::Text(text) => {
+                let Some(at) = self.landing(place.nearest.as_ref()) else {
+                    return (Task::none(), Vec::new(), false);
+                };
+                (
+                    self.viewer_update(PdfMessage::Editing(EditMessage::PasteText(text, Some(at)))),
+                    Vec::new(),
+                    true,
+                )
+            }
             // PDFs and images go in among the pages; other files open as
             // usual.
             Dropped::Files(paths) if to_pages => {
-                let (pages, others): (Vec<_>, Vec<_>) =
-                    paths.into_iter().partition(|path| becomes_pages(path));
-                if pages.is_empty() {
-                    return (Task::none(), others, true);
-                }
-                if self.page_commands_wait() {
-                    self.notice = Some(crate::fl!("pages-insert-busy"));
-                    return (Task::none(), others, false);
-                }
-                let commit = self.commit_typing();
-                let insert = self.insert_files_at(pages, gap);
-                (Task::batch([commit, insert]), others, true)
+                let busy = self.page_commands_wait();
+                let commit = if busy {
+                    Task::none()
+                } else {
+                    self.commit_typing()
+                };
+                let insert = self.insert_dropped(paths, gap);
+                (Task::batch([commit, insert]), Vec::new(), !busy)
             }
             // A photo dropped on the canvas is an edit only during markup
             // (and never when the user explicitly chose Open in New Tab).
             Dropped::Files(paths) if !explicit_open_tab && self.markup_bar && paths.len() == 1 => {
-                let Some(target) = at.and_then(|(x, y)| {
-                    let viewer = self.viewer()?;
-                    let (page, point) = viewer.layout.hit(x, y)?;
-                    Some(ImageDrop {
-                        order: PageOrder::of(viewer),
-                        page,
-                        point,
-                    })
-                }) else {
+                let Some(target) = place.nearest.clone().filter(|_| place.on_page) else {
                     return (Task::none(), paths, true);
                 };
-                let path = paths[0].clone();
-                let Ok(Some(crate::filetype::FileKind::Image(format))) =
-                    crate::filetype::detect_path(&path)
-                else {
-                    return (Task::none(), paths, true);
+                let read = move || match crate::filetype::detect_path(&paths[0]) {
+                    Ok(Some(crate::filetype::FileKind::Image(format))) => {
+                        Ok(std::fs::read(&paths[0])
+                            .ok()
+                            .and_then(|bytes| crate::paste::decode(&bytes, format)))
+                    }
+                    _ => Err(paths),
                 };
                 (
                     Task::perform(
-                        spawn(move || {
-                            std::fs::read(&path)
-                                .ok()
-                                .and_then(|bytes| crate::paste::decode(&bytes, format))
-                        }),
-                        move |result| Message::DroppedImage(result.ok().flatten(), target.clone()),
+                        async move { spawn(read).await.unwrap_or(Ok(None)) },
+                        move |read| match read {
+                            Ok(image) => Message::DroppedImage(image, target),
+                            Err(files) => Message::OpenDropped(files, target.into_arrival()),
+                        },
                     ),
                     Vec::new(),
                     true,
                 )
             }
             Dropped::Files(paths) => (Task::none(), paths, true),
-            Dropped::Nothing => (Task::none(), Vec::new(), false),
+            Dropped::Nothing => {
+                self.notice = Some(crate::fl!("drag-image-unsupported"));
+                (Task::none(), Vec::new(), false)
+            }
         }
     }
-}
-
-/// Whether a file dropped among the pages goes in as pages: a PDF, or an
-/// image as a page of its own.
-fn becomes_pages(path: &std::path::Path) -> bool {
-    matches!(
-        crate::filetype::detect_path(path),
-        Ok(Some(
-            crate::filetype::FileKind::Pdf
-                | crate::filetype::FileKind::Image(_)
-                | crate::filetype::FileKind::Svg
-        ))
-    )
 }
 
 fn dropped_files(dropped: Dropped) -> Vec<PathBuf> {

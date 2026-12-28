@@ -212,6 +212,7 @@ thread_local! {
         const { RefCell::new(None) };
     static LAST_LEFT_PRESS: Cell<Option<(isize, u64, isize)>> = const { Cell::new(None) };
     static LEFT_PRESS_SEQ: Cell<u64> = const { Cell::new(0) };
+    static FIRST_MOUSE: Cell<Option<isize>> = const { Cell::new(None) };
 }
 
 pub(crate) fn set_title_bar_drag_plan(plan: crate::platform::macos::TitleBarDragPlan) {
@@ -874,6 +875,8 @@ declare_class!(
             // The activation click may arrive before windowDidBecomeKey.
             // Preserve native Command-drag without raising a background window.
             let window = self.window();
+            let first = FIRST_MOUSE.take() == Some(unsafe { event.eventNumber() });
+            crate::platform::scroll_touch::set_press_raised_window(first || !window.isKeyWindow());
             if unsafe { window.attachedSheet() }.is_none() {
                 if !window.isKeyWindow() && !event_mods(event).state().super_key() {
                     window.makeKeyAndOrderFront(None);
@@ -1203,8 +1206,13 @@ declare_class!(
         }
 
         #[method(acceptsFirstMouse:)]
-        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+        fn accepts_first_mouse(&self, event: Option<&NSEvent>) -> bool {
             trace_scope!("acceptsFirstMouse:");
+            // AppKit asks before it brings the window forward, and the press
+            // can come after that.
+            if !(self.window().isKeyWindow() && self.app_active()) {
+                FIRST_MOUSE.set(event.map(|event| unsafe { event.eventNumber() }));
+            }
             self.ivars().accepts_first_mouse
         }
     }

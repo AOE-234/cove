@@ -281,6 +281,8 @@ enum {
 	FZ_LOCK_ALLOC = 0,
 	FZ_LOCK_FREETYPE,
 	FZ_LOCK_GLYPHCACHE,
+	FZ_LOCK_JPX, /* Cove: OpenJPEG's own. It shared FreeType's, and text waited for pictures. */
+	FZ_LOCK_LINK, /* Cove: held while a color conversion is worked out, which others wait for. */
 	FZ_LOCK_DECODE, /* Cove: eight, shared out among pictures by address. */
 	FZ_LOCK_MAX = FZ_LOCK_DECODE + 8
 };
@@ -734,6 +736,12 @@ void *fz_calloc_no_throw(fz_context *ctx, size_t count, size_t size);
 void *fz_realloc_no_throw(fz_context *ctx, void *p, size_t size);
 
 /**
+	Cove: fz_realloc for a buffer that holds a whole file, which may be
+	larger than any block that a file may ask for.
+*/
+void *fz_realloc_whole_file(fz_context *ctx, void *p, size_t size);
+
+/**
 	fz_malloc equivalent, except that the block is guaranteed aligned.
 	Block must be freed later using fz_free_aligned.
 */
@@ -750,7 +758,7 @@ void fz_free_aligned(fz_context *ctx, void *p);
 char *fz_strdup(fz_context *ctx, const char *s);
 
 /**
-	Fill block with len bytes of pseudo-randomness.
+	Fill block with len random bytes from macOS. Throws if it gives none.
 */
 void fz_memrnd(fz_context *ctx, uint8_t *block, int len);
 
@@ -876,13 +884,16 @@ struct fz_context
 
 	/* unshared contexts */
 	fz_aa_context aa;
-	uint16_t seed48[7];
 #if FZ_ENABLE_ICC
 	int icc_enabled;
 	int cove_display; /* Only while replaying a page for the viewer. */
+	int cove_share_images; /* Only while drawing one strip of a page among others. */
+	struct fz_cove_target *cove_target; /* Only while recording a page for one size, see cove.h. */
+	int cove_only_drawing; /* The same, also inside the letters of Type 3 fonts: nobody will ask for the text. */
 #endif
 	int throw_on_repair;
 	fz_recent_glyphs *recent_glyphs; /* Cove: made when first needed. */
+	struct fz_letter_pen *letter_pen; /* Cove: the same, see font.c. */
 
 	/* TODO: should these be unshared? */
 	fz_document_handler_context *handler;

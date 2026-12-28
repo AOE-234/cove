@@ -67,6 +67,7 @@ impl ImageWindow {
             selecting: false,
             cropping: false,
             chrome: chrome::State::default(),
+            ask_destination: Default::default(),
             selection: None,
             color: ColorAdjust::default(),
             size_input: (String::new(), String::new()),
@@ -75,6 +76,7 @@ impl ImageWindow {
             pending_export: None,
             export_choice: None,
             close_prompt: false,
+            late_asked: None,
             closing: false,
             saves_running: Vec::new(),
             pending_edits: Vec::new(),
@@ -83,7 +85,7 @@ impl ImageWindow {
             save_failed_notice: None,
             flushing: false,
             unsaved_prompt: false,
-            discarded: false,
+            discarded: Vec::new(),
             sidebar_press: None,
             drag_started: false,
             pointer_over_sidebar: false,
@@ -107,9 +109,13 @@ impl ImageWindow {
             split_pane: None,
             split_bounds: std::cell::Cell::default(),
             live_reload_generation: 0,
-            live_reload_in_flight: false,
+            live_reload_in_flight: None,
+            live_reload_refused: None,
             export_picker_open: 0,
             exports_running: 0,
+            arrivals: Default::default(),
+            copies: Default::default(),
+            closes_without: false,
             select_after_save: None,
         };
         let task = window.load_next();
@@ -163,11 +169,7 @@ impl ImageWindow {
         if self.reading.split_options && !from_split {
             return true;
         }
-        self.unsaved_prompt
-            || self.close_prompt
-            || self.export_dialog_open()
-            || self.pending_export.is_some()
-            || self.export_picker_open > 0
+        self.sheet_open()
             || (self.overflow
                 && !(from_split
                     && self.reading.open_panel()
@@ -175,7 +177,6 @@ impl ImageWindow {
             || self.laser.options_open
             || self.chrome.name.is_some()
             || self.chrome.rename_target.is_some()
-            || self.reverting()
             || self.chrome.context.is_some()
             || self.chrome.filmstrip_context.is_some()
             || self
@@ -200,14 +201,9 @@ impl ImageWindow {
             || self.has_unsaved_metadata()
             || self.metadata_running > 0
             || self.cropping
-            || self.export_dialog_open()
-            || self.export_picker_open > 0
             || self.exports_running > 0
-            || self.pending_export.is_some()
             || self.chrome.name.is_some()
-            || self.reverting()
-            || self.close_prompt
-            || self.unsaved_prompt
+            || self.sheet_open()
         {
             return false;
         }
@@ -222,25 +218,43 @@ impl ImageWindow {
 
     pub fn watched_file(&self) -> Option<(PathBuf, Option<prev_store::atomic::FileIdentity>)> {
         let item = self.items.get(self.current)?;
-        Some((item.path.clone(), item.known_revision.as_ref()?.snapshot()))
+        let known = item.known_revision.as_ref()?.snapshot()?;
+        let revision = self
+            .live_reload_refused
+            .as_ref()
+            .filter(|(index, _)| *index == self.current)
+            .map_or(known, |(_, revision)| revision.clone());
+        Some((item.path.clone(), Some(revision)))
     }
 
     pub(super) fn check_disk_change(&mut self) -> Task<Message> {
-        if self.live_reload_in_flight || !self.can_live_reload_current() {
+        if self.live_reload_in_flight.is_some() || !self.can_live_reload_current() {
             return Task::none();
         }
         let index = self.current;
         let item = &self.items[index];
-        let changed = item
+        let Some(known) = item
             .known_revision
             .as_ref()
-            .is_some_and(|rev| !rev.matches(&item.path));
-        if !changed || !item.path.is_file() {
+            .and_then(editor::Revision::snapshot)
+        else {
+            return Task::none();
+        };
+        let Ok(revision) = prev_store::atomic::FileIdentity::of_path(&item.path) else {
+            return Task::none();
+        };
+        if revision == known
+            || self
+                .live_reload_refused
+                .as_ref()
+                .is_some_and(|(i, stamp)| *i == index && *stamp == revision)
+            || !item.path.is_file()
+        {
             return Task::none();
         }
         self.live_reload_generation = self.live_reload_generation.wrapping_add(1).max(1);
         let generation = self.live_reload_generation;
-        self.live_reload_in_flight = true;
+        self.live_reload_in_flight = Some(revision);
         let (path, source) = (item.path.clone(), item.source);
         Task::perform(spawn(move || load(&path, source)), move |result| {
             Message::LiveReloaded(
@@ -260,13 +274,15 @@ impl ImageWindow {
         if generation != self.live_reload_generation {
             return Task::none();
         }
-        self.live_reload_in_flight = false;
+        let attempted = self.live_reload_in_flight.take();
         if index != self.current || !self.can_live_reload_current() {
             return Task::none();
         }
         let Ok(mut image) = result else {
+            self.live_reload_refused = attempted.map(|stamp| (index, stamp));
             return Task::none();
         };
+        self.live_reload_refused = None;
         let Some(item) = self.items.get_mut(index) else {
             return Task::none();
         };
@@ -288,6 +304,7 @@ impl ImageWindow {
         let reduced = queue_reduced(index, load_id, &mut shown, copy);
         item.state = ItemState::Loaded(shown);
         item.early = None;
+        self.refresh_size_input();
         self.frame = 0;
         self.next_frame = None;
         Task::batch([
@@ -371,6 +388,13 @@ impl ImageWindow {
         let item = &mut self.items[index];
         item.state = state;
         item.early = None;
+        if index == self.current {
+            self.refresh_size_input();
+            let replaced = self.file_on_disk() == OnDisk::Changed;
+            if let Some(choice) = &mut self.export_choice {
+                choice.replaced = replaced;
+            }
+        }
         let mut pending_tasks = Vec::new();
         if has_pending_edit {
             let mut queued = Vec::new();
@@ -408,6 +432,7 @@ impl ImageWindow {
                     pending_tasks.push(self.carry_tool(tool));
                 }
             }
+            pending_tasks.push(self.refresh_inspector());
             self.restart_animation()
         } else {
             Task::none()
@@ -430,18 +455,11 @@ impl ImageWindow {
         let Some(siblings) = siblings else {
             return Task::none();
         };
-        let current_path = self.items[self.current].path.clone();
-        let current_pos = siblings
-            .iter()
-            .position(|(p, _)| *p == current_path)
-            .or_else(|| {
-                let canon = std::fs::canonicalize(&current_path).ok()?;
-                siblings
-                    .iter()
-                    .position(|(p, _)| std::fs::canonicalize(p).ok().as_ref() == Some(&canon))
-            });
-        let Some(current_pos) = current_pos else {
-            return Task::none();
+        // The list always names the photo it was made for. This one has been
+        // renamed since: the folder is read again.
+        let current_path = &self.items[self.current].path;
+        let Some(current_pos) = siblings.iter().position(|(p, _)| p == current_path) else {
+            return self.discover_folder();
         };
         let mut new_order = Vec::with_capacity(siblings.len());
         for (pos, (path, source)) in siblings.into_iter().enumerate() {
@@ -539,48 +557,5 @@ impl ImageWindow {
                 index, load, generation, level, None,
             )),
         }
-    }
-}
-
-#[cfg(test)]
-mod export_block_tests {
-    use super::*;
-
-    #[test]
-    fn cancelling_export_stops_blocking_title_bar_split_and_shortcuts() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("photo.png");
-        image::RgbaImage::from_pixel(16, 16, image::Rgba([20, 40, 60, 255]))
-            .save(&path)
-            .unwrap();
-        let source = Source::Raster(prev_image::ImageFormat::Png);
-        let (mut win, _) = ImageWindow::open(vec![(path.clone(), source)]);
-        let _ = win.update(Message::Loaded(0, win.items[0].load, load(&path, source)));
-
-        assert!(!win.blocks_title_bar_drag());
-        assert!(!win.blocks_split_command(false));
-        assert!(!win.blocks_shortcut_input());
-
-        let _ = win.update(Message::Export);
-        assert!(win.blocks_title_bar_drag());
-        assert!(win.blocks_split_command(false));
-        assert!(win.blocks_shortcut_input());
-
-        let _ = win.update(Message::ExportCancel);
-        assert!(!win.blocks_title_bar_drag());
-        assert!(!win.blocks_split_command(false));
-        assert!(!win.blocks_shortcut_input());
-
-        let _ = win.update(Message::Export);
-        let _ = win.update(Message::ExportChoose);
-        assert!(win.blocks_title_bar_drag());
-        assert!(win.blocks_split_command(false));
-        assert!(win.blocks_shortcut_input());
-
-        let load_id = win.items[0].load;
-        let _ = win.update(Message::ExportTargetFor(0, load_id, Ok(None)));
-        assert!(!win.blocks_title_bar_drag());
-        assert!(!win.blocks_split_command(false));
-        assert!(!win.blocks_shortcut_input());
     }
 }

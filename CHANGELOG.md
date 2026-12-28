@@ -2,6 +2,65 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 1.0.1 (2026-12-28)
+
+If you have 1.0.0 (or 0.14.24–0.14.31), Cove downloads this update for you.
+
+### In brief
+
+Cove 1.0.1 closes security faults when opening PDFs and strengthens redaction, password exports, clean copies, and page deletion. It also fixes forms filled in side by side in Split View, waits for recent edits before closing or exporting, and improves notes and photos.
+
+**What you should do if you used Cove 1.0.0 (or earlier):**
+- **Password-protected PDFs exported in Cove:** Export them again from the original with a password in Cove 1.0.1 and replace the old files (re-saving does not help, and sent copies stay weak, though passwords were never given away). Files locked by other apps are not affected.
+- **Redacted PDFs you shared or kept:** Redact them again from the original and replace or re-share the old copies, because earlier versions could leave markup, form answers, screen-reader text, off-screen pages, or letters beside a mark.
+- **Any chosen pages taken from a private PDF:** If you exported, dragged, copied, or moved one or more pages from a PDF with private pages, make the copy again from the original and replace or re-share it; earlier versions could carry unseen images from other pages (exporting pages as pictures was not affected).
+- **PDFs where you deleted private pages:** Delete those pages again from the original and replace or re-share the copy, because in some PDFs pictures from deleted pages could remain in the file (opening and saving in 1.0.1 does not clean an old copy).
+- **Clean copies you shared or kept:** Make them again from the original, because earlier versions could still hold words from a removed note where nobody sees them.
+- **Flattened copies:** Compare earlier copies with the original and export again if any picture, word, or answer is missing or wrong, or if hidden notes appeared.
+- **Forms filled in or graded side by side in Split View:** Check those fields for missing or wrong entries.
+
+### Grading and forms
+
+- **Click once to fill in text fields and drop-downs in Split View.** Clicking a text field or drop-down menu in the other half of Split View now opens it right away instead of only switching sides, where typing was ignored and Tab could overwrite another field without warning.
+- **Symbols and international names show up in form answers.** Fields and drop-downs now display ✓, ≤, α × β, CO₂, Ł, and Chinese or Japanese names; fill in any earlier field that still looks blank. If a redacted field shares its answer with other fields, those fields turn blank too while staying editable.
+- **Flattened copies keep page content and match the answers Cove shows.** Export Flattened Copy keeps the page's own pictures and words in rare PDFs, matches the form answers Cove shows, and keeps hidden layers hidden. For that missing-content bug, other exports and your original file were not affected.
+- **Your tools, Undo, and Space stay where you are working.** Closing dialogs or switching tabs no longer leaves Hand stuck on, and Command with a number no longer leaves Cove ignoring marks or typing. While typing in Find, page numbers, file names, photo details, or the Assistant, Undo (`⌘Z`) leaves your document alone until you click it, and Space only types in text fields.
+
+### PDFs
+
+- **Page commands act on the page in front of you.** Returning to a tab left on a later page no longer runs Rotate or Delete on that hidden page while showing page 1. Separately, in rare PDFs with wrong internal page counts, page changes now act on the page shown. Check any PDFs where you rotated or deleted pages.
+- **Deleted pages and clean copies leave less behind.** When you save after deleting a page, Cove now cleans out the page's own pictures, form answers, and hidden screen-reader text (anything shared with another page, some special form copies, bookmark titles, and earlier versions on your Mac can still remain). Undo brings the page back while the PDF is open; after closing, use File > Revert To. Export Clean Copy now removes hidden words from stripped notes too.
+- **Password-protected PDFs keep every page intact.** Saving markup keeps page text intact; if an earlier save looks blank, choose File > Revert To and pick the version from before that save (later markup is lost). Rare password-protected PDFs that opened blank now open and save normally; if you saved one earlier, use your original copy.
+- **Edits to damaged PDFs are no longer lost quietly.** Cove keeps your changes in slightly damaged PDFs, or tells you it cannot save while keeping your work open. Open and check any damaged PDF you marked up before.
+- **Dragged, pasted, and exported pages go where you expect.** Dragging pages from one Cove window to another copies them unless you hold `⌘` or Shift when you drop, `⌘V` pastes pages only while they are the last thing you copied, and pasted or dropped files land on your chosen page in order. Exporting chosen pages writes only the pages you picked or cancels if they were deleted; check any chosen-page exports made while adding pages.
+- **Choose what to do when you paste files from Finder.** Copy one or more files in Finder and press ⌘V in Cove to get a menu of choices: open them in tabs, windows, or Split View, add them to the open PDF, combine them into a new PDF, or paste a single picture onto the current page or photo.
+
+### Notes
+
+- **More of your Markdown and HTML shows accurately.** Numbered checklists show checkboxes, HTML struck-out words, boxes, pictures, and list marks appear, and three-hyphen dividers no longer hide text (your words stayed in the file). Superscripts, subscripts, formulas, and diagrams read more accurately, and many unsupported ones show their source text with the reason. Click the top line for hidden document information; web pictures are never downloaded.
+- **Printing and exporting notes wait for local pictures and tables.** Printing and exporting wait for local pictures, diagrams, and tables to finish and warn if any picture cannot be shown; the export window also warns if a very long note must be scaled down.
+- **Your typing stays safe when a file changes or closes.** Typing is kept during outside-change prompts, canceling a multi-note close still asks about every unsaved note next time, and unsavable notes offer a recovery copy.
+
+### Photos
+
+- **Your photo's details and Photoshop layers stay safe.** Edited photos keep their color profile, date, camera, and long captions (including PNG notes), or ask you to export a copy instead of overwriting your original. Photoshop-layered TIFFs stay untouched unless exported as a copy, and unreadable details warn they may include a location instead of saying there is none.
+- **One unsavable photo no longer costs others their edits.** Cove saves other open photos first, names the failing photo, and drops only its edits on Close Without Saving. You can no longer type descriptions or keywords for unsupported formats such as HEIC and TIFF.
+- **More drawings and photos open properly.** Many undamaged SVGs (such as Matplotlib charts), more TIFFs, and some animated WebPs that showed the wrong frame now open and display properly, and a damaged picture inside a PDF no longer hides the rest of its page.
+
+### Safety
+
+- **Safer when opening PDFs, drawings, and photos.** With a damaged or purposely harmful PDF, earlier versions of Cove could close unexpectedly, freeze, exhaust your Mac's memory, or corrupt Cove's memory; damaged drawings or photos could also close Cove, freeze it, or exhaust memory. No one has reported this happening, and installing Cove 1.0.1 soon is recommended.
+- **Redaction cleans more and checks the saved file.** New redactions remove touched markup, links, form fields, replies, hidden images, and screen-reader text (drawings on the page itself only when completely covered), no longer leave leftover letters beside the mark, preserve nearby pictures in most PDFs, and check the saved file before replacing your original. Apply Redactions runs only when every chosen page is ready; otherwise Cove tells you, changes nothing, and lets you try again. If redacting stops partway, Cove saves earlier edits first and prevents saving over your original so you can close and reopen it (a copy exported from that window may still hold words you meant to remove).
+- **What to keep in mind when redacting.** In long PDFs with many drawings, redact fewer pages at a time. In some PDFs, other text can still shift or change its look, and in rare PDFs a picture your mark touches can look different outside the mark, so look over each page afterward. Bookmark titles, the document's title, subject, and keywords, links outside your marks, and form fields outside your marks that do not share a redacted answer stay as they are, so check those yourself. Hidden names of places that links jump to and, in rare PDFs, a hidden page description or table summary remain in the file although you cannot see them. Words that are part of a repeating background pattern (such as a tiled watermark) can also remain in the file even when a mark covers all of them, though you no longer see them. For a very private page, export it as a picture and share the picture.
+- **Closing, printing, and exporting wait for your work.** Closing a window waits for running exports, renames, and anything still being added, asking before continuing if an added item takes long or keeping the window open with a notice for a long export or rename. Printing and exporting wait for anything still being added and ask if it takes long, a photo asks you to try again in a moment, and Combine Files stops with an error until the item arrives. Cove is also better at reopening after an automatic update.
+
+### Speed
+
+- **Less waiting when searching PDFs and typing in notes.** Repeat PDF searches rescan only changed pages, blank scans are checked once, and rapid typing in Markdown Split updates the preview smoothly.
+- **Smoother scrolling and lighter sharpening.** Background tabs stop drawing pages ahead until shown, drops and renames run in the background, and Sharpen does less work for the same image while keeping the Loupe and copied areas sharp.
+
+Cove 1.0.1 also includes many smaller repairs in menus, windows, large files, signatures, Assistant notices, and shortcuts.
+
 ## 1.0.0 (2026-12-26)
 
 If you have 0.14.31 (or 0.14.24–0.14.30), Cove downloads this update for you.

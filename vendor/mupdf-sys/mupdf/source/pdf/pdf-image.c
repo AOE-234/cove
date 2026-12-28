@@ -37,6 +37,22 @@ multiply_size(fz_context *ctx, size_t a, size_t b)
 	return a * b;
 }
 
+/* Cove: the bits of a value where the picture does not say. A fax and a JBIG2
+ * picture are black and white. */
+int
+pdf_cove_default_depth(fz_context *ctx, pdf_obj *dict)
+{
+	pdf_obj *filter = pdf_dict_geta(ctx, dict, PDF_NAME(Filter), PDF_NAME(F));
+
+	if (pdf_is_array(ctx, filter))
+		filter = pdf_array_get(ctx, filter, pdf_array_len(ctx, filter) - 1);
+	if (pdf_name_eq(ctx, filter, PDF_NAME(CCITTFaxDecode)) ||
+		pdf_name_eq(ctx, filter, PDF_NAME(CCF)) ||
+		pdf_name_eq(ctx, filter, PDF_NAME(JBIG2Decode)))
+		return 1;
+	return 8;
+}
+
 static fz_image *
 pdf_load_image_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, pdf_obj *dict, fz_stream *cstm, int forcemask)
 {
@@ -72,7 +88,7 @@ pdf_load_image_imp(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, 
 	h = pdf_to_int(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(Height), PDF_NAME(H)));
 	bpc = pdf_to_int(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(BitsPerComponent), PDF_NAME(BPC)));
 	if (bpc == 0)
-		bpc = 8;
+		bpc = pdf_cove_default_depth(ctx, dict);
 	imagemask = pdf_to_bool(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(ImageMask), PDF_NAME(IM)));
 	interpolate = pdf_to_bool(ctx, pdf_dict_geta(ctx, dict, PDF_NAME(Interpolate), PDF_NAME(I)));
 	intent = pdf_dict_get(ctx, dict, PDF_NAME(Intent));
@@ -257,7 +273,7 @@ pdf_load_jpx_as_compressed_image_mask(fz_context *ctx, pdf_document *doc, pdf_ob
 	buf = pdf_load_image_stream(ctx, doc, pdf_to_num(ctx, dict), &params, NULL, 0);
 	fz_try(ctx)
 	{
-		img = fz_new_jpx_image_from_buffer(ctx, buf, fz_device_gray(ctx));
+		img = fz_new_jpx_image_from_buffer(ctx, buf, params.stored, fz_device_gray(ctx));
 	}
 	fz_always(ctx)
 	{
@@ -282,20 +298,21 @@ pdf_load_jpx_as_compressed_image(fz_context *ctx, pdf_document *doc, pdf_obj *di
 	fz_image *mask = NULL;
 	fz_colorspace *cs = NULL;
 	pdf_obj *obj;
+	fz_compression_params params;
 	int i, n;
 
 	fz_var(buf);
 	fz_var(img);
 	fz_var(cs);
 
-	buf = pdf_load_stream(ctx, dict);
+	buf = pdf_load_image_stream(ctx, doc, pdf_to_num(ctx, dict), &params, NULL, 0);
 	fz_try(ctx)
 	{
 		obj = pdf_dict_geta(ctx, dict, PDF_NAME(ColorSpace), PDF_NAME(CS));
 		if (obj)
 			cs = pdf_load_colorspace(ctx, obj);
 
-		img = fz_new_jpx_image_from_buffer(ctx, buf, cs);
+		img = fz_new_jpx_image_from_buffer(ctx, buf, params.stored, cs);
 		n = img->colorspace ? img->colorspace->n : 1;
 
 		obj = pdf_dict_geta(ctx, dict, PDF_NAME(Decode), PDF_NAME(D));

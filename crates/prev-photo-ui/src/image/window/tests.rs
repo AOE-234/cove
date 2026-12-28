@@ -38,6 +38,34 @@ pub(super) fn open_loaded(entries: Vec<(PathBuf, Source)>) -> ImageWindow {
 }
 
 #[test]
+fn the_photo_chosen_does_not_wait_for_one_read_ahead() {
+    let dir = tempfile::tempdir().unwrap();
+    let entries = (0..6)
+        .map(|n| (write_png(&dir, &format!("{n}.png"), 8, 8, [9; 4]), PNG))
+        .collect();
+    let (mut win, _) = ImageWindow::open(entries);
+    load_item(&mut win, 0);
+    for item in &mut win.items[1..] {
+        item.state = ItemState::Waiting;
+    }
+    win.items[1].state = ItemState::Loading;
+    let loading = |win: &ImageWindow| -> Vec<usize> {
+        (0..win.items.len())
+            .filter(|&index| matches!(win.items[index].state, ItemState::Loading))
+            .collect()
+    };
+    let _ = win.load_next();
+    assert_eq!(loading(&win), [1]);
+    let _ = win.update(Message::Select(4));
+    assert_eq!(loading(&win), [1, 4]);
+    // Going on quickly never starts a third.
+    let _ = win.update(Message::Select(3));
+    assert_eq!(loading(&win), [1, 4]);
+    load_item(&mut win, 4);
+    assert_eq!(loading(&win), [1, 3]);
+}
+
+#[test]
 fn words_camera_values() {
     assert_eq!(meta_label(Label::ExposureTime), "Exposure time");
     assert_eq!(meta_value(&Value::Seconds("1/200".into())), "1/200 s");
@@ -136,6 +164,9 @@ fn next_and_previous_fit_the_destination_after_zooming_and_scrolling() {
     }
 }
 
+#[path = "covered_tests.rs"]
+mod covered_tests;
+
 #[test]
 fn photo_trash_respects_safety_guards() {
     let dir = tempfile::tempdir().unwrap();
@@ -215,8 +246,7 @@ fn photo_trash_respects_safety_guards() {
     let _ = win.update(Message::TrashCurrent);
     assert!(p2.exists(), "replaced file must never be trashed");
 
-    // 5. Re-decode verified clean file -> Trash moves ONLY this exact file safely,
-    // and cleanup deletes ONLY the exact URL returned by NSFileManager.
+    // The test Trash receives only the rechecked file.
     {
         load_item(&mut win, 1);
         assert!(win.item_matches_clean_disk_file(1));
@@ -228,7 +258,7 @@ fn photo_trash_respects_safety_guards() {
         let exact_trashed = win
             .last_trashed_path
             .take()
-            .expect("macOS trashItemAtURL must return the exact trashed URL");
+            .expect("the test Trash must return the moved file");
         assert!(exact_trashed.exists(), "file must exist in Trash");
         std::fs::remove_file(&exact_trashed).unwrap();
     }
@@ -328,7 +358,7 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
     std::fs::rename(&replacement, &png_path).unwrap();
     assert!(win.can_live_reload_current());
     let reload_task = win.update(Message::FileChangedOnDisk);
-    assert!(win.live_reload_in_flight);
+    assert!(win.live_reload_in_flight.is_some());
     drop(reload_task);
     let previous_load = win.items[0].load;
     let old_handle = Handle::from_rgba(1, 1, vec![0; 4]);
@@ -346,7 +376,7 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
         win.live_reload_generation,
         reloaded,
     ));
-    assert!(!win.live_reload_in_flight);
+    assert!(win.live_reload_in_flight.is_none());
     assert_eq!(win.items[0].size, Some((64, 40)));
     assert!(
         win.last_shown.is_none()
@@ -438,7 +468,7 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
     assert!(!svg_win.item_matches_clean_disk_file(0));
     assert!(svg_win.can_live_reload_current());
     let _ = svg_win.update(Message::FileChangedOnDisk);
-    assert!(svg_win.live_reload_in_flight);
+    assert!(svg_win.live_reload_in_flight.is_some());
     let svg_reloaded = load(&svg_path, Source::Svg);
     let _ = svg_win.update(Message::LiveReloaded(
         0,
@@ -469,7 +499,7 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
     std::fs::rename(&svg_v3, &svg_path).unwrap();
     let _ = svg_win.update(Message::FileChangedOnDisk);
     assert!(
-        !svg_win.live_reload_in_flight,
+        svg_win.live_reload_in_flight.is_none(),
         "watch tick must not start live reload while native Export picker is open"
     );
     assert_eq!(svg_win.items[0].load, load_before_export);
@@ -477,7 +507,7 @@ fn photo_and_svg_split_view_laser_and_live_file_watch_reload_safety() {
     let export_task = svg_win.update(Message::ExportTargetFor(
         0,
         load_before_export,
-        Ok(Some((out_png, Vec::new()))),
+        Ok(Some(out_png)),
     ));
     assert_eq!(svg_win.export_picker_open, 0);
     assert_eq!(
@@ -663,6 +693,7 @@ fn a_photo_whose_words_could_not_be_read_says_so_and_find_asks_again() {
 }
 
 mod save_state_tests;
+mod sheet_tests;
 
 /// Runs `task` to its end and hands every answer to the window, with what
 /// those answers lead to.
@@ -679,6 +710,20 @@ fn run(win: &mut ImageWindow, task: Task<Message>) {
             }
         }
     }
+}
+
+pub(super) fn outputs(task: Task<Message>) -> Vec<Message> {
+    use iced::futures::{StreamExt, executor::block_on};
+    let Some(stream) = iced_runtime::task::into_stream(task) else {
+        return Vec::new();
+    };
+    block_on(stream.collect::<Vec<_>>())
+        .into_iter()
+        .filter_map(|action| match action {
+            iced_runtime::Action::Output(message) => Some(message),
+            _ => None,
+        })
+        .collect()
 }
 
 fn captioned(win: &mut ImageWindow, description: &str) {
@@ -786,27 +831,6 @@ fn home_and_end_do_nothing_once_the_last_photo_is_gone() {
         let _ = win.shortcut(action);
         assert_eq!(win.current, 0);
     }
-}
-
-#[test]
-fn a_photo_changed_by_another_app_brings_its_own_details() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = write_png(&dir, "photo.png", 40, 30, [120; 4]);
-    let mut win = open_loaded(vec![(path.clone(), PNG)]);
-    let _ = win.update(Message::TogglePanel(Panel::Inspector));
-    captioned(&mut win, "");
-    win.selection = Some((0.1, 0.1, 0.5, 0.5));
-    let replacement = write_png(&dir, "new.png", 40, 30, [10; 4]);
-    let bytes = std::fs::read(&replacement).unwrap();
-    let bytes =
-        prev_image::metadata::set_description_and_keywords(bytes, Some("From Preview"), &[])
-            .unwrap();
-    std::fs::write(&replacement, bytes).unwrap();
-    std::fs::rename(&replacement, &path).unwrap();
-    let changed = win.update(Message::FileChangedOnDisk);
-    run(&mut win, changed);
-    assert!(win.selection.is_none());
-    assert_eq!(win.inspector.as_ref().unwrap().description, "From Preview");
 }
 
 #[test]

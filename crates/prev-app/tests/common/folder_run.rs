@@ -14,6 +14,8 @@ use std::time::Instant;
 mod clear;
 #[path = "folder_run/marked.rs"]
 mod marked;
+#[path = "folder_run/unseen.rs"]
+mod unseen;
 
 const NEXT: &str = "Next File";
 const FINDER: &str = "Show in Finder";
@@ -347,4 +349,31 @@ fn next_and_previous_file_can_be_found_and_used() {
         app.settle(vec![]);
     }
     side(&mut app, Action::Edge(Edge::Bottom));
+}
+
+#[test]
+fn failed_grade_save_keeps_the_editor_and_both_disk_files() {
+    let _guard = options();
+    let (dir, path) = form_in_folder();
+    let next = dir.path().join("next.md");
+    fs::write(&next, "Leave alone").unwrap();
+    let (mut d, w) = Driver::new().with_file(&path);
+    wait_at(&mut d, w, &path);
+    let doc = d.prev.doc(w);
+    click_field(&mut d, w, "name");
+    d.send_edit(doc, EditMessage::FieldInput("Keep me".into()));
+    let other = form_pdf();
+    replace_on_disk(&path, &other);
+    choose(&mut d, w, Action::Go(next.clone()));
+    assert!(d.run_until(LIMIT, |d| d.prev.open_batches.is_empty()
+        && d.pdf(w).is_some_and(|p| p.save_failed())));
+    assert_eq!(d.prev.doc(w), doc);
+    assert_eq!(fs::read(&path).unwrap(), other);
+    assert_eq!(fs::read(&next).unwrap(), b"Leave alone");
+    let copy = dir.path().join("recovered.pdf");
+    d.export(w, &[], &copy);
+    assert!(d.run_until(LIMIT, |_| copy.is_file()));
+    assert_eq!(field_on_disk(&copy, "name").value, "Keep me");
+    assert_eq!(fs::read(path).unwrap(), other);
+    assert_eq!(fs::read(next).unwrap(), b"Leave alone");
 }

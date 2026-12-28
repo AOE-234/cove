@@ -22,6 +22,7 @@
 pub mod layer;
 pub mod primitive;
 pub mod settings;
+pub mod wait;
 pub mod window;
 
 #[cfg(feature = "geometry")]
@@ -283,10 +284,7 @@ impl Renderer {
         let slice = output_buffer.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
 
-        let _ = self.engine.device.poll(wgpu::PollType::Wait {
-            submission_index: Some(index),
-            timeout: None,
-        });
+        wait::for_chip(&self.engine.device, Some(index));
 
         let mapped_buffer = slice.get_mapped_range();
 

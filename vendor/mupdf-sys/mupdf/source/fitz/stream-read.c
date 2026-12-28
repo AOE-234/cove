@@ -53,19 +53,13 @@ fz_read(fz_context *ctx, fz_stream *stm, unsigned char *buf, size_t len)
 
 size_t fz_skip(fz_context *ctx, fz_stream *stm, size_t len)
 {
-	unsigned char skip_buf[4096]; /* Cove: not one for all threads. */
-	size_t count, l, total = 0;
+	size_t n, total = 0;
 
-	while (len)
+	while (len && (n = fz_minz(fz_available(ctx, stm, len), len)) > 0)
 	{
-		l = len;
-		if (l > sizeof(skip_buf))
-			l = sizeof(skip_buf);
-		count = fz_read(ctx, stm, skip_buf, l);
-		total += count;
-		if (count < l)
-			break;
-		len -= count;
+		stm->rp += n;
+		total += n;
+		len -= n;
 	}
 	return total;
 }

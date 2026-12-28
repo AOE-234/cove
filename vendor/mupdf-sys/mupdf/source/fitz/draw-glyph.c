@@ -30,19 +30,23 @@
 
 #define MAX_GLYPH_SIZE 256
 #define MAX_CACHE_SIZE (1024*1024)
+/* Cove: a side of a Type 3 letter, whose size says little about its box. */
+#define MAX_T3_SIDE 1024
 
 #define GLYPH_HASH_LEN 509
 
 typedef struct
 {
 	fz_font *font;
+	fz_colorspace *model; /* Cove: what a Type 3 letter was colored for. */
 	int a, b;
 	int c, d;
+	float width, miter; /* Cove: these and the last two for outlined letters. */
 	unsigned short gid;
 	unsigned char e, f;
-	uint8_t aa;
-	uint8_t cs; /* A colored Type 3 glyph is drawn in the page's colorspace. */
-	uint16_t pad;
+	unsigned char aa;
+	unsigned char stroked, cap;
+	unsigned char display; /* Cove: as `model`. No gaps: a key is compared and hashed as bytes. */
 } fz_glyph_key;
 
 typedef struct fz_glyph_cache_entry
@@ -63,8 +67,8 @@ typedef struct fz_glyph_cache_entry
  * must be able to let go of theirs at once. Large glyphs stay out as well, so
  * a thread holds at most RECENT_GLYPHS * MAX_RECENT_SIZE. See
  * vendor/PATCHES.md. */
-#define RECENT_GLYPHS 512
-#define MAX_RECENT_SIZE 8192
+#define RECENT_GLYPHS 2048
+#define MAX_RECENT_SIZE 4096
 
 struct fz_recent_glyphs
 {
@@ -312,22 +316,6 @@ fz_subpixel_adjust(fz_context *ctx, fz_matrix *ctm, fz_matrix *subpix_ctm, unsig
 	return size;
 }
 
-fz_glyph *
-fz_render_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *trm, fz_matrix ctm, fz_colorspace *model, const fz_stroke_state *stroke, const fz_irect *scissor, int aa)
-{
-	if (fz_font_ft_face(ctx, font))
-	{
-		fz_matrix subpix_trm;
-		unsigned char qe, qf;
-
-		if (stroke->dash_len > 0)
-			return NULL;
-		(void)fz_subpixel_adjust(ctx, trm, &subpix_trm, &qe, &qf);
-		return fz_render_ft_stroked_glyph(ctx, font, gid, subpix_trm, ctm, stroke, aa);
-	}
-	return fz_render_glyph(ctx, font, gid, trm, model, scissor, 1, aa);
-}
-
 /* Cove: eight bytes at a time, for every letter drawn. */
 static unsigned do_hash(const fz_glyph_key *key)
 {
@@ -362,35 +350,169 @@ move_to_front(fz_glyph_cache *cache, fz_glyph_cache_entry *entry)
 	entry->lru_prev = NULL;
 }
 
+/* The glyph cache lock is always held when this function is called. */
+static fz_glyph *
+find_in_cache(fz_context *ctx, const fz_glyph_key *key, unsigned hash)
+{
+	fz_glyph_cache_entry *entry = ctx->glyph_cache->entry[hash % GLYPH_HASH_LEN];
+
+	while (entry && memcmp(&entry->key, key, sizeof *key) != 0)
+		entry = entry->bucket_next;
+	if (entry == NULL)
+		return NULL;
+	move_to_front(ctx->glyph_cache, entry);
+	return fz_keep_glyph(ctx, entry->val);
+}
+
+/* A letter that was drawn before, or NULL. */
+static fz_glyph *
+find_glyph(fz_context *ctx, fz_recent_glyphs *recent, const fz_glyph_key *key, unsigned hash)
+{
+	unsigned slot = hash % RECENT_GLYPHS;
+	fz_glyph *val;
+
+	if (recent && recent->entry[slot].val && memcmp(&recent->entry[slot].key, key, sizeof *key) == 0)
+		return fz_keep_glyph(ctx, recent->entry[slot].val);
+
+	fz_lock(ctx, FZ_LOCK_GLYPHCACHE);
+	val = find_in_cache(ctx, key, hash);
+	fz_unlock(ctx, FZ_LOCK_GLYPHCACHE);
+	if (recent && val)
+		remember_glyph(ctx, recent, slot, key, val);
+	return val;
+}
+
+/* Keep a new letter. Cove: letters are drawn without the cache's lock, so
+ * another thread may have drawn the same one; then this gives back that one. */
+static fz_glyph *
+keep_new_glyph(fz_context *ctx, fz_recent_glyphs *recent, const fz_glyph_key *key, unsigned hash, fz_glyph *val)
+{
+	fz_glyph_cache *cache = ctx->glyph_cache;
+	fz_glyph_cache_entry *entry;
+	fz_glyph *earlier;
+
+	if (val == NULL || val->w >= MAX_GLYPH_SIZE || val->h >= MAX_GLYPH_SIZE)
+		return val;
+	/* Without memory for the entry the letter is just not kept. */
+	entry = fz_calloc_no_throw(ctx, 1, sizeof *entry);
+	if (entry == NULL)
+		return val;
+
+	fz_lock(ctx, FZ_LOCK_GLYPHCACHE);
+	earlier = find_in_cache(ctx, key, hash);
+	if (earlier == NULL)
+	{
+		entry->key = *key;
+		entry->hash = hash % GLYPH_HASH_LEN;
+		entry->bucket_next = cache->entry[entry->hash];
+		if (entry->bucket_next)
+			entry->bucket_next->bucket_prev = entry;
+		cache->entry[entry->hash] = entry;
+		entry->val = fz_keep_glyph(ctx, val);
+		fz_keep_font(ctx, key->font);
+
+		entry->lru_next = cache->lru_head;
+		if (entry->lru_next)
+			entry->lru_next->lru_prev = entry;
+		else
+			cache->lru_tail = entry;
+		cache->lru_head = entry;
+
+		cache->total += fz_glyph_size(ctx, val);
+		while (cache->total > MAX_CACHE_SIZE)
+		{
+#ifndef NDEBUG
+			cache->num_evictions++;
+			cache->evicted += fz_glyph_size(ctx, cache->lru_tail->val);
+#endif
+			drop_glyph_cache_entry(ctx, cache->lru_tail);
+		}
+	}
+	fz_unlock(ctx, FZ_LOCK_GLYPHCACHE);
+
+	if (earlier)
+	{
+		fz_free(ctx, entry);
+		fz_drop_glyph(ctx, val);
+		val = earlier;
+	}
+	if (recent)
+		remember_glyph(ctx, recent, hash % RECENT_GLYPHS, key, val);
+	return val;
+}
+
+static void
+fill_key(fz_glyph_key *key, fz_font *font, int gid, fz_matrix subpix_ctm, int aa)
+{
+	key->font = font;
+	key->gid = gid;
+	key->a = subpix_ctm.a * 65536;
+	key->b = subpix_ctm.b * 65536;
+	key->c = subpix_ctm.c * 65536;
+	key->d = subpix_ctm.d * 65536;
+	key->aa = aa;
+}
+
+fz_glyph *
+fz_render_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *trm, fz_matrix ctm, fz_colorspace *model, const fz_stroke_state *stroke, const fz_irect *scissor, int aa)
+{
+	fz_glyph_key key;
+	fz_matrix subpix_trm;
+	fz_recent_glyphs *recent;
+	fz_glyph *val;
+	unsigned hash;
+	float size;
+
+	if (!fz_font_ft_face(ctx, font))
+		return fz_render_glyph(ctx, font, gid, trm, model, scissor, 1, aa);
+	if (stroke->dash_len > 0)
+		return NULL;
+
+	memset(&key, 0, sizeof key);
+	size = fz_subpixel_adjust(ctx, trm, &subpix_trm, &key.e, &key.f);
+	if (size > MAX_GLYPH_SIZE)
+		return fz_render_ft_stroked_glyph(ctx, font, gid, subpix_trm, ctm, stroke, aa);
+
+	/* Cove: outlined letters are kept as well. The key has all that
+	 * fz_render_ft_stroked_glyph reads. */
+	fill_key(&key, font, gid, subpix_trm, aa);
+	key.width = stroke->linewidth * fz_matrix_expansion(ctm);
+	key.miter = stroke->miterlimit;
+	key.stroked = 1 + stroke->linejoin;
+	key.cap = stroke->start_cap;
+
+	hash = do_hash(&key);
+	recent = recent_glyphs(ctx);
+	val = find_glyph(ctx, recent, &key, hash);
+	if (val)
+		return val;
+	val = fz_render_ft_stroked_glyph(ctx, font, gid, subpix_trm, ctm, stroke, aa);
+	return keep_new_glyph(ctx, recent, &key, hash, val);
+}
+
+/* Only the visible part of such a letter is drawn, and not kept. */
+static int
+large_t3_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix ctm)
+{
+	fz_rect box = fz_bound_glyph(ctx, font, gid, ctm);
+	return box.x1 - box.x0 > MAX_T3_SIDE || box.y1 - box.y0 > MAX_T3_SIDE;
+}
+
 fz_glyph *
 fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colorspace *model, const fz_irect *scissor, int alpha, int aa)
 {
-	fz_glyph_cache *cache;
 	fz_glyph_key key;
 	fz_matrix subpix_ctm;
 	fz_irect subpix_scissor;
 	float size;
 	fz_glyph *val;
-	int do_cache, locked, caching;
-	fz_glyph_cache_entry *entry;
 	fz_recent_glyphs *recent = NULL;
-	unsigned hash, slot;
+	unsigned hash;
 	int is_ft_font = !!fz_font_ft_face(ctx, font);
-	/* Letters with outlines are only masks, the same for every colorspace. */
-	enum fz_colorspace_type cs = is_ft_font ? FZ_COLORSPACE_NONE : fz_colorspace_type(ctx, model);
-
-	fz_var(locked);
-	fz_var(caching);
-	fz_var(val);
 
 	memset(&key, 0, sizeof key);
 	size = fz_subpixel_adjust(ctx, ctm, &subpix_ctm, &key.e, &key.f);
-	if (size <= MAX_GLYPH_SIZE)
-	{
-		scissor = &fz_infinite_irect;
-		do_cache = 1;
-	}
-	else
+	if (size > MAX_GLYPH_SIZE)
 	{
 		if (is_ft_font)
 			return NULL;
@@ -398,155 +520,37 @@ fz_render_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix *ctm, fz_colo
 		subpix_scissor.y0 = scissor->y0 - floorf(ctm->f);
 		subpix_scissor.x1 = scissor->x1 - floorf(ctm->e);
 		subpix_scissor.y1 = scissor->y1 - floorf(ctm->f);
-		scissor = &subpix_scissor;
-		do_cache = 0;
+		if (font && font->t3lists)
+			return fz_render_t3_glyph(ctx, font, gid, subpix_ctm, model, &subpix_scissor, aa);
 	}
 
-	/* These come in too many kinds for the type to tell them apart. */
-	if (cs == FZ_COLORSPACE_SEPARATION || cs == FZ_COLORSPACE_INDEXED)
-		do_cache = 0;
-
-	cache = ctx->glyph_cache;
-
-	key.font = font;
-	key.gid = gid;
-	key.a = subpix_ctm.a * 65536;
-	key.b = subpix_ctm.b * 65536;
-	key.c = subpix_ctm.c * 65536;
-	key.d = subpix_ctm.d * 65536;
-	key.aa = aa;
-	key.cs = cs;
-
+	fill_key(&key, font, gid, subpix_ctm, aa);
+	/* A colored letter keeps its color space, so this pointer stays its own. */
+	key.model = is_ft_font ? NULL : model;
+	key.display = !is_ft_font && ctx->cove_display;
 	hash = do_hash(&key);
-	slot = hash % RECENT_GLYPHS;
-	hash %= GLYPH_HASH_LEN;
-	if (do_cache && is_ft_font)
+	if (is_ft_font)
 		recent = recent_glyphs(ctx);
-	if (recent && recent->entry[slot].val && memcmp(&recent->entry[slot].key, &key, sizeof(key)) == 0)
-		return fz_keep_glyph(ctx, recent->entry[slot].val);
+	val = find_glyph(ctx, recent, &key, hash);
+	if (val)
+		return val;
 
-	fz_lock(ctx, FZ_LOCK_GLYPHCACHE);
-	entry = cache->entry[hash];
-	while (entry)
+	if (is_ft_font)
+		val = fz_render_ft_glyph(ctx, font, gid, subpix_ctm, aa);
+	/* A detached display list still owns the prepared glyphs.
+	 * The PDF may already have released its Type 3 source programs. */
+	else if (font && font->t3lists)
 	{
-		if (memcmp(&entry->key, &key, sizeof(key)) == 0)
+		if (large_t3_glyph(ctx, font, gid, subpix_ctm))
 		{
-			move_to_front(cache, entry);
-			val = fz_keep_glyph(ctx, entry->val);
-			fz_unlock(ctx, FZ_LOCK_GLYPHCACHE);
-			if (recent)
-				remember_glyph(ctx, recent, slot, &key, val);
-			return val;
+			subpix_scissor = fz_translate_irect(*scissor, -floorf(ctm->e), -floorf(ctm->f));
+			return fz_render_t3_glyph(ctx, font, gid, subpix_ctm, model, &subpix_scissor, aa);
 		}
-		entry = entry->bucket_next;
+		val = fz_render_t3_glyph(ctx, font, gid, subpix_ctm, model, &fz_infinite_irect, aa);
 	}
-
-	locked = 1;
-	caching = 0;
-	val = NULL;
-
-	fz_try(ctx)
-	{
-		if (is_ft_font)
-		{
-			val = fz_render_ft_glyph(ctx, font, gid, subpix_ctm, aa);
-		}
-		/* A detached display list still owns the prepared glyphs.
-		 * The PDF may already have released its Type 3 source programs. */
-		else if (font && font->t3lists)
-		{
-			/* We drop the glyphcache here, and execute the t3
-			 * glyph code. The danger here is that some other
-			 * thread will come along, and want the same glyph
-			 * too. If it does, we may both end up rendering
-			 * pixmaps. We cope with this later on, by ensuring
-			 * that only one gets inserted into the cache. If
-			 * we insert ours to find one already there, we
-			 * abandon ours, and use the one there already.
-			 */
-			fz_unlock(ctx, FZ_LOCK_GLYPHCACHE);
-			locked = 0;
-			val = fz_render_t3_glyph(ctx, font, gid, subpix_ctm, model, scissor, aa);
-			fz_lock(ctx, FZ_LOCK_GLYPHCACHE);
-			locked = 1;
-		}
-		else
-		{
-			fz_warn(ctx, "assert: uninitialized font structure");
-		}
-		if (val && do_cache)
-		{
-			if (val->w < MAX_GLYPH_SIZE && val->h < MAX_GLYPH_SIZE)
-			{
-				/* If we throw an exception whilst caching,
-				 * just ignore the exception and carry on. */
-				caching = 1;
-				if (!is_ft_font)
-				{
-					/* We had to unlock. Someone else might
-					 * have rendered in the meantime */
-					entry = cache->entry[hash];
-					while (entry)
-					{
-						if (memcmp(&entry->key, &key, sizeof(key)) == 0)
-						{
-							fz_drop_glyph(ctx, val);
-							move_to_front(cache, entry);
-							val = fz_keep_glyph(ctx, entry->val);
-							goto unlock_and_return_val;
-						}
-						entry = entry->bucket_next;
-					}
-				}
-
-				entry = fz_malloc_struct(ctx, fz_glyph_cache_entry);
-				entry->key = key;
-				entry->hash = hash;
-				entry->bucket_next = cache->entry[hash];
-				if (entry->bucket_next)
-					entry->bucket_next->bucket_prev = entry;
-				cache->entry[hash] = entry;
-				entry->val = fz_keep_glyph(ctx, val);
-				fz_keep_font(ctx, key.font);
-
-				entry->lru_next = cache->lru_head;
-				if (entry->lru_next)
-					entry->lru_next->lru_prev = entry;
-				else
-					cache->lru_tail = entry;
-				cache->lru_head = entry;
-
-				cache->total += fz_glyph_size(ctx, val);
-				while (cache->total > MAX_CACHE_SIZE)
-				{
-#ifndef NDEBUG
-					cache->num_evictions++;
-					cache->evicted += fz_glyph_size(ctx, cache->lru_tail->val);
-#endif
-					drop_glyph_cache_entry(ctx, cache->lru_tail);
-				}
-			}
-		}
-unlock_and_return_val:
-		{
-		}
-	}
-	fz_always(ctx)
-	{
-		if (locked)
-			fz_unlock(ctx, FZ_LOCK_GLYPHCACHE);
-	}
-	fz_catch(ctx)
-	{
-		if (caching)
-			fz_warn(ctx, "cannot encache glyph; continuing");
-		else
-			fz_rethrow(ctx);
-	}
-	if (recent && val)
-		remember_glyph(ctx, recent, slot, &key, val);
-
-	return val;
+	else
+		fz_warn(ctx, "assert: uninitialized font structure");
+	return keep_new_glyph(ctx, recent, &key, hash, val);
 }
 
 fz_pixmap *

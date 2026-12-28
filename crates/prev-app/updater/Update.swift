@@ -77,10 +77,26 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let done = DispatchSemaphore(value: 0)
     var bytes = Data()
     var issue: Failure?
+    let clicked: Bool
     let enabled: () -> Bool
-    init(_ limit: Int, enabled: @escaping () -> Bool) {
+    init(_ limit: Int, clicked: Bool, enabled: @escaping () -> Bool) {
         self.limit = limit
+        self.clicked = clicked
         self.enabled = enabled
+    }
+
+    /// The daily check leaves a phone's connection and Low Data Mode alone. A
+    /// check that somebody asked for uses what there is.
+    static func settings(clicked: Bool) -> URLSessionConfiguration {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.urlCredentialStorage = nil
+        config.urlCache = nil
+        config.httpAdditionalHeaders = ["User-Agent": "Cove"]
+        config.allowsExpensiveNetworkAccess = clicked
+        config.allowsConstrainedNetworkAccess = clicked
+        config.timeoutIntervalForResource = 300
+        return config
     }
 
     func get(_ url: URL) throws -> Data {
@@ -90,15 +106,7 @@ final class Transfer: NSObject, URLSessionDataDelegate, @unchecked Sendable {
 
     func fetch(_ url: URL) throws -> Data {
         guard enabled() else { throw Failure.disabled }
-        let config = URLSessionConfiguration.ephemeral
-        config.httpCookieStorage = nil
-        config.urlCredentialStorage = nil
-        config.urlCache = nil
-        config.httpAdditionalHeaders = ["User-Agent": "Cove"]
-        config.allowsExpensiveNetworkAccess = false
-        config.allowsConstrainedNetworkAccess = false
-        config.timeoutIntervalForResource = 300
-        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        let session = URLSession(configuration: Self.settings(clicked: clicked), delegate: self, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let task = session.dataTask(with: url)
         task.priority = URLSessionTask.lowPriority
@@ -147,6 +155,43 @@ func run(_ path: String, _ args: [String]) throws -> String {
 }
 
 let files = FileManager.default
+
+/// Waits until a file or folder is on the disk, not only on its way there.
+func flush(_ url: URL) throws {
+    let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { throw Failure.invalid }
+    defer { close(fd) }
+    try require(fcntl(fd, F_FULLFSYNC) == 0 || fsync(fd) == 0)
+}
+
+/// The same for a folder with all in it, before its name takes the place of
+/// another's: the exchange must not reach the disk ahead of the new app.
+@discardableResult
+func flushAll(_ folder: URL) throws -> Int {
+    var count = 1
+    for name in try files.subpathsOfDirectory(atPath: folder.path) {
+        let url = folder.appendingPathComponent(name)
+        if try files.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType == .typeSymbolicLink { continue }
+        try flush(url)
+        count += 1
+    }
+    try flush(folder)
+    return count
+}
+
+/// Writes a small file so that a Mac that goes off leaves the old one or the new.
+func keep(_ data: Data, at url: URL) throws {
+    let next = url.appendingPathExtension("new")
+    try data.write(to: next, options: .atomic)
+    do {
+        try flush(next)
+        try require(rename(next.path, url.path) == 0)
+    } catch {
+        try? files.removeItem(at: next)
+        throw error
+    }
+    try flush(url.deletingLastPathComponent())
+}
 
 func hashOfCode(_ code: SecStaticCode) throws -> Data {
     var info: CFDictionary?
@@ -219,7 +264,7 @@ struct Ticket: Codable {
 }
 
 func stageUpdate(app: URL, stage: URL, running: Version, keys: [Data], parent: pid_t,
-                 enabled: @escaping () -> Bool) throws -> Ticket? {
+                 clicked: Bool, enabled: @escaping () -> Bool) throws -> Ticket? {
     guard eligible(app, stage) else { throw Failure.unavailable }
     let old = try Identity.inspect(app)
     try require(try runningHash(parent) == old.hash && old.release == running)
@@ -228,7 +273,7 @@ func stageUpdate(app: URL, stage: URL, running: Version, keys: [Data], parent: p
     return try stageRelease(stage: stage, running: running, old: old, keys: keys, enabled: enabled,
                             archiveName: "Cove.app", inspect: { try Identity.inspect($0, expectedMinimum: $1) }) { address, limit in
         guard let url = URL(string: address) else { throw Failure.invalid }
-        return try Transfer(limit, enabled: enabled).get(url)
+        return try Transfer(limit, clicked: clicked, enabled: enabled).get(url)
     }
 }
 
@@ -239,10 +284,9 @@ func stageRelease(stage: URL, running: Version, old: Identity, keys: [Data], ena
     let data = try fetch(releases + "/latest/download/cove-update.json", 8192)
     let sig = try fetch(releases + "/latest/download/cove-update.json.sig", 64)
     let m = try Manifest.verified(data, sig, keys: keys)
-    if try m.release == running || m.release.precedes(running) {
-        try m.validateDetails(fingerprint: old.signer)
-        return nil
-    }
+    // The date guards an offer. Without one, an old date is no failure.
+    if try m.release == running || m.release.precedes(running) { return nil }
+    guard m.expires > Int(Date().timeIntervalSince1970) else { throw Failure.unavailable }
     try m.validate(running: running, installed: old.release, fingerprint: old.signer)
     let blocked = stage.deletingLastPathComponent().appendingPathComponent("blocked-" + m.version)
     guard !files.fileExists(atPath: blocked.path) else { throw Failure.unavailable }
@@ -259,5 +303,6 @@ func stageRelease(stage: URL, running: Version, old: Identity, keys: [Data], ena
     try untagged(candidate)
     let next = try inspect(candidate, m.minimum)
     try require(next.release == m.release && next.signer == m.signer && enabled())
+    try flushAll(candidate)
     return Ticket(old: old, new: next, expires: m.expires)
 }

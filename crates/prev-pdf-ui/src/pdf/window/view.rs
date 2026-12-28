@@ -322,6 +322,8 @@ impl PdfWindow {
         );
         let dialog = if self.unsaved_prompt {
             Some(self.unsaved_dialog(frame::full_layer()))
+        } else if let Some((late, _)) = self.late {
+            Some(self.late_dialog(late, frame::full_layer()))
         } else if self.signature_dialog.is_some() {
             Some(self.signature_dialog_view(frame::full_layer()))
         } else if self.redact_confirm.is_some() {
@@ -359,13 +361,14 @@ impl PdfWindow {
         let mut canvas = PageCanvas::new(split, Message::SplitViewer, true)
             .panels(panels)
             .laser_active(self.laser_on_page());
+        canvas = canvas.beside(&self.split_controls.pointed, self.reading.pane.other());
         canvas.on_context = Some(|x, y| Message::SplitImageContext { x, y });
         canvas.wheel_speed = self.reading.reference().wheel_speed();
         let scrollbar = component::thin_scrollbar();
         let scroll = self
             .reading
             .reference()
-            .configure(scrollable(canvas), Message::Reading)
+            .configure(reading_scroll::styled(canvas), Message::Reading)
             .stretch(true)
             .split_page(true)
             .id(self.split_canvas_id.clone())
@@ -413,6 +416,9 @@ impl PdfWindow {
         let mut canvas = PageCanvas::new(viewer, Message::Viewer, !self.image_mode)
             .panels(panels)
             .laser_active(laser_active);
+        if self.split_viewer.is_some() {
+            canvas = canvas.beside(&self.split_controls.pointed, self.reading.pane);
+        }
         if !self.image_mode {
             canvas.on_context = Some(|x, y| Message::ContextMenu { x, y });
         }
@@ -427,7 +433,7 @@ impl PdfWindow {
         let over_page = editors.is_some() || pill.is_some();
         let scroll = self
             .reading
-            .configure(scrollable(canvas), Message::Reading)
+            .configure(reading_scroll::styled(canvas), Message::Reading)
             .stretch(!over_page)
             .id(self.canvas_id.clone())
             // Prime a split or an explicit handoff before its first

@@ -57,14 +57,20 @@ pub fn style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     style
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Cove's page and panel scroll bars"
+)]
+pub fn styled<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> scrollable::Scrollable<'a, M> {
+    scrollable(content).style(style)
+}
+
 /// A vertical scroller for [`decorate`] to draw the bar of.
 pub fn scroll<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     kind: Kind,
 ) -> scrollable::Scrollable<'a, M> {
-    scrollable(content)
-        .direction(scrollable::Direction::Vertical(kind.native()))
-        .style(style)
+    styled(content).direction(scrollable::Direction::Vertical(kind.native()))
 }
 
 pub fn decorate<'a, M: 'a>(child: impl Into<Element<'a, M>>, kind: Kind) -> Element<'a, M> {

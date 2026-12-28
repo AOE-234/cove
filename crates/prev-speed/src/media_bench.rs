@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 //! Everyday photo, drawing and Markdown editing, through the windows' own
 //! messages: how long each key, scroll step and edit holds the window up,
 //! and how long the work behind it takes. Makes its own files in the folder.
@@ -6,7 +10,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use iced::advanced::renderer::Headless;
-use iced::futures::{StreamExt, executor::block_on, stream::SelectAll};
+use iced::futures::{FutureExt, StreamExt, executor::block_on, stream::SelectAll};
 use iced::widget::text_editor::{Action as Typed, Edit as Typing, Motion};
 use iced::{Event, Point, Size, Task, Theme, mouse};
 use iced_runtime::user_interface::{Cache, UserInterface};
@@ -162,6 +166,9 @@ fn photo(dir: &Path) {
 /// One window and the page it shows, updated as the app does it.
 struct Reader {
     window: MarkdownWindow,
+    size: Size,
+    preview_updates: usize,
+    pending: SelectAll<iced::futures::stream::BoxStream<'static, iced_runtime::Action<Note>>>,
     cache: Cache,
     renderer: iced::Renderer,
 }
@@ -172,8 +179,9 @@ impl Reader {
         act: impl FnOnce(&mut UserInterface<'_, Note, Theme, iced::Renderer>, &mut iced::Renderer) -> T,
     ) -> T {
         let mut ui = UserInterface::build(
-            self.window.view(&Theme::Light),
-            Size::new(WINDOW.0, WINDOW.1),
+            self.window
+                .view_with(&Theme::Light, None, None, self.size.width),
+            self.size,
             std::mem::take(&mut self.cache),
             &mut self.renderer,
         );
@@ -184,14 +192,26 @@ impl Reader {
 
     /// Handles messages until none is left, laying the page out after each
     /// round and measuring it when asked.
-    fn handle(&mut self, mut messages: Vec<Note>) {
-        while !messages.is_empty() {
-            let mut streams = SelectAll::new();
+    fn handle(&mut self, messages: Vec<Note>) {
+        self.drive(messages, true);
+    }
+
+    fn drive(&mut self, mut messages: Vec<Note>, settle: bool) {
+        loop {
+            let layout = !messages.is_empty();
             for message in messages.drain(..) {
-                streams.extend(iced_runtime::task::into_stream(self.window.update(message)));
+                self.preview_updates += usize::from(matches!(message, Note::PreviewDue));
+                self.pending
+                    .extend(iced_runtime::task::into_stream(self.window.update(message)));
             }
-            self.ui(|_, _| ());
-            while let Some(action) = block_on(streams.next()) {
+            if layout {
+                self.ui(|_, _| ());
+            }
+            while let Some(action) = if settle {
+                block_on(self.pending.next())
+            } else {
+                self.pending.next().now_or_never().flatten()
+            } {
                 match action {
                     iced_runtime::Action::Widget(mut operation) => {
                         self.ui(|ui, renderer| ui.operate(renderer, operation.as_mut()));
@@ -200,6 +220,9 @@ impl Reader {
                     iced_runtime::Action::Output(message) => messages.push(message),
                     _ => {}
                 }
+            }
+            if messages.is_empty() {
+                break;
             }
         }
     }
@@ -227,6 +250,9 @@ fn note(dir: &Path) {
     ));
     let mut reader = Reader {
         window,
+        size: Size::new(WINDOW.0, WINDOW.1),
+        preview_updates: 0,
+        pending: SelectAll::new(),
         cache: Cache::default(),
         renderer: renderer.expect("tiny-skia renderer"),
     };
@@ -274,4 +300,30 @@ fn note(dir: &Path) {
         keys.push(ms(started.elapsed()));
     }
     println!("note key press: {}", format_ms(&keys[10..]));
+
+    for (width, preview) in [(1728., "visible"), (680., "hidden")] {
+        reader.size = Size::new(width, 1070.);
+        reader.handle(vec![Note::SetEditPane(EditPane::Split)]);
+        reader.handle(vec![Note::EditAction(Typed::Move(Motion::DocumentStart))]);
+        keys.clear();
+        reader.preview_updates = 0;
+        let burst = Instant::now();
+        for _ in 0..60 {
+            let started = Instant::now();
+            reader.drive(
+                vec![Note::EditAction(Typed::Edit(Typing::Insert('a')))],
+                false,
+            );
+            keys.push(ms(started.elapsed()));
+        }
+        let typing = ms(burst.elapsed());
+        let settle = Instant::now();
+        reader.handle(Vec::new());
+        let tail = ms(settle.elapsed());
+        println!(
+            "note Split {width} × 1070 (preview {preview}) key press: {} (60 keys {typing:.2} ms, settle {tail:.2} ms, {} preview updates)",
+            format_ms(&keys),
+            reader.preview_updates
+        );
+    }
 }

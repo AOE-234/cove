@@ -221,7 +221,6 @@ pages-paste = { $count ->
     [one] Enganxa la pàgina
    *[other] Enganxa { $count } pàgines
 }
-pages-crop = Retalla a la selecció
 pages-select-all = Selecciona totes les pàgines
 pages-delete = { $count ->
     [one] Suprimeix la pàgina
@@ -247,8 +246,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = No s'han pogut suprimir les versions anteriors: { $error }
 pages-redact-title = Vols aplicar les censures?
 pages-redact-body = { $count ->
-    [one] El text, les imatges i els dibuixos de sota la marca s'eliminen del document per sempre, i la marca es converteix en un quadre negre. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el Cove.
-   *[other] El text, les imatges i els dibuixos de sota les { $count } marques s'eliminen del document per sempre, i les marques es converteixen en quadres negres. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el Cove.
+    [one] El text, les imatges, els dibuixos, les anotacions i els camps de formulari de sota la marca s'eliminen del document per sempre, i la marca es converteix en un quadre negre. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el Cove.
+   *[other] El text, les imatges, els dibuixos, les anotacions i els camps de formulari de sota les { $count } marques s'eliminen del document per sempre, i les marques es converteixen en quadres negres. No es pot desfer, i se suprimeixen les versions anteriors d'aquest fitxer que conserva el Cove.
 }
 pages-redact-apply = Aplica
 
@@ -627,6 +626,7 @@ menu-zoom-to-fit = Ajusta a la finestra
 menu-inspector = Mostra l'inspector
 menu-slideshow = Presentació
 menu-full-screen = Entra a pantalla completa
+menu-exit-full-screen = Surt de pantalla completa
 menu-go = Vés
 menu-next-page = Pàgina següent
 menu-previous-page = Pàgina anterior

@@ -98,9 +98,6 @@ pub fn search_match(theme: &Theme, current: bool) -> Color {
         tone(theme, 0xfde09a, 0x694a14)
     }
 }
-pub fn search_match_ink(theme: &Theme) -> Color {
-    tone(theme, 0x1c1e21, 0xffffff)
-}
 /// The crisp terracotta/coral ring around the current match in Markdown, at
 /// least 3:1 against the page in light and dark.
 pub fn search_match_ring(theme: &Theme) -> Color {

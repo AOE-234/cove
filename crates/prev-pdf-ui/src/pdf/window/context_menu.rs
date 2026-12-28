@@ -847,12 +847,23 @@ impl PdfWindow {
                 })
             }
             Command::Paste => {
+                if let Some(files) = crate::paste::copied_files()
+                    && let Some(viewer) = self.viewer()
+                {
+                    let at = viewer.layout.to_document(page, point);
+                    let at = at.map(|at| self.window_point(viewer, false, at));
+                    let spot = drag_ui::MenuPlace::on(viewer, page, point);
+                    return Task::done(Message::PasteFiles(files, spot, at));
+                }
                 let commit = self.commit_typing();
-                let edit_count = self.viewer().unwrap().edits_sent();
+                let viewer = self.viewer().unwrap();
+                let edits = viewer.edits_sent();
+                let at = drag_ui::ImageDrop::on(viewer, page, point);
                 return Task::batch([
                     commit,
-                    self.read_markup_clipboard()
-                        .map(move |result| Message::PastedOnPage(page, point, edit_count, result)),
+                    self.read_markup_clipboard(move |result| {
+                        Message::PastedOnPage(at, edits, result)
+                    }),
                 ]);
             }
             Command::Bookmark | Command::RemoveBookmark => return self.toggle_bookmark(page),

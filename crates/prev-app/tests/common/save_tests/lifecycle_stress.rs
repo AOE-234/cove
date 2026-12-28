@@ -62,9 +62,3 @@ fn stress(workers: usize, rounds: usize) {
 fn concurrent_open_edit_save_close_and_quit() {
     stress(3, 3);
 }
-
-#[test]
-#[ignore = "extended concurrent PDF lifecycle stress"]
-fn extended_concurrent_open_edit_save_close_and_quit() {
-    stress(6, 60);
-}

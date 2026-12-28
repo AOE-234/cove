@@ -287,9 +287,12 @@ typedef enum
 	FZ_METATEXT_TITLE
 } fz_metatext;
 
+typedef struct fz_cove_pending fz_cove_pending;
+
 struct fz_device
 {
 	int refs;
+	int pdf_started; /* Cove: some of a PDF's page was drawn on it */
 	int hints;
 	int flags;
 
@@ -339,6 +342,12 @@ struct fz_device
 	int container_len;
 	int container_cap;
 	fz_device_container_stack *container;
+
+	/* Cove: marks that wait to be drawn together, see pdf-cove-scene.c.
+	 * Drawing them also drops them. */
+	fz_cove_pending *pending;
+	void (*draw_pending)(fz_context *ctx, fz_device *dev, fz_cove_pending *pending);
+	void (*drop_pending)(fz_context *ctx, fz_cove_pending *pending);
 };
 
 /**
@@ -488,16 +497,6 @@ typedef struct
 } fz_cookie;
 
 /**
-	Create a device to print a debug trace of all device calls.
-*/
-fz_device *fz_new_trace_device(fz_context *ctx, fz_output *out);
-
-/**
-	Create a device to output raw information.
-*/
-fz_device *fz_new_xmltext_device(fz_context *ctx, fz_output *out);
-
-/**
 	Create a device to compute the bounding
 	box of all marks on a page.
 
@@ -505,45 +504,6 @@ fz_device *fz_new_xmltext_device(fz_context *ctx, fz_output *out);
 	boxes of all objects on a page.
 */
 fz_device *fz_new_bbox_device(fz_context *ctx, fz_rect *rectp);
-
-/**
-	Create a device to test for features.
-
-	Currently only tests for the presence of non-grayscale colors.
-
-	is_color: Possible values returned:
-		0: Definitely greyscale
-		1: Probably color (all colors were grey, but there
-		were images or shadings in a non grey colorspace).
-		2: Definitely color
-
-	threshold: The difference from grayscale that will be tolerated.
-	Typical values to use are either 0 (be exact) and 0.02 (allow an
-	imperceptible amount of slop).
-
-	options: A set of bitfield options, from the FZ_TEST_OPT set.
-
-	passthrough: A device to pass all calls through to, or NULL.
-	If set, then the test device can both test and pass through to
-	an underlying device (like, say, the display list device). This
-	means that a display list can be created and at the end we'll
-	know if it's colored or not.
-
-	In the absence of a passthrough device, the device will throw
-	an exception to stop page interpretation when color is found.
-*/
-fz_device *fz_new_test_device(fz_context *ctx, int *is_color, float threshold, int options, fz_device *passthrough);
-
-enum
-{
-	/* If set, test every pixel of images exhaustively.
-	 * If clear, just look at colorspaces for images. */
-	FZ_TEST_OPT_IMAGES = 1,
-
-	/* If set, test every pixel of shadings. */
-	/* If clear, just look at colorspaces for shadings. */
-	FZ_TEST_OPT_SHADINGS = 2
-};
 
 /**
 	Create a device to draw on a pixmap.

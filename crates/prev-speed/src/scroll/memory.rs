@@ -133,19 +133,6 @@ fn heap_sample(stage: &str) {
     );
 }
 
-#[expect(
-    unsafe_code,
-    reason = "Release unused allocator pages for the benchmark"
-)]
-fn release_free_heap() -> usize {
-    unsafe extern "C" {
-        fn malloc_zone_pressure_relief(zone: *mut libc::malloc_zone_t, goal: usize) -> usize;
-    }
-    // SAFETY: malloc.h specifies NULL and zero for maximal release across
-    // this process's own zones. This is never called by the viewer.
-    unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) }
-}
-
 /// macOS's physical footprint includes compressed memory. It is distinct
 /// from resident set size and from Metal's live device allocations.
 #[expect(
@@ -191,18 +178,11 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
     );
     g.sample("engine", 0, 0, travel, sharp, frames);
     heap_sample("initial");
-    let overlap = std::env::var_os("PREV_BENCH_OVERLAP").is_some();
-    let mut held: Vec<Window> = Vec::new();
     let mut budget = prev::memory_budget::Budget::default();
     let mut peak_pictures = 0;
-    if overlap {
-        assert_eq!(documents, 3, "overlap uses three distinct fixture PDFs");
-    }
     for d in 0..documents {
         let mut w = open_with_renderer(
-            &dir.join(if overlap && d == 2 {
-                "textbook.pdf"
-            } else if d % 2 == 0 {
+            &dir.join(if d % 2 == 0 {
                 "packet-300.pdf"
             } else {
                 "scans-20.pdf"
@@ -211,22 +191,11 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
             g.renderer(),
         );
         // The application's update loop redistributes the tile budget when
-        // the document count changes, including windows that are not scrolling.
-        for parked in &mut held {
-            parked.window.fit_tile_memory();
-        }
+        // the document count changes.
         w.window.fit_tile_memory();
         let mut direction = 1.0;
         for i in 0..steps {
             objc::rc::autoreleasepool(|| {
-                for parked in &mut held {
-                    let replies = parked.arrived();
-                    if !replies.is_empty() {
-                        parked.apply(replies);
-                        pump(parked, cursor);
-                        g.present(parked);
-                    }
-                }
                 if i > 0 && i % 64 == 0 {
                     let zoom = if i / 64 % 2 == 1 {
                         Zoom::In
@@ -271,11 +240,8 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
                 }
                 pump(&mut w, cursor);
                 g.present(&mut w);
-                let mut caches: Vec<(&mut dyn prev::memory_budget::Cache, bool)> = held
-                    .iter_mut()
-                    .chain(std::iter::once(&mut w))
-                    .map(|p| (&mut p.window as &mut dyn prev::memory_budget::Cache, true))
-                    .collect();
+                let mut caches: [(&mut dyn prev::memory_budget::Cache, bool); 1] =
+                    [(&mut w.window, true)];
                 let usage = budget.sample(&mut caches);
                 peak_pictures = peak_pictures.max(usage.bytes());
                 travel += f64::from(
@@ -297,33 +263,10 @@ pub fn run(dir: &Path, steps: usize, documents: usize) {
                 }
             });
         }
-        if overlap && d + 1 < documents {
-            held.push(w);
-            g.sample("parked", d + 1, steps, travel, sharp, frames);
-            continue;
-        }
         drop(w);
         std::thread::sleep(Duration::from_millis(120));
-        for parked in &mut held {
-            parked.window.fit_tile_memory();
-        }
         g.sample("closed", d + 1, steps, travel, sharp, frames);
         heap_sample("closed");
     }
     println!("# peak-kept-pictures-bytes,{peak_pictures}");
-    while let Some(w) = held.pop() {
-        drop(w);
-        std::thread::sleep(Duration::from_millis(120));
-        for parked in &mut held {
-            parked.window.fit_tile_memory();
-        }
-        g.sample("closed", held.len() + 1, steps, travel, sharp, frames);
-        heap_sample("closed");
-    }
-    if std::env::var_os("PREV_BENCH_HEAP_RELIEF").is_some() {
-        println!("# relief-reported-bytes,{}", release_free_heap());
-        std::thread::sleep(Duration::from_millis(300));
-        heap_sample("after_relief");
-        g.sample("after_relief", documents, steps, travel, sharp, frames);
-    }
 }

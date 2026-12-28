@@ -64,12 +64,11 @@ impl Field {
     }
 }
 
-// Generate a permanent appearance with the displayed label or fitted size.
+// Generate a permanent appearance with a password's stars or a fitted size.
 // Restore the exact original value and automatic-size directive afterwards.
 fn draw_field(widget: &mut PdfWidget, field: &Field, form: Option<&PdfObject>) -> Result<()> {
     let mut object = widget.annotation().object();
     let replacement = match field.kind {
-        FieldKind::Choice { combo: true, .. } => Some(("V", field.label(&field.value).to_owned())),
         FieldKind::Text { password: true, .. } => {
             Some(("V", "*".repeat(field.value.chars().count())))
         }
@@ -107,7 +106,7 @@ fn draw_field(widget: &mut PdfWidget, field: &Field, form: Option<&PdfObject>) -
     Ok(())
 }
 
-pub(super) fn refresh_fields(
+pub(crate) fn refresh_fields(
     document: &PdfDocument,
     page: &PdfPage,
     widgets: &[PdfObject],
@@ -136,6 +135,11 @@ pub(super) fn refresh_fields(
                 continue;
             }
             let field = read_field(&widget, kind, space)?;
+            if changed {
+                // Drawing one place of an answer draws the others too,
+                // without a password's stars or a fitted size.
+                widget.mark_changed()?;
+            }
             if changed || !field.value.is_empty() {
                 draw_field(&mut widget, &field, form.as_ref())?;
             }

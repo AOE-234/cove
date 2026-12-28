@@ -133,6 +133,37 @@ fn typing_above_the_view_does_not_leave_words_or_controls_on_the_top_edge() {
 }
 
 #[test]
+fn a_size_can_be_typed_with_a_comma() {
+    use crate::pdf::window::Customize;
+    use favorites::FavoriteEvent as Favorite;
+    use prev_store::settings::{FavoriteStyle, MarkupItem};
+    for typed in ["12,5", " 12.5 "] {
+        assert_eq!(typed_size(typed), Some(12.5));
+        for item in [MarkupItem::Pen, MarkupItem::Text] {
+            let (_dir, mut window) = super::super::tests::open_test_pdf();
+            let _ = window.update(Message::Customize(Customize::Open));
+            for event in [
+                Favorite::New,
+                Favorite::Tool(item),
+                Favorite::Name("Half".into()),
+                Favorite::Size(typed.into()),
+                Favorite::Save,
+            ] {
+                let _ = window.update(Message::Favorite(event));
+            }
+            let saved = window.toolbar_favorites.first().map(|f| f.style.clone());
+            let size = match saved {
+                Some(FavoriteStyle::Pen { width }) => width,
+                Some(FavoriteStyle::Text { size, .. }) => size,
+                other => panic!("{typed}: {other:?}"),
+            };
+            assert_eq!(size, 12.5);
+        }
+    }
+    assert_eq!(typed_size("1,2,5"), None);
+}
+
+#[test]
 fn note_cards_keep_the_same_pixels_after_scrolling_expanding_and_filtering() {
     use iced::advanced::renderer::{Headless, Style};
     use iced_runtime::user_interface::UserInterface;

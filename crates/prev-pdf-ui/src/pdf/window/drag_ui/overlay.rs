@@ -410,6 +410,7 @@ fn drop_veil<'a, M: 'a>(
 
 /// The lines of the card a tab pulled over its own window's page shows
 ///, longest first: its title, the line under it, and the hint.
+pub const ADD_TITLE: [&str; 2] = ["Add to This PDF", "Add to PDF"];
 pub const NEW_WINDOW_TITLE: [&str; 2] = ["Open in New Window", "New Window"];
 pub const NEW_WINDOW_LINE: [&str; 2] = ["Moves this tab to its own window", "Own window"];
 pub const NEW_WINDOW_HINT: [&str; 2] = [
@@ -673,7 +674,7 @@ impl PdfWindow {
         let add_card = ui::probe::probe(
             card.view(
                 "doc.badge.plus",
-                title(["Add to This PDF", "Add to PDF"]),
+                title(ADD_TITLE),
                 both.blocked.map(str::to_owned).unwrap_or(files_label),
                 look(CanvasDropCard::AddToThisPdf),
                 both.blocked.is_some(),

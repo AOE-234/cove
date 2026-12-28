@@ -996,7 +996,8 @@ void *Type_Text_Description_Read(cmsContext ContextID, struct _cms_typehandler_s
     if (!_cmsReadUInt32Number(ContextID, io, &UnicodeCount)) goto Done;
     SizeOfTag -= 2* sizeof(cmsUInt32Number);
 
-    if (UnicodeCount == 0 || SizeOfTag < UnicodeCount*sizeof(cmsUInt16Number)) goto Done;
+    // Cove: sizes are 32 bits here, and wchar_t has four bytes.
+    if (UnicodeCount == 0 || UnicodeCount >= 0x3FFFFFFF || SizeOfTag < UnicodeCount*sizeof(cmsUInt16Number)) goto Done;
 
     UnicodeString = (wchar_t*)_cmsMallocZero(ContextID, (UnicodeCount + 1) * sizeof(wchar_t));
     if (UnicodeString == NULL) goto Done;
@@ -1598,6 +1599,7 @@ void *Type_MLU_Read(cmsContext ContextID, struct _cms_typehandler_struct* self, 
     }
 
     // Now read the remaining of tag and fill all strings. Subtract the directory
+    if (LargestPosition > 0x7FFFFFFF) goto Error; // Cove: as above
     SizeOfTag   = (LargestPosition * sizeof(wchar_t)) / sizeof(cmsUInt16Number);
     if (SizeOfTag == 0)
     {
@@ -4259,6 +4261,7 @@ void *Type_MPEcurve_Read(cmsContext ContextID, struct _cms_typehandler_struct* s
     if (!_cmsReadUInt16Number(ContextID, io, &OutputChans)) return NULL;
 
     if (InputChans != OutputChans) return NULL;
+    if (InputChans >= cmsMAXCHANNELS) return NULL;
 
     GammaTables = (cmsToneCurve**) _cmsCalloc(ContextID, InputChans, sizeof(cmsToneCurve*));
     if (GammaTables == NULL) return NULL;
@@ -4671,6 +4674,7 @@ void *Type_MPE_Read(cmsContext ContextID, struct _cms_typehandler_struct* self, 
     if (NewLUT == NULL) return NULL;
 
     if (!_cmsReadUInt32Number(ContextID, io, &ElementCount)) goto Error;
+    if (ElementCount > 64) goto Error;     // Cove: real profiles have a few
     if (!ReadPositionTable(ContextID, self, io, ElementCount, BaseOffset, NewLUT, ReadMPEElem)) goto Error;
 
     // Check channel count
@@ -5224,7 +5228,7 @@ cmsBool ReadOneWChar(cmsContext ContextID, cmsIOHANDLER* io,  _cmsDICelem* e, cm
       if (!io -> Seek(ContextID, io, e -> Offsets[i])) return FALSE;
 
       nChars = e ->Sizes[i] / sizeof(cmsUInt16Number);
-
+      if (nChars >= 0x3FFFFFFF) return FALSE; // Cove: as above
 
       *wcstr = (wchar_t*) _cmsMallocZero(ContextID, (nChars + 1) * sizeof(wchar_t));
       if (*wcstr == NULL) return FALSE;

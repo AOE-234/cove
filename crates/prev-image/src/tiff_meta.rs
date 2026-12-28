@@ -3,13 +3,18 @@
 //! XMP. img-parts, which does this for JPEG, PNG and WebP, has no TIFF.
 
 use exif::experimental::Writer;
-use exif::{Context, Field, In, Reader, Tag, Value};
+use exif::{Context, Field, In, Tag, Value};
 
 /// XMLPacket, where TIFF keeps XMP.
 const XMP: u16 = 700;
 
 pub fn is_tiff(file: &[u8]) -> bool {
     file.starts_with(b"II*\0") || file.starts_with(b"MM\0*")
+}
+
+/// The kind for files over 4 GB. Only its profile can be read here.
+pub(crate) fn is_big(file: &[u8]) -> bool {
+    file.starts_with(b"II+\0") || file.starts_with(b"MM\0+")
 }
 
 /// Tags that describe how a TIFF's pixels are laid out, which come from
@@ -34,6 +39,7 @@ fn is_layout(tag: Tag) -> bool {
                 | 279 // StripByteCounts
                 | 284 // PlanarConfiguration
                 | 317 // Predictor
+                | 320 // ColorMap
                 | 322..=325 // Tile layout
                 | 330 // SubIFDs
                 | 338 // ExtraSamples
@@ -74,27 +80,44 @@ fn strips<'a>(tiff: &'a [u8], exif: &exif::Exif) -> Option<Vec<&'a [u8]>> {
 /// TIFF tags, and the orientation reset. `None` when either cannot be
 /// read, in which case the caller keeps `encoded` as it is.
 pub fn carry(original: &[u8], encoded: &[u8]) -> Option<Vec<u8>> {
-    let reader = Reader::new();
-    let source = reader.read_raw(original.to_vec()).ok()?;
-    rewrite(&source, Some(encoded))
+    // The reader holds the whole file, so it goes before the next one comes.
+    let (fields, little_endian) = {
+        let source = crate::exif_read::block(original.to_vec())?;
+        (kept(&source, true)?, source.little_endian())
+    };
+    write(Some(encoded), fields.iter(), little_endian)
 }
 
 /// Rebuild only the primary fields. Copying an EXIF block verbatim also
 /// copies any secondary directories, preview strips and unreferenced bytes.
-pub fn edited_exif(original: &[u8]) -> Option<Vec<u8>> {
-    let source = Reader::new().read_raw(original.to_vec()).ok()?;
-    rewrite(&source, None)
+/// Where there is not room for all, the maker's notes go first.
+pub fn edited_exif(original: &[u8], most: usize) -> Option<Vec<u8>> {
+    let source = crate::exif_read::block(original.to_vec())?;
+    let fits = |maker| {
+        write(None, kept(&source, maker)?.iter(), source.little_endian())
+            .filter(|block| block.len() <= most)
+    };
+    fits(true).or_else(|| fits(false))
 }
 
-fn rewrite(source: &exif::Exif, encoded: Option<&[u8]>) -> Option<Vec<u8>> {
+/// What an edited picture keeps of the fields of `source`, with the maker's
+/// notes only when they are asked for and stand by themselves.
+fn kept(source: &exif::Exif, maker: bool) -> Option<Vec<Field>> {
     let packet = packet(source).map(|packet| Field {
         tag: Tag(Context::Tiff, XMP),
         ifd_num: In::PRIMARY,
         value: Value::Byte(crate::xmp::for_edited(packet)),
     });
-    let others = source.fields().filter(|field| match field.tag {
+    let others = crate::exif_read::fields(source)?;
+    let others = others.into_iter().filter(|field| match field.tag {
+        tag if is_layout(tag) => false,
         // Maker notes can contain a second, camera-specific preview.
-        Tag::MakerNote | Tag(Context::Tiff, XMP) => false,
+        Tag::MakerNote => {
+            maker
+                && matches!(&field.value, Value::Undefined(notes, _)
+                    if crate::exif_edit::maker_stands_alone(notes))
+        }
+        Tag(Context::Tiff, XMP) => false,
         // A resize can outgrow a camera's SHORT field. The new image header
         // gives the actual dimensions, just as for HEIC.
         Tag::PixelXDimension | Tag::PixelYDimension => false,
@@ -104,14 +127,13 @@ fn rewrite(source: &exif::Exif, encoded: Option<&[u8]>) -> Option<Vec<u8>> {
         },
         _ => !matches!(field.value, Value::Unknown(..)),
     });
-
-    write(encoded, others.chain(&packet), source.little_endian())
+    Some(others.cloned().chain(packet).collect())
 }
 
 /// Read both BYTE and UNDEFINED profiles without copying the whole TIFF.
 pub fn profile(file: &[u8]) -> Option<Vec<u8>> {
     use tiff::tags::{Type, ValueBuffer};
-    if !is_tiff(file) {
+    if !is_tiff(file) && !is_big(file) {
         return None;
     }
     let mut reader = tiff::decoder::Decoder::new(std::io::Cursor::new(file)).ok()?;
@@ -139,15 +161,18 @@ fn write<'a>(
     little_endian: bool,
 ) -> Option<Vec<u8>> {
     let mut writer = Writer::new();
-    let target;
+    let layout: Vec<Field>;
     let data;
     if let Some(encoded) = encoded {
-        target = Reader::new().read_raw(encoded.to_vec()).ok()?;
+        // This reader too is gone before the new file is written.
+        let target = crate::exif_read::block(encoded.to_vec())?;
         data = strips(encoded, &target)?;
-        for field in target.fields().filter(|field| field.ifd_num == In::PRIMARY) {
-            if is_layout(field.tag) && field.tag != Tag::Orientation {
-                writer.push_field(field);
-            }
+        let fields = target.fields().filter(|field| {
+            field.ifd_num == In::PRIMARY && is_layout(field.tag) && field.tag != Tag::Orientation
+        });
+        layout = fields.cloned().collect();
+        for field in &layout {
+            writer.push_field(field);
         }
         writer.set_strips(&data, In::PRIMARY);
     }
@@ -162,7 +187,9 @@ fn write<'a>(
             writer.push_field(field);
         }
     }
-    let mut out = std::io::Cursor::new(Vec::new());
+    // Room for the picture and its notes at once, not doubled as it grows.
+    let room = encoded.map_or(0, |file| file.len() + (1 << 20));
+    let mut out = std::io::Cursor::new(Vec::with_capacity(room));
     writer.write(&mut out, little_endian).ok()?;
     Some(out.into_inner())
 }
@@ -172,7 +199,7 @@ pub fn xmp(file: &[u8]) -> Option<Vec<u8>> {
     if !is_tiff(file) {
         return None;
     }
-    packet(&Reader::new().read_raw(file.to_vec()).ok()?)
+    packet(&crate::exif_read::block(file.to_vec())?)
 }
 
 fn packet(exif: &exif::Exif) -> Option<Vec<u8>> {
@@ -187,6 +214,7 @@ fn packet(exif: &exif::Exif) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use exif::Reader;
 
     /// A small TIFF with a make, an EXIF exposure time, GPS, an ICC profile
     /// stand-in, XMP and a sideways orientation.
@@ -377,8 +405,8 @@ fn edited_exif_does_not_describe_the_old_pixel_dimensions() {
         value: Value::Short(vec![640]),
     };
     let original = write(None, std::iter::once(&old), true).unwrap();
-    let new = Reader::new()
-        .read_raw(edited_exif(&original).unwrap())
+    let new = exif::Reader::new()
+        .read_raw(edited_exif(&original, usize::MAX).unwrap())
         .unwrap();
     assert!(new.get_field(Tag::PixelXDimension, In::PRIMARY).is_none());
 }

@@ -38,6 +38,13 @@ pub struct Structure(fz_structure);
 #[derive(Debug, Clone, Copy)]
 pub struct Metatext(fz_metatext);
 
+impl Metatext {
+    /// Words to read out and copy instead of the letters shown.
+    pub fn replaces_letters(self) -> bool {
+        self.0 == FZ_METATEXT_ACTUALTEXT
+    }
+}
+
 /// Borrowed from MuPDF while it calls a [`NativeDevice`].
 pub struct DefaultColorspaces {
     inner: *mut fz_default_colorspaces,

@@ -85,6 +85,23 @@ fn crop_and_resize_change_size() {
 }
 
 #[test]
+fn a_smaller_copy_keeps_the_colors_beside_clear_dots() {
+    let image = RgbaImage::from_fn(12, 4, |x, _| match x {
+        0..5 => Rgba([255; 4]),
+        _ => Rgba([0; 4]),
+    });
+    let half = Operation::Resize {
+        width: 6,
+        height: 2,
+    };
+    let small = half.apply(image);
+    assert!(small.pixels().any(|dot| (1..255).contains(&dot[3])));
+    for dot in small.pixels().filter(|dot| dot[3] > 0) {
+        assert_eq!(dot.0[..3], [255; 3], "{dot:?}");
+    }
+}
+
+#[test]
 fn output_size_follows_the_operations() {
     let mut stack = EditStack::default();
     stack.push(Operation::Rotate(1));

@@ -281,10 +281,10 @@ tiff_expand_colormap(fz_context *ctx, struct tiff *tiff)
 	if (tiff->colormaplen < (unsigned)maxval * 3)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "insufficient colormap data");
 
-	/* Cove: a pixel becomes as much as 8 bytes. */
-	if (tiff->imagewidth > UINT_MAX / 8)
-		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
 	if (tiff->imagelength > UINT_MAX / tiff->imagewidth / (tiff->samplesperpixel + 2))
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
+	/* Cove: a row takes up to eight bytes for each pixel now. */
+	if (tiff->imagewidth > UINT_MAX / 8)
 		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
 
 	srcstride = ((size_t)tiff->imagewidth * (1 + tiff->extrasamples) * tiff->bitspersample + 7) / 8;
@@ -300,8 +300,8 @@ tiff_expand_colormap(fz_context *ctx, struct tiff *tiff)
 	for (y = 0; y < tiff->imagelength; y++)
 	{
 		int s = 0;
-		src = tiff->samples + (unsigned int)(tiff->stride * y);
-		dst = samples + (unsigned int)(stride * y);
+		src = tiff->samples + (size_t)tiff->stride * y;
+		dst = samples + (size_t)stride * y;
 
 		for (x = 0; x < tiff->imagewidth; x++)
 		{
@@ -329,6 +329,15 @@ tiff_expand_colormap(fz_context *ctx, struct tiff *tiff)
 
 	tiff->samplesperpixel += 2;
 	tiff->bitspersample = 16;
+	/* Photometric handling can change the bit depth. */
+	if (tiff->imagewidth > (UINT_MAX - 7) / tiff->samplesperpixel / tiff->bitspersample)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
+	if (tiff->imagelength > UINT_MAX / tiff->imagewidth / (tiff->samplesperpixel + 2) / (tiff->bitspersample / 8 + 1))
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
+	if (tiff->tilewidth > (UINT_MAX - 7) / tiff->samplesperpixel / tiff->bitspersample)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "tile too large");
+	if (tiff->imagewidth > INT_MAX / tiff->samplesperpixel)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
 	tiff->stride = stride;
 	fz_free(ctx, tiff->samples);
 	tiff->samples = samples;
@@ -405,7 +414,7 @@ tiff_decode_data(fz_context *ctx, struct tiff *tiff, const unsigned char *rp, un
 			if (tiff->jpegtables && (int)tiff->jpegtableslen > 0)
 				jpegtables = fz_open_memory(ctx, tiff->jpegtables, tiff->jpegtableslen);
 
-			stm = fz_open_dctd(ctx, encstm,
+			stm = fz_open_dctd(ctx, encstm, 0,
 					tiff->photometric == 2 || tiff->photometric == 3 ? 0 : -1,
 					1,
 					0,
@@ -1331,6 +1340,22 @@ tiff_ycc_to_rgb(fz_context *ctx, struct tiff *tiff)
 }
 
 static void
+tiff_check_size(fz_context *ctx, struct tiff *tiff)
+{
+	/* Bug 706071: Check for overflow in the stride calculation separately. */
+	if (tiff->imagewidth > (UINT_MAX - 7) / tiff->samplesperpixel / tiff->bitspersample)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
+	if (tiff->imagelength > UINT_MAX / tiff->imagewidth / (tiff->samplesperpixel + 2) / (tiff->bitspersample / 8 + 1))
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
+	/* Cove: the same for a tile, which can be wider than its image. */
+	if (tiff->tilewidth > (UINT_MAX - 7) / tiff->samplesperpixel / tiff->bitspersample)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image tile too large");
+	/* Cove: the samples of a row are counted in an int. */
+	if (tiff->imagewidth > INT_MAX / tiff->samplesperpixel)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
+}
+
+static void
 tiff_decode_ifd(fz_context *ctx, struct tiff *tiff)
 {
 	unsigned i;
@@ -1345,14 +1370,7 @@ tiff_decode_ifd(fz_context *ctx, struct tiff *tiff)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "components per pixel out of range");
 	if (tiff->samplesperpixel < tiff->extrasamples)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "components per pixel out of range when compared to extra samples");
-	/* Bug 706071: Check for overflow in the stride calculation separately. */
-	if (tiff->imagewidth > (UINT_MAX - 7) / tiff->samplesperpixel / tiff->bitspersample)
-		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
-	if (tiff->imagelength > UINT_MAX / tiff->imagewidth / (tiff->samplesperpixel + 2) / (tiff->bitspersample / 8 + 1))
-		fz_throw(ctx, FZ_ERROR_LIMIT, "image too large");
-	/* Cove: the same for a tile, which can be wider than its image. */
-	if (tiff->tilewidth > (UINT_MAX - 7) / tiff->samplesperpixel / tiff->bitspersample)
-		fz_throw(ctx, FZ_ERROR_LIMIT, "image tile too large");
+	tiff_check_size(ctx, tiff);
 	if (tiff->tilewidth & 0xf)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "tile width not a multiple of 16");
 	if (tiff->tilelength & 0xf)
@@ -1437,6 +1455,8 @@ tiff_decode_ifd(fz_context *ctx, struct tiff *tiff)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "unknown photometric: %d", tiff->photometric);
 	}
 
+	/* Cove: two of the kinds above changed the bits per sample. */
+	tiff_check_size(ctx, tiff);
 	tiff->stride = (tiff->imagewidth * tiff->samplesperpixel * tiff->bitspersample + 7) / 8;
 	tiff->tilestride = (tiff->tilewidth * tiff->samplesperpixel * tiff->bitspersample + 7) / 8;
 	if (tiff->tilestride && tiff->tilelength > UINT_MAX / tiff->tilestride)
@@ -1568,7 +1588,7 @@ tiff_decode_jpeg(fz_context *ctx, struct tiff *tiff)
 	fz_try(ctx)
 	{
 		rawstm = fz_open_memory(ctx, tiff->bp + tiff->jpegofs, tiff->jpeglen);
-		stm = fz_open_dctd(ctx, rawstm, -1, 1, 0, NULL);
+		stm = fz_open_dctd(ctx, rawstm, 0, -1, 1, 0, NULL);
 		size = (unsigned)fz_read(ctx, stm, tiff->samples, wlen);
 	}
 	fz_always(ctx)

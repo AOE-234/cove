@@ -270,7 +270,6 @@ pages-paste = { $count ->
     [one] Colar Página
    *[other] Colar { $count } Páginas
 }
-pages-crop = Recortar para a Seleção
 pages-select-all = Selecionar Todas as Páginas
 pages-delete = { $count ->
     [one] Apagar Página
@@ -297,8 +296,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Não foi possível apagar as versões anteriores: { $error }
 pages-redact-title = Aplicar as tarjas?
 pages-redact-body = { $count ->
-    [one] O texto, as imagens e os desenhos sob a marca são removidos do documento para sempre, e a marca vira uma caixa preta. Isso não pode ser desfeito, e as versões anteriores deste arquivo que o Cove guarda são apagadas.
-   *[other] O texto, as imagens e os desenhos sob as { $count } marcas são removidos do documento para sempre, e as marcas viram caixas pretas. Isso não pode ser desfeito, e as versões anteriores deste arquivo que o Cove guarda são apagadas.
+    [one] O texto, as imagens, os desenhos, as anotações e os campos de formulário sob a marca são removidos do documento para sempre, e a marca vira uma caixa preta. Isso não pode ser desfeito, e as versões anteriores deste arquivo que o Cove guarda são apagadas.
+   *[other] O texto, as imagens, os desenhos, as anotações e os campos de formulário sob as { $count } marcas são removidos do documento para sempre, e as marcas viram caixas pretas. Isso não pode ser desfeito, e as versões anteriores deste arquivo que o Cove guarda são apagadas.
 }
 # Button that applies redactions.
 pages-redact-apply = Aplicar
@@ -745,6 +744,7 @@ menu-zoom-to-fit = Ajustar à Janela
 menu-inspector = Mostrar Inspetor
 menu-slideshow = Apresentação de Slides
 menu-full-screen = Entrar em Tela Cheia
+menu-exit-full-screen = Sair da Tela Cheia
 menu-go = Ir
 menu-next-page = Próxima Página
 menu-previous-page = Página Anterior

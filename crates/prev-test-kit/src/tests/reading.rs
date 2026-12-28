@@ -35,93 +35,10 @@ fn pdf_fixture_sized(width: f32, height: f32, name: &str, write: impl FnOnce(&Pa
     app
 }
 
-pub fn pump(app: &mut App) -> bool {
-    use iced::advanced::Renderer as _;
-    let held = app.held.as_mut().unwrap();
-    held.pool.run_until_stalled();
-    while let Ok(action) = held.receiver.try_recv() {
-        match action {
-            iced_runtime::Action::Image(iced_runtime::image::Action::Allocate(handle, sender)) => {
-                app.renderer.allocate_image(&handle, move |allocation| {
-                    let _ = sender.send(allocation);
-                });
-            }
-            iced_runtime::Action::Widget(op) => app.pending.push(op),
-            iced_runtime::Action::Output(msg) => app.ready.push(msg),
-            _ => {}
-        }
-    }
-    if !app.ready.is_empty() || !app.pending.is_empty() {
-        app.drain();
-        app.settle(vec![]);
-        return true;
-    }
-    false
-}
-
-pub fn finish(app: &mut App) {
-    let start = Instant::now();
-    let mut quiet = start;
-    loop {
-        if pump(app) {
-            quiet = Instant::now();
-        }
-        // Either pane may be saving. Only the active tab needs to be drawn.
-        let ready = app.prev.share_wait.is_none()
-            && app.prev.folder_hold(app.id).is_none()
-            && app
-                .prev
-                .windows
-                .values()
-                .flat_map(|window| &window.tabs)
-                .all(|tab| app.prev.save_state(tab.id) != prev::saving::SaveState::Saving)
-            && match &app.window().active_tab().content {
-                Content::Document(doc) => {
-                    doc.pdf.as_ref().is_some_and(|p| {
-                        p.viewer().is_some_and(|v| {
-                            v.search.query.is_empty()
-                                || (v.search.finished && v.search.ocr_scanning.is_none())
-                        })
-                    }) || doc.images.as_ref().is_some_and(|p| {
-                        p.shown_image().is_some() && p.markup_shown() == p.markup_ready_shown()
-                    }) || doc.markdown.as_ref().is_some_and(|p| p.counts().0 > 0)
-                }
-                _ => false,
-            };
-        let quiet_limit = if std::env::var_os("CI").is_some() {
-            Duration::from_millis(250)
-        } else {
-            Duration::from_millis(100)
-        };
-        // With the queue drained and no stream left to send another
-        // message, the ready window cannot change while we sleep. An open
-        // Markdown file keeps one stream, which watches for outside changes.
-        let watching = app
-            .prev
-            .windows
-            .values()
-            .flat_map(|window| &window.tabs)
-            .filter(|tab| match &tab.content {
-                Content::Document(doc) => doc.markdown.as_ref().is_some_and(|m| m.counts().0 > 0),
-                _ => false,
-            })
-            .count();
-        let idle = std::rc::Rc::strong_count(&app.held.as_ref().unwrap().sender) <= 1 + watching
-            && app.ready.is_empty()
-            && app.pending.is_empty();
-        if ready && (idle || quiet.elapsed() > quiet_limit) {
-            return;
-        }
-        // Only a true hang fails here: under a full suite's load a
-        // document has taken over 40 s to finish drawing and searching
-        // (under heavy CI load), and passed alone in about 13 s.
-        assert!(
-            start.elapsed() < Duration::from_secs(120),
-            "fixture never settled within 120 s"
-        );
-        std::thread::sleep(Duration::from_millis(2));
-    }
-}
+// Markdown keeps a watcher open. Other streams may also outlive the work a
+// test expects. Under load a search can take 40 seconds, so allow two minutes.
+mod settle;
+pub use settle::{finish, pump, wait_for};
 
 /// Runs a test that changes shared state again in its own process. True there,
 /// where it goes on; false in the first, where it has passed and is done.
@@ -196,6 +113,44 @@ pub fn laid_out_labels(app: &mut App) -> Vec<(String, Rectangle)> {
     let mut labels = Labels(Vec::new());
     app.operate(&mut labels);
     labels.0
+}
+
+#[derive(Debug, Default)]
+pub struct GeometryTree {
+    pub texts: Vec<(String, Rectangle)>,
+    /// Each with the containers around it, outermost first.
+    pub text_ancestors: Vec<(String, Rectangle, Vec<Rectangle>)>,
+    pub active: Vec<Rectangle>,
+    pub pending: Option<Rectangle>,
+}
+
+impl Operation for GeometryTree {
+    fn container(&mut self, _id: Option<&iced::widget::Id>, bounds: Rectangle) {
+        self.pending = Some(bounds);
+    }
+
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        let pushed = self.pending.take();
+        if let Some(bounds) = pushed {
+            self.active.push(bounds);
+        }
+        operate(self);
+        if pushed.is_some() {
+            self.active.pop();
+        }
+    }
+
+    fn text(&mut self, _id: Option<&iced::widget::Id>, bounds: Rectangle, content: &str) {
+        self.texts.push((content.to_owned(), bounds));
+        self.text_ancestors
+            .push((content.to_owned(), bounds, self.active.clone()));
+    }
+}
+
+pub fn inspect_geometry(app: &mut App) -> GeometryTree {
+    let mut tree = GeometryTree::default();
+    app.operate(&mut tree);
+    tree
 }
 
 pub fn search_bounds(app: &mut App) -> Rectangle {
@@ -385,6 +340,39 @@ pub fn named_key(key: keyboard::key::Named) -> Event {
         text: None,
         repeat: false,
     })
+}
+
+/// One key as the Mac sends it: to the page first, then to the app with
+/// what became of it there, as the window's own listener tells it.
+pub fn strike(app: &mut App, key: Key, modifiers: Modifiers) {
+    use iced::event::Status;
+    let mut event = named_key(keyboard::key::Named::Escape);
+    if let Event::Keyboard(keyboard::Event::KeyPressed {
+        key: pressed,
+        modified_key,
+        physical_key,
+        modifiers: held,
+        text,
+        ..
+    }) = &mut event
+    {
+        if let Key::Character(typed) = &key {
+            *text = Some(typed.clone());
+        }
+        *physical_key =
+            keyboard::key::Physical::Unidentified(keyboard::key::NativeCode::Unidentified);
+        (*pressed, *modified_key, *held) = (key.clone(), key.clone(), modifiers);
+    }
+    app.settle(vec![]);
+    let mut messages = vec![];
+    let (_, statuses) = app.probe(|probe| probe.update(&[event], &mut messages));
+    if statuses == [Status::Ignored] {
+        messages.push(Message::Key(app.id, key, modifiers));
+    } else if key == Key::Named(keyboard::key::Named::Escape) {
+        messages.push(Message::EscapeCaptured(app.id));
+    }
+    app.deliver(messages);
+    app.settle(vec![]);
 }
 
 pub fn press_at(app: &mut App, x: f32, y: f32) {

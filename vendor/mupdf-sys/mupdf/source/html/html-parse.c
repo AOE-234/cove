@@ -23,6 +23,7 @@
 #include "mupdf/fitz.h"
 #include "mupdf/ucdn.h"
 #include "html-imp.h"
+#include "../fitz/image-imp.h"
 
 #include <string.h>
 #include <stdio.h>
@@ -313,14 +314,58 @@ static void add_flow_shyphen(fz_context *ctx, fz_pool *pool, fz_html_box *top, f
 	(void)add_flow(ctx, pool, top, inline_box, FLOW_SHYPHEN, 0);
 }
 
+/* Cove: measuring and drawing a word cost the square of its length. */
+#define LONGEST_WORD 2000
+
+/* Marks and joiners belong to the letter before them, or to those on both sides. */
+static int joins_letters(int c)
+{
+	int cat = ucdn_get_general_category(c);
+	return c == 0x200C || c == 0x200D || cat == UCDN_GENERAL_CATEGORY_MC ||
+		cat == UCDN_GENERAL_CATEGORY_ME || cat == UCDN_GENERAL_CATEGORY_MN;
+}
+
+/* Where a word is cut: after the last letter that fits and joins nothing, or, if
+ * there is none, after the last that fits. */
+static const char *end_of_piece(const char *a, const char *b)
+{
+	const char *s = a, *cut = NULL, *last = a;
+	int c, joined = 1;
+
+	if (b - a <= LONGEST_WORD)
+		return b;
+	while (s - a <= LONGEST_WORD)
+	{
+		int n = fz_chartorune(&c, s);
+		int joins = joins_letters(c);
+		last = s;
+		if (!joins && !joined)
+			cut = s;
+		joined = joins;
+		s += n;
+	}
+	return cut ? cut : last;
+}
+
 static void add_flow_word(fz_context *ctx, fz_pool *pool, fz_html_box *top, fz_html_box *inline_box, const char *a, const char *b, int lang)
 {
-	fz_html_flow *flow = add_flow(ctx, pool, top, inline_box, FLOW_WORD, b - a + 1);
-	if (flow == NULL)
-		return;
-	memcpy(flow->content.text, a, b - a);
-	flow->content.text[b - a] = 0;
-	flow->markup_lang = lang;
+	int first = 1;
+
+	/* No line may end between two pieces, unless it may end within a word. */
+	do
+	{
+		const char *e = end_of_piece(a, b);
+		fz_html_flow *flow = add_flow(ctx, pool, top, inline_box, FLOW_WORD, e - a + 1);
+		if (flow == NULL)
+			return;
+		memcpy(flow->content.text, a, e - a);
+		flow->content.text[e - a] = 0;
+		flow->markup_lang = lang;
+		flow->overflow_wrap = !first && inline_box->style->overflow_wrap == OVERFLOW_WRAP_BREAK_WORD;
+		first = 0;
+		a = e;
+	}
+	while (a < b);
 }
 
 static void add_flow_image(fz_context *ctx, fz_pool *pool, fz_html_box *top, fz_html_box *inline_box, fz_image *img)
@@ -638,12 +683,29 @@ static void generate_text(fz_context *ctx, fz_html_box *box, const char *text, i
 	}
 }
 
+/* Cove: the bytes say what kind of picture it is, whatever its label says. A note
+ * in a PDF can hold any, so only those that belong in HTML are read. */
+static fz_image *new_web_image(fz_context *ctx, fz_buffer *buf)
+{
+	fz_image *img;
+	int kind = buf->len >= 8 ? fz_recognize_image_format(ctx, buf->data) : FZ_IMAGE_UNKNOWN;
+	if (kind != FZ_IMAGE_JPEG && kind != FZ_IMAGE_PNG && kind != FZ_IMAGE_GIF)
+		fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "not a JPEG, PNG or GIF picture");
+	img = fz_new_image_from_buffer(ctx, buf);
+	/* A PNG of 16 bits takes 12 bytes a dot while it is read. JPEG has its own check. */
+	if (kind != FZ_IMAGE_JPEG && (size_t)img->w * img->h > fz_picture_budget(buf->len) / 12)
+	{
+		fz_drop_image(ctx, img);
+		fz_throw(ctx, FZ_ERROR_LIMIT, "too many dots for a picture in a note");
+	}
+	return img;
+}
+
 static fz_image *load_html_image(fz_context *ctx, fz_archive *zip, const char *base_uri, const char *src)
 {
 	char path[2048];
 	fz_image *img = NULL;
 	fz_buffer *buf = NULL;
-	int type;
 
 	fz_var(img);
 	fz_var(buf);
@@ -665,12 +727,7 @@ static fz_image *load_html_image(fz_context *ctx, fz_archive *zip, const char *b
 			fz_cleanname(path);
 			buf = fz_read_archive_entry(ctx, zip, path);
 		}
-		/* Cove: the bytes, not the label, choose the reader. A note in a PDF
-		 * gets here as its page opens, so only everyday kinds are read. */
-		type = buf->len >= 8 ? fz_recognize_image_format(ctx, buf->data) : FZ_IMAGE_UNKNOWN;
-		if (type != FZ_IMAGE_JPEG && type != FZ_IMAGE_PNG && type != FZ_IMAGE_GIF)
-			fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "unsupported image in html");
-		img = fz_new_image_from_buffer(ctx, buf);
+		img = new_web_image(ctx, buf);
 	}
 	fz_always(ctx)
 		fz_drop_buffer(ctx, buf);
@@ -1121,6 +1178,10 @@ static fz_html_box *gen2_block(fz_context *ctx, struct genstate *g, fz_html_box 
 static void
 push_colstyle(fz_context *ctx, table_styles *ts, col_style cs)
 {
+	/* Cove: no cell reaches further either. */
+	if (ts->ncols >= 1000)
+		return;
+
 	if (ts->ncols == ts->maxcols)
 	{
 		int newmax = ts->maxcols * 2;
@@ -1138,9 +1199,8 @@ static void gen2_col(fz_context *ctx, struct genstate *g, fz_html_box *root_box,
 	const char *span = fz_xml_att(node, "span");
 	col_style cs = { 0 };
 	int i;
-	int n = span ? fz_atoi(span) : 1;
-	if (n < 1)
-		n = 1;
+	/* Cove: as many as rowspan and colspan may be. */
+	int n = fz_clampi(span ? fz_atoi(span) : 1, 1, 1000);
 
 	/* Get the col styles. */
 	fz_css_colstyle(&cs, match);
@@ -1653,7 +1713,7 @@ load_fb2_images(fz_context *ctx, fz_xml *root)
 		{
 			b64 = fz_new_text_from_xml(ctx, binary);
 			buf = fz_new_buffer_from_base64(ctx, b64, strlen(b64));
-			img = fz_new_image_from_buffer(ctx, buf);
+			img = new_web_image(ctx, buf);
 		}
 		fz_always(ctx)
 		{

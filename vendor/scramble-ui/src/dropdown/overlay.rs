@@ -11,6 +11,7 @@ pub(super) struct Menu<'a, 'b, Message> {
     /// The width the widest entry needs.
     pub(super) natural: f32,
     pub(super) anchor: Rectangle,
+    pub(super) top_room: f32,
 }
 
 impl<Message> Menu<'_, '_, Message> {
@@ -34,7 +35,7 @@ impl<Message: Clone> iced_overlay::Overlay<Message, Theme, iced::Renderer>
         // window; as tall as its items or the room on the roomier side.
         let width = self.natural.max(self.anchor.width).min(bounds.width).ceil();
         let below = bounds.height - (self.anchor.y + self.anchor.height + GAP);
-        let above = self.anchor.y - GAP;
+        let above = self.anchor.y - GAP - self.top_room;
         let limits = layout::Limits::new(
             Size::new(width, 0.0),
             Size::new(width, below.max(above).max(0.0)),
@@ -44,7 +45,6 @@ impl<Message: Clone> iced_overlay::Overlay<Message, Theme, iced::Renderer>
             .as_widget_mut()
             .layout(self.tree, renderer, &limits);
         let size = node.size();
-        // Lined up with the button's start.
         let x = if dir::rtl() {
             self.anchor.x + self.anchor.width - size.width
         } else {
@@ -113,6 +113,7 @@ impl<Message: Clone> iced_overlay::Overlay<Message, Theme, iced::Renderer>
                 self.close(shell);
                 return;
             }
+            Event::Window(window::Event::Unfocused) => self.close(shell),
             _ => {}
         }
         // The rows' choices, each saying whether it closes the menu.
@@ -131,13 +132,17 @@ impl<Message: Clone> iced_overlay::Overlay<Message, Theme, iced::Renderer>
         }
         // Presses and scrolls stay in the menu; moves go on, so what lies
         // under it, such as the button's tooltip, sees the pointer leave.
-        if let Event::Mouse(
-            mouse::Event::ButtonPressed(_)
-            | mouse::Event::ButtonReleased(_)
-            | mouse::Event::WheelScrolled { .. },
-        ) = event
-            && cursor.is_over(bounds)
-        {
+        // Keys stay too, or Delete would act on the page under the menu.
+        let kept = match event {
+            Event::Mouse(
+                mouse::Event::ButtonPressed(_)
+                | mouse::Event::ButtonReleased(_)
+                | mouse::Event::WheelScrolled { .. },
+            ) => cursor.is_over(bounds),
+            Event::Keyboard(keyboard::Event::KeyPressed { .. }) => true,
+            _ => false,
+        };
+        if kept {
             shell.capture_event();
         }
     }

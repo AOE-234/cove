@@ -72,16 +72,8 @@ impl Prev {
         }
         self.reading_app_picker = true;
         Task::perform(
-            async move {
-                rfd::AsyncFileDialog::new()
-                    .set_title(&prev::fl!("reading-choose-app"))
-                    .set_directory("/Applications")
-                    .add_filter("Applications", &["app"])
-                    .pick_file()
-                    .await
-                    .map(|file| file.path().to_owned())
-            },
-            move |picked| Message::ReadingAppChosen(id, choose_only, picked),
+            dialog::choose_apps(prev::fl!("reading-choose-app"), false),
+            move |picked| Message::ReadingAppChosen(id, choose_only, picked.into_iter().next()),
         )
     }
     pub fn reading_app_chosen(

@@ -26,6 +26,12 @@
 typedef struct {
     uint32_t n_symbols;
     Jbig2Image **glyphs;
+    /* What the arithmetic decoder had learned at the end, when a later
+       dictionary goes on from there (7.4.2.2). Or NULL. */
+    Jbig2ArithCx *GB_stats;
+    Jbig2ArithCx *GR_stats;
+    int SDTEMPLATE;
+    bool SDRTEMPLATE;
 } Jbig2SymbolDict;
 
 /* decode a symbol dictionary segment and store the results */
@@ -47,6 +53,10 @@ Jbig2SymbolDict *jbig2_sd_cat(Jbig2Ctx *ctx, uint32_t n_dicts, Jbig2SymbolDict *
 /* count the number of dictionary segments referred
    to by the given segment */
 uint32_t jbig2_sd_count_referred(Jbig2Ctx *ctx, Jbig2Segment *segment);
+
+/* add up the symbols of several dictionaries, or return -1
+   if they are more than a segment may use */
+int jbig2_sd_count_symbols(Jbig2Ctx *ctx, uint32_t segment_number, const Jbig2SymbolDict *const *dicts, uint32_t n_dicts, uint32_t *n_symbols);
 
 /* return an array of pointers to symbol dictionaries referred
    to by a segment */

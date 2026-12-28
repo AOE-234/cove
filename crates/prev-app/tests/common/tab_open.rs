@@ -314,6 +314,67 @@ mod tests {
         assert_eq!(driver.prev.active(window), Some(fast_doc));
     }
 
+    const LIMIT: Duration = Duration::from_secs(30);
+
+    /// Keeps files named "Slow" unread while their folder holds "wait".
+    fn waiting(path: &Path) -> std::io::Result<Option<FileKind>> {
+        let started = std::time::Instant::now();
+        let slow = path.file_name().unwrap().to_string_lossy().contains("Slow");
+        while slow && path.with_file_name("wait").exists() && started.elapsed() < LIMIT {
+            // waits: a pause between two looks at the folder.
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        filetype::detect_path(path)
+    }
+
+    #[test]
+    fn a_photo_that_arrives_after_another_went_to_the_trash_joins_the_filmstrip() {
+        for trashed in [0, 1] {
+            let dir = crate::app::test_folder();
+            let photos = ["One.png", "Two.png", "Three Slow.png"].map(|name| {
+                let path = dir.path().join(name);
+                ImageFixture::rgb(&path, 8, 6, [90, 50, 70]);
+                path.canonicalize().unwrap()
+            });
+            let wait = photos[0].with_file_name("wait");
+            std::fs::write(&wait, "").unwrap();
+            let mut d = Driver::new();
+            let open = d
+                .prev
+                .open_with_probe(photos.to_vec(), OpenFrom::External, waiting);
+            d.add(open);
+            let both = |d: &Driver| {
+                let id = *d.prev.windows.keys().next()?;
+                (d.images(id)?.paths().count() == 2).then_some(id)
+            };
+            assert!(d.run_until(LIMIT, |d| both(d).is_some()));
+            let id = both(&d).unwrap();
+            let doc = d.prev.doc(id);
+            let gone = &photos[trashed];
+            let index = d.images(id).unwrap().index_of(gone).unwrap();
+            d.send_image(doc, image_window::Message::Select(index));
+            assert!(d.run_until(LIMIT, |d| d.images(id).unwrap().is_current_ready()));
+            let started = std::time::Instant::now();
+            while gone.exists() {
+                assert!(started.elapsed() < LIMIT, "never reached the test Trash");
+                // waits: a pause between two tries.
+                d.run_for(Duration::from_millis(20));
+                d.send_image(doc, image_window::Message::TrashCurrent);
+            }
+
+            std::fs::remove_file(&wait).unwrap();
+            assert!(d.run_until(LIMIT, |d| d.prev.open_batches.is_empty()));
+            let left = [&photos[1 - trashed], &photos[2]];
+            assert_eq!(d.images(id).unwrap().paths().collect::<Vec<_>>(), left);
+            let index = d.images(id).unwrap().index_of(left[1]).unwrap();
+            d.send_image(doc, image_window::Message::Select(index));
+            assert!(d.run_until(LIMIT, |d| {
+                let images = d.images(id).unwrap();
+                images.current_path() == left[1] && images.shown_image().is_some()
+            }));
+        }
+    }
+
     mod several {
         //! Two or more recent files picked on Start open together.
         use super::*;
@@ -499,6 +560,82 @@ mod tests {
                         assert_eq!(first.0, second.0);
                         assert!(driver.prev.windows[&first.0].pair().is_none());
                     }
+                }
+            }
+        }
+
+        /// Asks a Start page for a slow file; gives the page and the file.
+        fn ask(driver: &mut Driver, dir: &Path) -> (window::Id, PathBuf) {
+            let slow = pdfs(dir, &["Slow.pdf"]).remove(0);
+            std::fs::write(slow.with_file_name("wait"), "").unwrap();
+            let start = start_with(driver, std::slice::from_ref(&slow), &[]);
+            let from = OpenFrom::Start(start);
+            let open = driver
+                .prev
+                .open_with_probe(vec![slow.clone()], from, waiting);
+            driver.add(open);
+            (start, slow)
+        }
+
+        #[test]
+        fn a_tab_dropped_on_start_while_it_opens_a_slow_file_stays_open() {
+            use crate::app::tab_move::Destination;
+            for others in [0, 1] {
+                let dir = crate::app::test_folder();
+                let files = pdfs(dir.path(), &["Moved.pdf", "Other.pdf"]);
+                let mut driver = Driver::new();
+                for file in &files[..=others] {
+                    let open = driver
+                        .prev
+                        .open_from(vec![file.clone()], OpenFrom::NewWindow);
+                    driver.add(open);
+                    settle(&mut driver);
+                }
+                let (start, slow) = ask(&mut driver, dir.path());
+                let [(from, doc)] = showing(&driver, &files[0])[..] else {
+                    panic!("one tab")
+                };
+                let drop = driver.prev.move_tab(doc, Destination::Window(start, None));
+                driver.add(drop);
+                assert!(driver.run_until(LIMIT, |d| d.closed.contains(&from)));
+                assert_eq!(driver.tabs(start), [doc]);
+
+                std::fs::remove_file(slow.with_file_name("wait")).unwrap();
+                settle(&mut driver);
+                assert!(!driver.closed.contains(&start), "{others}: closed");
+                assert_eq!(showing(&driver, &files[0]), [(start, doc)]);
+                assert_eq!(showing(&driver, &slow).len(), 1);
+                assert!(!driver.exited);
+            }
+        }
+
+        #[test]
+        fn a_start_page_with_a_combine_list_over_it_stays_when_a_file_opens() {
+            use prev_app::app::combine_ui::CombineDialog;
+            for combining in [true, false] {
+                for external in [true, false] {
+                    let dir = crate::app::test_folder();
+                    let mut driver = Driver::new();
+                    let (start, slow) = ask(&mut driver, dir.path());
+                    driver.prev.combine_dialog = combining.then(|| CombineDialog {
+                        window: Some(start),
+                        ..CombineDialog::default()
+                    });
+                    if external {
+                        let file = pdfs(dir.path(), &["Finder.pdf"]).remove(0);
+                        let open = driver.prev.open_paths(vec![file.clone()]);
+                        driver.add(open);
+                        assert!(driver.run_until(LIMIT, |d| !showing(d, &file).is_empty()));
+                        // waits: proves that Start stays under a list, as in `settle`.
+                        driver.run_for(Duration::from_millis(40));
+                    } else {
+                        std::fs::remove_file(slow.with_file_name("wait")).unwrap();
+                        settle(&mut driver);
+                    }
+                    let kept = driver.prev.windows.contains_key(&start);
+                    assert_eq!(kept, combining, "external {external}");
+                    assert_eq!(driver.prev.combine_dialog.is_some(), combining);
+                    let _ = std::fs::remove_file(slow.with_file_name("wait"));
                 }
             }
         }

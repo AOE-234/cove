@@ -2,7 +2,7 @@ import Foundation
 
 umask(0o077)
 let args = CommandLine.arguments
-guard args.count == 8, let pid = pid_t(args[4]), pid > 1 else { exit(1) }
+guard args.count == 9, let pid = pid_t(args[4]), pid > 1 else { exit(1) }
 let app = URL(fileURLWithPath: args[2]), stage = URL(fileURLWithPath: args[3])
 let preference = stage.deletingLastPathComponent().appendingPathComponent("automatic")
 func enabled() -> Bool {
@@ -15,7 +15,7 @@ do {
         let keys = args[7].split(separator: ",").compactMap { Data(base64Encoded: String($0)) }
         try require(keys.count == 2 && keys[0] != keys[1] && keys.allSatisfy { $0.count == 32 })
         if let ticket = try stageUpdate(app: app, stage: stage, running: Version(version: args[5], build: args[6]),
-                                        keys: keys, parent: pid, enabled: enabled) {
+                                        keys: keys, parent: pid, clicked: args[8] == "clicked", enabled: enabled) {
             print("ready \(ticket.new.release.version) \(try JSONEncoder().encode(ticket).base64EncodedString())")
         } else { print("current") }
     case "install":

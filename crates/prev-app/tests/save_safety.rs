@@ -13,6 +13,7 @@ mod app {
     use prev_store::settings::Settings;
     mod corpus_tests;
     mod form_fields_tests;
+    mod late_drop_tests;
     mod property_tests;
     mod save_tests;
     mod session;

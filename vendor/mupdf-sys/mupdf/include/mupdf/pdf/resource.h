@@ -76,6 +76,7 @@ void pdf_eval_function(fz_context *ctx, pdf_function *func, const float *in, int
 pdf_function *pdf_keep_function(fz_context *ctx, pdf_function *func);
 void pdf_drop_function(fz_context *ctx, pdf_function *func);
 size_t pdf_function_size(fz_context *ctx, pdf_function *func);
+int pdf_function_inputs(const pdf_function *func);
 pdf_function *pdf_load_function(fz_context *ctx, pdf_obj *ref, int in, int out);
 
 fz_colorspace *pdf_document_output_intent(fz_context *ctx, pdf_document *doc);
@@ -87,26 +88,10 @@ void pdf_sample_shade_function(fz_context *ctx, float *samples, int n, int funcs
 
 int pdf_guess_colorspace_components(fz_context *ctx, pdf_obj *obj);
 
-/**
-	Function to recolor a single color from a shade.
-*/
-typedef void (pdf_recolor_vertex)(fz_context *ctx, void *opaque, fz_colorspace *dst_cs, float *d, fz_colorspace *src_cs, const float *src);
-
-/**
-	Function to handle recoloring a shade.
-
-	Called with src_cs from the shade. If no recoloring is required, return NULL. Otherwise
-	fill in *dst_cs, and return a vertex recolorer.
-*/
-typedef pdf_recolor_vertex *(pdf_shade_recolorer)(fz_context *ctx, void *opaque, fz_colorspace *src_cs, fz_colorspace **dst_cs);
-
-/**
-	Recolor a shade.
-*/
-pdf_obj *pdf_recolor_shade(fz_context *ctx, pdf_obj *shade, pdf_shade_recolorer *reshade, void *opaque);
-
 fz_image *pdf_load_inline_image(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, pdf_obj *dict, fz_stream *file);
 int pdf_is_jpx_image(fz_context *ctx, pdf_obj *dict);
+
+int pdf_cove_default_depth(fz_context *ctx, pdf_obj *dict);
 
 fz_image *pdf_load_image(fz_context *ctx, pdf_document *doc, pdf_obj *obj);
 

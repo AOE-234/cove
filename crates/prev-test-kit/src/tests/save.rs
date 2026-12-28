@@ -11,6 +11,8 @@ use prev_pdf::geometry::Rect;
 use prev_pdf::mupdf_engine::MupdfEngine;
 use std::time::{Duration, Instant};
 
+pub const DRAWING: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="500" height="400"><rect width="500" height="400" fill="white"/></svg>"#;
+
 /// Version history, signatures and bookmarks go to the tests' isolated folder.
 pub fn isolate_stores() {
     prev_store::paths::set_locations(
@@ -41,13 +43,7 @@ impl Default for SaveDriver {
 impl SaveDriver {
     pub fn new() -> Self {
         isolate_stores();
-        // Blank test pages look scanned. Turn recognition on where a test
-        // reads words from a picture.
-        let settings = Settings {
-            live_text_ocr: false,
-            ..Settings::default()
-        };
-        let mut prev = Prev::with_settings(settings, None, None);
+        let mut prev = Prev::with_settings(crate::settings(), None, None);
         prev.without_a_screen();
         Self {
             prev,
@@ -178,7 +174,7 @@ impl SaveDriver {
                 continue;
             }
             for message in outputs {
-                if let Message::Pdf(id, pdf_window::Message::PrintReady(Ok(file))) = &message {
+                if let Message::Pdf(id, pdf_window::Message::PrintReady(Ok(file), _)) = &message {
                     self.printed.push(std::fs::read(file.as_ref()).unwrap());
                     let id = *id;
                     drop(message);
@@ -353,30 +349,18 @@ impl SaveDriver {
         ));
         self.send_image(
             doc,
-            image_window::Message::ExportTarget(Ok(Some((target.to_path_buf(), Vec::new())))),
+            image_window::Message::ExportTarget(Ok(Some(target.to_path_buf()))),
         );
     }
 
     /// Blocks the real PDF worker queue via a gated export so tests do not race CPU speed.
     pub fn block_pdf_worker(&self, id: window::Id, limit: Duration) -> impl FnOnce() + use<> {
-        let (entered, busy) = std::sync::mpsc::channel();
-        let (release, released) = std::sync::mpsc::channel();
-        let hold = self.pdf(id).unwrap().document().unwrap().export(
-            prev_pdf::engine::ExportOptions::default(),
-            Box::new(move |_| {
-                entered.send(()).unwrap();
-                released
-                    .recv_timeout(Duration::from_secs(15))
-                    .map_err(|error| error.to_string())
-            }),
-        );
-        busy.recv_timeout(limit).unwrap();
-        move || {
-            release.send(()).unwrap();
-            prev_pdf::worker::flatten(iced::futures::executor::block_on(hold)).unwrap();
-        }
+        hold_worker(self.pdf(id).unwrap(), limit)
     }
 }
+
+mod worker;
+pub use worker::hold_worker;
 
 /// RAII Finder lock (`chflags uchg`) that unlocks on drop, even on panic.
 pub struct FinderLock(PathBuf);

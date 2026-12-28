@@ -101,7 +101,7 @@ impl Prev {
             (
                 Icon::ArrowUpward,
                 prev::fl!("assistant-send"),
-                (!panel.input.trim().is_empty() && has_models)
+                (!panel.input.trim().is_empty() && has_models && panel.switching.is_none())
                     .then_some(message(PanelMessage::Send)),
             )
         };
@@ -139,9 +139,8 @@ impl Prev {
             .width(panel.width.value)
             .height(Fill)
             .style(style::chrome);
-        Some(resize::on_left_edge(sheet, move |drag| {
-            message(PanelMessage::Resized(drag))
-        }))
+        let sheet = resize::on_left_edge(sheet, move |drag| message(PanelMessage::Resized(drag)));
+        Some(ui::text_field::note_typing(sheet, &panel.typing))
     }
 
     fn model_menu<'a>(&'a self, id: DocId, panel: &'a Panel) -> Element<'a, Message> {
@@ -198,6 +197,7 @@ impl Prev {
             .open(panel.menu_open, move |open| {
                 Message::Assistant(id, PanelMessage::Menu(open))
             })
+            .top_room(crate::app::settings_view::MENU_ROOM)
             .into()
     }
 }

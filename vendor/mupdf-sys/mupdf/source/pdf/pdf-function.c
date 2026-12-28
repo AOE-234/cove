@@ -118,6 +118,12 @@ pdf_drop_function(fz_context *ctx, pdf_function *func)
 	fz_drop_function(ctx, &func->super);
 }
 
+int
+pdf_function_inputs(const pdf_function *func)
+{
+	return func->super.m;
+}
+
 size_t
 pdf_function_size(fz_context *ctx, pdf_function *func)
 {
@@ -346,6 +352,11 @@ ps_run(fz_context *ctx, psobj *code, ps_stack *st, int pc)
 
 		case PS_REAL:
 			ps_push_real(st, code[pc++].u.f);
+			break;
+
+		/* Cove: true and false were read but never put on the stack. */
+		case PS_BOOL:
+			ps_push_bool(st, code[pc++].u.b);
 			break;
 
 		case PS_OPERATOR:
@@ -954,6 +965,7 @@ eval_postscript_func(fz_context *ctx, fz_function *func_, const float *in, float
  */
 
 #define MAX_SAMPLE_FUNCTION_SIZE (100 << 20)
+#define MAX_MIXED_INPUTS 16
 
 static void
 load_sample_func(fz_context *ctx, pdf_function *func_, pdf_obj *dict)
@@ -1074,32 +1086,31 @@ load_sample_func(fz_context *ctx, pdf_function *func_, pdf_obj *dict)
 	}
 }
 
-static float
-interpolate_sample(pdf_function_sa *func, int *scale, int *e0, int *e1, float *efrac, int dim, int idx)
+/* Cove: mixes the samples around a point, all n outputs at once. step and frac
+ * belong to the k inputs that lie between two samples, each of which doubles the
+ * work. */
+static void
+mix_samples(const float *samples, const int *step, const float *frac, int k, int n, float *out)
 {
-	float a, b;
-	int idx0, idx1;
+	float high[MAX_N];
+	int i;
 
-	idx0 = e0[dim] * scale[dim] + idx;
-	idx1 = e1[dim] * scale[dim] + idx;
-
-	/* Cove: on a sample, both sides are the same. Working each one out would
-	 * double the work for every input, and a function may have 32. */
-	if (e0[dim] == e1[dim])
-		return dim == 0 ? func->samples[idx0] : interpolate_sample(func, scale, e0, e1, efrac, dim - 1, idx0);
-
-	if (dim == 0)
+	if (k == 0)
 	{
-		a = func->samples[idx0];
-		b = func->samples[idx1];
+		memcpy(out, samples, n * sizeof *out);
+		return;
 	}
-	else
+	k--;
+	if (k == 0)
 	{
-		a = interpolate_sample(func, scale, e0, e1, efrac, dim - 1, idx0);
-		b = interpolate_sample(func, scale, e0, e1, efrac, dim - 1, idx1);
+		for (i = 0; i < n; i++)
+			out[i] = samples[i] + (samples[i + step[0]] - samples[i]) * frac[0];
+		return;
 	}
-
-	return a + (b - a) * efrac[dim];
+	mix_samples(samples, step, frac, k, n, out);
+	mix_samples(samples + step[k], step, frac, k, n, high);
+	for (i = 0; i < n; i++)
+		out[i] += (high[i] - out[i]) * frac[k];
 }
 
 static void
@@ -1107,9 +1118,9 @@ eval_sample_func(fz_context *ctx, fz_function *func_, const float *in, float *ou
 {
 	pdf_function_sa *func = (pdf_function_sa *)func_;
 	int e0[MAX_M], e1[MAX_M], scale[MAX_M];
-	float efrac[MAX_M];
+	float efrac[MAX_M], mixed[MAX_N];
 	float x;
-	int i;
+	int i, between = 0;
 
 	/* encode input coordinates */
 	for (i = 0; i < func->super.super.m; i++)
@@ -1118,14 +1129,39 @@ eval_sample_func(fz_context *ctx, fz_function *func_, const float *in, float *ou
 		x = lerp(x, func->super.domain[i][0], func->super.domain[i][1],
 			func->encode[i][0], func->encode[i][1]);
 		x = fz_clamp(x, 0, func->size[i] - 1);
-		e0[i] = floorf(x);
-		e1[i] = ceilf(x);
+		/* Cove: a float cannot hold every size over 16 million, so x may be one past the end. */
+		e0[i] = fz_clampi(floorf(x), 0, func->size[i] - 1);
+		e1[i] = fz_clampi(ceilf(x), 0, func->size[i] - 1);
 		efrac[i] = x - e0[i];
+		/* Cove: each input between two samples doubles the work. Beyond the inks a
+		 * printer has, the nearer sample will do. */
+		if (e0[i] != e1[i] && ++between > MAX_MIXED_INPUTS)
+		{
+			e0[i] = e1[i] = efrac[i] < 0.5f ? e0[i] : e1[i];
+			efrac[i] = 0;
+		}
 	}
 
 	scale[0] = func->super.super.n;
 	for (i = 1; i < func->super.super.m; i++)
 		scale[i] = scale[i - 1] * func->size[i-1];
+
+	if (func->super.super.m > 2)
+	{
+		int first = 0;
+
+		between = 0;
+		for (i = 0; i < func->super.super.m; i++)
+		{
+			first += e0[i] * scale[i];
+			if (e0[i] != e1[i])
+			{
+				scale[between] = scale[i];
+				efrac[between++] = efrac[i];
+			}
+		}
+		mix_samples(func->samples + first, scale, efrac, between, func->super.super.n, mixed);
+	}
 
 	for (i = 0; i < func->super.super.n; i++)
 	{
@@ -1160,8 +1196,7 @@ eval_sample_func(fz_context *ctx, fz_function *func_, const float *in, float *ou
 
 		else
 		{
-			x = interpolate_sample(func, scale, e0, e1, efrac, func->super.super.m - 1, i);
-			out[i] = lerp(x, 0, 1, func->decode[i][0], func->decode[i][1]);
+			out[i] = lerp(mixed[i], 0, 1, func->decode[i][0], func->decode[i][1]);
 			out[i] = fz_clamp(out[i], func->super.range[i][0], func->super.range[i][1]);
 		}
 	}
@@ -1282,6 +1317,8 @@ load_stitching_func(fz_context *ctx, pdf_function *func_, pdf_obj *dict, pdf_cyc
 		fz_throw(ctx, FZ_ERROR_SYNTAX, "stitching function has no input functions");
 
 	k = pdf_array_len(ctx, obj);
+	if (k == 0)
+		fz_throw(ctx, FZ_ERROR_SYNTAX, "stitching function has no input functions");
 
 	func->funcs = Memento_label(fz_malloc_array(ctx, k, pdf_function*), "stitch_fns");
 	func->bounds = Memento_label(fz_malloc_array(ctx, k - 1, float), "stitch_bounds");

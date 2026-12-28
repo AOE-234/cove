@@ -37,3 +37,31 @@ fn frames_stay_in_the_visible_area_when_displays_change() {
     assert_eq!(within(huge, &[main]), (main.size(), Some(main.position())));
     assert_eq!(within(frame, &[]).1, None);
 }
+
+#[test]
+fn a_centered_window_finds_its_screen_whatever_the_density_of_the_others() {
+    use winit::dpi::{LogicalPosition, PhysicalPosition};
+    for (start, scale) in [
+        ((0., 0.), 2.),
+        ((1512., -98.), 1.),
+        ((-1512., 60.), 2.),
+        ((0., 0.), 1.),
+    ] {
+        let start = LogicalPosition::<f64>::from(start);
+        let place = LogicalPosition::new(356., 191.);
+        let pixels: PhysicalPosition<i32> = start.to_physical(scale);
+        let found = iced_winit::conversion::place_on_monitor(pixels, scale, place);
+        let wanted = LogicalPosition::new(start.x + place.x, start.y + place.y);
+        for made_on in [1., 2.] {
+            assert_eq!(
+                found.to_logical::<f64>(made_on),
+                wanted,
+                "{scale} {made_on}"
+            );
+        }
+        // As before where the new window is made on a screen of the same density.
+        let shift: PhysicalPosition<i32> = place.to_physical(scale);
+        let before = PhysicalPosition::new(pixels.x + shift.x, pixels.y + shift.y);
+        assert_eq!(before.to_logical::<f64>(scale), wanted);
+    }
+}

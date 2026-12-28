@@ -87,6 +87,14 @@ fn a_picture_or_markdown_file_shows_one_sheet_at_a_time() {
         assert_eq!(sheets(&mut app), 1, "{name}: Export over Cove Tips");
     }
     let mut app = class(&[("1.md", b"# Work\n\nText".to_vec())], &[]);
+    // The folder's bar is there before the note's text is read.
+    let read = |app: &mut App| {
+        let Content::Document(d) = &app.window().active_tab().content else {
+            return false;
+        };
+        d.markdown.as_ref().is_some_and(|note| note.has_content())
+    };
+    assert!(settle_for(&mut app, Duration::from_secs(10), read));
     app.shortcut(Command::Tips);
     app.shortcut(Command::Export);
     app.settle(vec![]);

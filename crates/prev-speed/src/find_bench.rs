@@ -1,9 +1,12 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 //! Find benchmarks for both PDF (search worker + 120 Hz canvas redraw with dense matches)
 //! and Markdown (no-Find baseline vs first Find pass vs steady-state Find frames on a long
 //! rich study document containing paragraphs, headings, code blocks, tables, lists, quotes).
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use iced::advanced::renderer::Headless;
@@ -13,8 +16,9 @@ use iced_runtime::user_interface::{Cache, UserInterface};
 use prev::markdown::{MarkdownWindow, Message as MdMessage};
 use prev::pdf::viewer::{PdfMessage, PdfViewer};
 use prev::pdf::window::Message as PdfWinMessage;
-use prev_pdf::mupdf_engine::MupdfEngine;
-use prev_pdf::worker::{DocumentHandle, Opened, RenderPool, flatten};
+use prev_pdf::annotation::{Annotation, Kind};
+use prev_pdf::geometry::Rect;
+use prev_pdf::worker::{Edit, RenderPool, flatten};
 
 use crate::scroll::{WINDOW, ms, open, settle};
 use crate::stats;
@@ -52,19 +56,33 @@ fn drive_search(viewer: &mut PdfViewer, message: PdfMessage) -> (Option<f64>, f6
 
 fn pdf_find_probe(dir: &Path, rounds: usize) {
     println!("=== Find in PDF (300-page packet, query \"protein\" from page 250) ===");
-    let path = dir.join("packet-300.pdf");
-    let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path.clone());
-    let Opened::Ready(info) = flatten(block_on(opened)).expect("open PDF") else {
-        panic!("locked PDF");
-    };
+    let scratch = tempfile::tempdir().expect("Find working folder");
+    let path = scratch.path().join("packet-300.pdf");
+    std::fs::copy(dir.join("packet-300.pdf"), &path).expect("copy PDF for marking");
+    let (handle, info) = crate::open(&path);
     let mut viewer = PdfViewer::new(handle, info, RenderPool::new(RenderPool::default_threads()));
-    drive_search(
-        &mut viewer,
-        PdfMessage::GoTo {
-            page: 249,
-            point: None,
-        },
-    );
+    let search = |viewer: &mut PdfViewer, query: &str| {
+        drive_search(viewer, PdfMessage::SearchChanged(String::new()));
+        drive_search(
+            viewer,
+            PdfMessage::GoTo {
+                page: 249,
+                point: None,
+            },
+        );
+        drive_search(viewer, PdfMessage::SearchChanged(query.into()))
+    };
+    let probe = |viewer: &mut PdfViewer, label: &str, query: &str| {
+        let (_, total, _) = search(viewer, query);
+        let hits = viewer.search.matches.len();
+        println!("  PDF {label} ({query}, {hits} hits): {total:.2} ms");
+    };
+    probe(&mut viewer, "cold Find", "protein");
+    probe(&mut viewer, "warm repeated Find", "membrane");
+    let mut note = Annotation::new("find-note", Kind::Note, Rect::new(30., 30., 50., 50.));
+    note.contents = "Check this answer".into();
+    flatten(block_on(viewer.handle.edit(0, Edit::Add(note, None)))).expect("add note");
+    probe(&mut viewer, "Find after adding a mark", "protein");
 
     let mut first_ms = Vec::new();
     let mut total_ms = Vec::new();
@@ -72,16 +90,7 @@ fn pdf_find_probe(dir: &Path, rounds: usize) {
     let mut hits = 0usize;
 
     for round in 0..=rounds {
-        drive_search(&mut viewer, PdfMessage::SearchChanged(String::new()));
-        drive_search(
-            &mut viewer,
-            PdfMessage::GoTo {
-                page: 249,
-                point: None,
-            },
-        );
-        let (first, total, slowest) =
-            drive_search(&mut viewer, PdfMessage::SearchChanged("protein".into()));
+        let (first, total, slowest) = search(&mut viewer, "protein");
         hits = viewer.search.matches.len();
         if round > 0 {
             if let Some(f) = first {

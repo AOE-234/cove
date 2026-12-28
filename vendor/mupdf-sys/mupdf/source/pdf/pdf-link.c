@@ -749,21 +749,41 @@ void pdf_nuke_links(fz_context *ctx, pdf_page *page)
 	}
 	fz_drop_link(ctx, page->links);
 	page->links = NULL;
+	page->links_pending = 0;
 }
 
 void pdf_sync_links(fz_context *ctx, pdf_page *page)
 {
+	pdf_nuke_links(ctx, page);
+	page->links_pending = 1;
+}
+
+/* Cove: finding out where each link of a page goes takes longer than many pages
+ * take to draw, so it waits until somebody asks for the links. */
+void pdf_read_pending_links(fz_context *ctx, pdf_page *page)
+{
 	pdf_obj *annots;
 
-	pdf_nuke_links(ctx, page);
+	if (!page->links_pending)
+		return;
+	page->links_pending = 0;
 
-	annots = pdf_dict_get(ctx, page->obj, PDF_NAME(Annots));
-	if (annots)
+	fz_try(ctx)
 	{
-		fz_rect page_cropbox;
-		fz_matrix page_ctm;
-		pdf_page_transform(ctx, page, &page_cropbox, &page_ctm);
-		page->links = pdf_load_link_annots(ctx, page->doc, page, annots, page->super.number, page_ctm);
+		annots = pdf_dict_get(ctx, page->obj, PDF_NAME(Annots));
+		if (annots)
+		{
+			fz_rect page_cropbox;
+			fz_matrix page_ctm;
+			pdf_page_transform(ctx, page, &page_cropbox, &page_ctm);
+			page->links = pdf_load_link_annots(ctx, page->doc, page, annots, page->super.number, page_ctm);
+		}
+	}
+	fz_catch(ctx)
+	{
+		fz_rethrow_unless(ctx, FZ_ERROR_TRYLATER);
+		fz_ignore_error(ctx);
+		page->super.incomplete = 1;
 	}
 }
 

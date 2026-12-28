@@ -117,15 +117,33 @@ fz_predict_tiff(fz_predict *state, unsigned char *out, unsigned char *in)
 	}
 }
 
+/* Cove: the last pixel and the one above it stay in registers. */
+#define PNG_PIXELS(BPP, VALUE) \
+	for (; i + BPP <= len; i += BPP) \
+		for (k = 0; k < BPP; k++) \
+		{ \
+			int up = ref[i + k]; \
+			left[k] = (unsigned char)(in[i + k] + (VALUE)); \
+			above[k] = up; \
+			out[i + k] = (unsigned char)left[k]; \
+		}
+
+#define PNG_ROW(VALUE) \
+	switch (bpp) \
+	{ \
+	case 1: PNG_PIXELS(1, VALUE) break; \
+	case 3: PNG_PIXELS(3, VALUE) break; \
+	case 4: PNG_PIXELS(4, VALUE) break; \
+	}
+
 static void
-fz_predict_png(fz_context *ctx, fz_predict *state, unsigned char *out, unsigned char *in, size_t len, int predictor)
+fz_predict_png(fz_context *ctx, fz_predict *state, unsigned char * FZ_RESTRICT out, const unsigned char * FZ_RESTRICT in, size_t len, int predictor)
 {
 	int bpp = state->bpp;
-	size_t i;
-	unsigned char *ref = state->ref;
-
-	if ((size_t)bpp > len)
-		bpp = (int)len;
+	size_t i = 0;
+	int k;
+	const unsigned char * FZ_RESTRICT ref = state->ref;
+	int left[4] = { 0 }, above[4] = { 0 };
 
 	switch (predictor)
 	{
@@ -136,50 +154,34 @@ fz_predict_png(fz_context *ctx, fz_predict *state, unsigned char *out, unsigned 
 		memcpy(out, in, len);
 		break;
 	case 1:
-		for (i = bpp; i > 0; i--)
-		{
-			*out++ = *in++;
-		}
-		for (i = len - bpp; i > 0; i--)
-		{
-			*out = *in++ + out[-bpp];
-			out++;
-		}
+		PNG_ROW(left[k])
+		for (; i < len; i++)
+			out[i] = in[i] + (i >= (size_t)bpp ? out[i - bpp] : 0);
 		break;
 	case 2:
-		for (i = bpp; i > 0; i--)
-		{
-			*out++ = *in++ + *ref++;
-		}
-		for (i = len - bpp; i > 0; i--)
-		{
-			*out++ = *in++ + *ref++;
-		}
+		for (; i < len; i++)
+			out[i] = in[i] + ref[i];
 		break;
 	case 3:
-		for (i = bpp; i > 0; i--)
-		{
-			*out++ = *in++ + (*ref++) / 2;
-		}
-		for (i = len - bpp; i > 0; i--)
-		{
-			*out = *in++ + (out[-bpp] + *ref++) / 2;
-			out++;
-		}
+		PNG_ROW((left[k] + up) / 2)
+		for (; i < len; i++)
+			out[i] = in[i] + ((i >= (size_t)bpp ? out[i - bpp] : 0) + ref[i]) / 2;
 		break;
 	case 4:
-		for (i = bpp; i > 0; i--)
-		{
-			*out++ = *in++ + paeth(0, *ref++, 0);
-		}
-		for (i = len - bpp; i > 0; i --)
-		{
-			*out = *in++ + paeth(out[-bpp], *ref, ref[-bpp]);
-			ref++;
-			out++;
-		}
+		PNG_ROW(paeth(left[k], up, above[k]))
+		for (; i < len; i++)
+			out[i] = in[i] + (i >= (size_t)bpp ? paeth(out[i - bpp], ref[i], ref[i - bpp]) : paeth(0, ref[i], 0));
 		break;
 	}
+}
+
+static unsigned char *
+take_predicted(fz_predict *state, unsigned char *p, unsigned char *ep)
+{
+	size_t n = fz_minz(state->wp - state->rp, ep - p);
+	memcpy(p, state->rp, n);
+	state->rp += n;
+	return p + n;
 }
 
 static int
@@ -196,8 +198,7 @@ next_predict(fz_context *ctx, fz_stream *stm, size_t len)
 		len = sizeof(state->buffer);
 	ep = buf + len;
 
-	while (state->rp < state->wp && p < ep)
-		*p++ = *state->rp++;
+	p = take_predicted(state, p, ep);
 
 	while (p < ep)
 	{
@@ -211,15 +212,16 @@ next_predict(fz_context *ctx, fz_stream *stm, size_t len)
 			fz_predict_tiff(state, state->out, state->in);
 		else
 		{
-			fz_predict_png(ctx, state, state->out, state->in + 1, n - 1, state->in[0]);
-			memcpy(state->ref, state->out, state->stride);
+			unsigned char *row = state->out;
+			fz_predict_png(ctx, state, row, state->in + 1, n - 1, state->in[0]);
+			/* The next row refers to this one, and overwrites the last. */
+			state->out = state->ref;
+			state->ref = row;
 		}
 
-		state->rp = state->out;
-		state->wp = state->out + n - ispng;
-
-		while (state->rp < state->wp && p < ep)
-			*p++ = *state->rp++;
+		state->rp = ispng ? state->ref : state->out;
+		state->wp = state->rp + n - ispng;
+		p = take_predicted(state, p, ep);
 	}
 
 	stm->rp = buf;

@@ -25,14 +25,16 @@ mod figures;
 mod loop_actor;
 mod protocol;
 mod save_checked;
+mod words;
 pub(crate) use save_checked::opened_whole;
+use words::{PageWords, ReadWords};
 
 pub use protocol::*;
 
 const DISPLAY_CACHE_PAGES: usize = 48;
 /// Twice the main thread's: MuPDF calls itself once for each level of a nested
 /// file. Only what is touched takes memory.
-const WORKER_STACK: usize = 16 << 20;
+pub const WORKER_STACK: usize = 16 << 20;
 /// Pages Find has open at once, waiting for or being read by a worker.
 const SEARCH_AHEAD: usize = 16;
 /// The longest a search holds up the other requests while it waits for a page.
@@ -519,16 +521,6 @@ struct Found {
     needs_reading: bool,
 }
 
-/// The words of pages Find has read, to pass over those that cannot hold the
-/// next query: opening a page again costs far more than looking.
-type ReadWords = Arc<Mutex<HashMap<usize, PageWords>>>;
-
-struct PageWords {
-    letters: String,
-    /// Whether the page's picture is read too when its words do not match.
-    needs_reading: bool,
-}
-
 /// Reads and matches the pages Find passes, for every open document.
 fn search_pool() -> &'static RenderPool {
     static POOL: OnceLock<Arc<RenderPool>> = OnceLock::new();
@@ -550,14 +542,16 @@ struct DocumentThread {
     words: ReadWords,
     /// Taken from the queue while looking for more edits, and served next.
     next: Option<Request>,
-    /// An edit was made since the document was read or last written.
-    edited: bool,
+    /// Counts the changes made to the document, in the order it made them.
+    revision: u64,
     /// Set for good once the document must not write its file again.
     stopped: Option<WriteStop>,
     /// A failed page edit left the window and the document out of sync.
     page_order_lost: bool,
     /// A cancelled or undone draft still has to come off disk.
     typing_on_disk: bool,
+    /// The file as it was checked after a redaction, until it is written.
+    redacted: Option<Vec<u8>>,
 }
 
 /// Maps a failed or cancelled future result into the engine error type.

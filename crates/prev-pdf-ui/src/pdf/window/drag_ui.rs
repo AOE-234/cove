@@ -10,8 +10,8 @@ mod sidebar_stamp;
 #[cfg(test)]
 use overlay::DropCard;
 pub use overlay::{
-    JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES, NEW_WINDOW_HINT, NEW_WINDOW_LINE,
-    NEW_WINDOW_TITLE, drop_card_bounds, join_card, join_card_bounds, join_overlay,
+    ADD_TITLE, JOIN_HINT, JOIN_LINE, JOIN_LINES, JOIN_TITLE, JOIN_TITLES, NEW_WINDOW_HINT,
+    NEW_WINDOW_LINE, NEW_WINDOW_TITLE, drop_card_bounds, join_card, join_card_bounds, join_overlay,
     new_window_overlay,
 };
 
@@ -208,7 +208,7 @@ pub fn drop_cards_stacked(canvas: iced::Rectangle) -> bool {
 const PAGES_KEPT: &str =
     "The pages were copied, not moved, because this PDF’s pages changed during the drag.";
 /// The same, for a drag that stayed in this document.
-const PAGES_NOT_MOVED: &str =
+pub(super) const PAGES_NOT_MOVED: &str =
     "The pages were not moved, because this PDF’s pages changed during the drag. Try again.";
 
 /// Pages being dragged out of a view of this document, until the drag ends.
@@ -236,8 +236,12 @@ impl PageOrder {
         }
     }
 
+    fn same_viewer(&self, viewer: &PdfViewer) -> bool {
+        self.viewer.is(&viewer.alive)
+    }
+
     /// A reload or a closed view cancels the ticket, and ends the order too.
-    fn still_in(&self, viewer: &PdfViewer) -> bool {
+    pub(super) fn still_in(&self, viewer: &PdfViewer) -> bool {
         !self.viewer.is_cancelled() && self.map == viewer.page_map()
     }
 }
@@ -248,6 +252,52 @@ pub struct ImageDrop {
     pub(super) order: PageOrder,
     pub(super) page: usize,
     pub(super) point: prev_pdf::geometry::Point,
+    arrival: crate::pdf::arrivals::Arrival,
+}
+
+impl ImageDrop {
+    pub(super) fn on(viewer: &PdfViewer, page: usize, point: prev_pdf::geometry::Point) -> Self {
+        Self {
+            order: PageOrder::of(viewer),
+            page,
+            point,
+            arrival: viewer.edit.history.arrival(),
+        }
+    }
+
+    pub(super) fn into_arrival(self) -> crate::pdf::arrivals::Arrival {
+        self.arrival
+    }
+}
+
+/// Where a drop was let go. A picture that comes only as its address is
+/// fetched first, and the pages can scroll or change before it arrives.
+#[derive(Debug, Clone)]
+pub struct DropPlace {
+    x: f32,
+    y: f32,
+    /// The nearest place on a page, once a document shows.
+    nearest: Option<ImageDrop>,
+    on_page: bool,
+    /// Whether the markup bar was open, so that a picture marks the page.
+    marks: bool,
+}
+
+impl DropPlace {
+    /// Let go where no document shows yet, so nothing can go on its pages.
+    pub fn off_pages(x: f32, y: f32) -> Self {
+        Self {
+            x,
+            y,
+            nearest: None,
+            on_page: false,
+            marks: false,
+        }
+    }
+
+    pub fn point(&self) -> (f32, f32) {
+        (self.x, self.y)
+    }
 }
 
 /// A checked PDF written to a file that a file manager can copy.
@@ -257,8 +307,120 @@ pub struct PagesDragFile {
     pub(super) bytes: Vec<u8>,
     /// The order the dragged page numbers were taken in.
     pub(super) order: PageOrder,
+    pub(super) ticket: u64,
+}
+
+/// An area of a page, packed for a drag. Packing takes longer than the drawing
+/// for a large one, so it is done there.
+#[derive(Debug, Clone)]
+pub struct AreaPicture {
+    pub(super) png: Vec<u8>,
+    pub(super) icon: Option<drag::Icon>,
+}
+
+impl AreaPicture {
+    pub(super) fn pack(area: &Bitmap) -> Option<Self> {
+        Some(Self {
+            png: drag::png(area)?,
+            icon: drag::icon(area.width, area.height, &area.pixels),
+        })
+    }
+}
+
+/// Where Paste was pressed. The clipboard is read in the background, and
+/// another page can be in view, or the pages can change, before it has been.
+#[derive(Debug, Clone)]
+pub struct PastePlace {
+    pub(super) mark: ImageDrop,
+    pub(super) gap: usize,
+}
+
+/// Where a copied picture would go while a menu still asks what to do with it.
+/// Unlike an [`ImageDrop`] it is not on its way, so no save or close waits.
+#[derive(Debug, Clone)]
+pub struct MenuPlace {
+    order: PageOrder,
+    page: usize,
+    point: prev_pdf::geometry::Point,
+}
+
+impl MenuPlace {
+    pub(super) fn on(viewer: &PdfViewer, page: usize, point: prev_pdf::geometry::Point) -> Self {
+        Self {
+            order: PageOrder::of(viewer),
+            page,
+            point,
+        }
+    }
 }
 
 #[cfg(test)]
 #[path = "drag_tests.rs"]
 mod tests;
+
+impl PdfWindow {
+    /// Paste was chosen in the menu: from now on the picture is on its way.
+    pub fn paste_chosen(&self, place: MenuPlace) -> Option<PastePlace> {
+        let viewer = self.viewer()?;
+        let MenuPlace { order, page, point } = place;
+        Some(PastePlace {
+            mark: ImageDrop {
+                order,
+                ..ImageDrop::on(viewer, page, point)
+            },
+            gap: viewer.insertion_point(),
+        })
+    }
+
+    /// The button came up, in whichever window. A drag out still being
+    /// prepared must not start from a later press.
+    pub fn pointer_released(&mut self) {
+        self.drag_ticket += 1;
+    }
+
+    fn drag_holds_pointer(&self, ticket: u64) -> bool {
+        ticket == self.drag_ticket && crate::ui::reading::left_mouse_button_down()
+    }
+
+    /// Pages another Cove PDF is putting in. They stay here, and this window
+    /// open, until [`Self::pages_arrived`] says how that went.
+    pub fn pages_leaving(&mut self) -> Option<OutgoingPages> {
+        let leaving = self.outgoing_pages.take().filter(|pages| !pages.handled)?;
+        self.pages_leaving += 1;
+        Some(leaving)
+    }
+
+    pub fn pages_arrived(&mut self, pages: OutgoingPages, arrived: bool) -> Task<Message> {
+        self.pages_leaving -= 1;
+        if arrived {
+            self.remove_moved(pages)
+        } else {
+            Task::none()
+        }
+    }
+
+    /// A drag this window started ended. Pages moved to another app are
+    /// removed here.
+    pub fn drag_ended(&mut self, action: Option<Action>) -> Task<Message> {
+        match self.outgoing_pages.take() {
+            Some(pages) if action == Some(Action::Move) && !pages.handled => {
+                self.remove_moved(pages)
+            }
+            Some(_) | None => Task::none(),
+        }
+    }
+
+    fn remove_moved(&mut self, outgoing: OutgoingPages) -> Task<Message> {
+        if self.page_commands_wait() || !self.viewer().is_some_and(|v| outgoing.order.still_in(v)) {
+            self.notice = Some(PAGES_KEPT.into());
+            return Task::none();
+        }
+        let commit = self.commit_typing();
+        let State::Ready(viewer) = &mut self.state else {
+            return commit;
+        };
+        viewer.selected_pages = outgoing.pages.into_iter().collect();
+        let task = viewer.remove_pages();
+        Task::batch([commit, self.viewer_task(task)])
+    }
+}

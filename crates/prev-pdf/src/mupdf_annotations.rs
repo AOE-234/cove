@@ -17,11 +17,16 @@ use crate::rich;
 
 mod appearance;
 mod forms;
+mod ids;
 mod read;
+mod words;
 mod write;
 
 pub(crate) use appearance::*;
+pub(crate) use forms::refresh_fields;
+pub(crate) use ids::*;
 pub(crate) use read::*;
+use words::*;
 pub(crate) use write::*;
 
 /// Converts between prev's page space (origin at the page's top-left) and
@@ -146,21 +151,9 @@ fn string_entry(object: &PdfObject, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// The id prev uses: `/NM` when present, otherwise the object number.
-pub(crate) fn annotation_id(object: &PdfObject) -> String {
-    string_entry(object, "NM")
-        .unwrap_or_else(|| format!("object-{}", object.as_indirect().unwrap_or(0)))
-}
-
 fn hidden_type(kind: PdfAnnotationType) -> bool {
     matches!(
         kind,
         PdfAnnotationType::Popup | PdfAnnotationType::Widget | PdfAnnotationType::Link
     )
-}
-
-fn find(page: &PdfPage, id: &str) -> Result<PdfAnnotation> {
-    page.annotations()
-        .find(|annot| annotation_id(&annot.object()) == id)
-        .ok_or_else(|| Error::Engine(format!("no annotation {id}")))
 }

@@ -18,6 +18,7 @@ fn default_export_choice(
         background: editor::SvgBackground::Transparent,
         auto_black: false,
         open: false,
+        replaced: false,
     }
 }
 
@@ -66,9 +67,8 @@ pub(super) fn save_marked_png(original: &Path, frame: &Frame) -> Result<PathBuf,
 impl ImageWindow {
     pub(super) fn save_svg_copy(&mut self) -> Task<Message> {
         if !self.is_svg()
-            || !self
-                .markup()
-                .is_some_and(|m| m.exporting == 0 && m.unexported())
+            || !self.markup().is_some_and(Markup::at_risk)
+            || self.refuses_picture(self.current)
         {
             return Task::none();
         }
@@ -201,6 +201,7 @@ impl ImageWindow {
             } else {
                 (false, editor::SVG_SIZES[0].0, String::new(), String::new())
             };
+        let replaced = self.file_on_disk() == OnDisk::Changed;
         let choice = self.export_choice.get_or_insert_with(|| {
             default_export_choice(format, default_size, custom_w.clone(), custom_h.clone())
         });
@@ -208,6 +209,7 @@ impl ImageWindow {
             choice.custom_width = custom_w;
             choice.custom_height = custom_h;
         }
+        choice.replaced = replaced;
         choice.open = true;
         Task::none()
     }
@@ -225,17 +227,20 @@ impl ImageWindow {
         self.export_picker_open += 1;
         // Cancel any in-flight live reload so it cannot race with the native
         // save picker and replace `item.load` before Save returns.
-        if self.live_reload_in_flight {
+        if self.live_reload_in_flight.is_some() {
             self.live_reload_generation = self.live_reload_generation.wrapping_add(1).max(1);
-            self.live_reload_in_flight = false;
+            self.live_reload_in_flight = None;
         }
         Task::perform(
-            dialog::save_file_with_menus(crate::fl!("export-title"), name, folder, Vec::new()),
+            dialog::save_file_in(crate::fl!("export-title"), name, folder),
             move |result| Message::ExportTargetFor(index, load, result),
         )
     }
 
     pub(super) fn run_export(&mut self, pending: PendingExport) -> Task<Message> {
+        if self.refuses_picture(self.current) {
+            return Task::none();
+        }
         let index = self.current;
         if let Some(svg) = self.shown().and_then(|shown| shown.image.svg.clone()) {
             let original = self.items[index].path.clone();
@@ -372,6 +377,9 @@ impl ImageWindow {
     /// Prints the image shown as export would write it, with its edits
     /// and any markup; an animation prints the frame shown.
     pub(super) fn print(&mut self) -> Task<Message> {
+        if self.refuses_picture(self.current) {
+            return Task::none();
+        }
         let commit = self
             .with_markup(|window, _| window.commit_markup_typing().0)
             .unwrap_or_else(Task::none);

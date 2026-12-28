@@ -91,18 +91,18 @@ fn appearance_states(path: &Path) -> Vec<String> {
         .collect()
 }
 
-fn poppler_text(path: &Path) -> Option<String> {
+fn poppler_text(path: &Path) -> String {
     let out = std::process::Command::new("pdftotext")
         .arg(path)
         .arg("-")
         .output()
-        .ok()?;
+        .expect("Poppler is installed");
     assert!(out.status.success(), "pdftotext refused {path:?}");
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The page as Poppler draws it, or none where it is not installed.
-fn poppler_render(bytes: &[u8]) -> Option<image_rgb::Rgb> {
+/// The page as Poppler draws it.
+pub(crate) fn poppler_render(bytes: &[u8]) -> image_rgb::Rgb {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("in.pdf");
     std::fs::write(&path, bytes).unwrap();
@@ -112,9 +112,9 @@ fn poppler_render(bytes: &[u8]) -> Option<image_rgb::Rgb> {
         .arg(&path)
         .arg(&out)
         .status()
-        .ok()?;
+        .expect("Poppler is installed");
     assert!(status.success(), "pdftoppm refused the file");
-    Some(image_rgb::read_ppm(&dir.path().join("out.ppm")))
+    image_rgb::read_ppm(&dir.path().join("out.ppm"))
 }
 
 mod image_rgb {
@@ -378,9 +378,7 @@ fn restoring_removed_annotations_and_notes_preserves_order_and_popups() {
         ["white-box", "red-check"]
     );
     assert!(count_pixels(reopened.as_ref(), area, reddish) > 100);
-    if let Some(page) = poppler_render(&bytes) {
-        assert!(page.red_pixels(130..215, 115..185) > 100);
-    }
+    assert!(poppler_render(&bytes).red_pixels(130..215, 115..185) > 100);
 
     let c = Annotation::new("third", Kind::Circle, Rect::new(300., 100., 340., 140.));
     let d = Annotation::new("fourth", Kind::Circle, Rect::new(360., 100., 400., 140.));
@@ -499,12 +497,11 @@ fn stamps_masks_redaction_shading_and_poppler_rendering() {
     square.style.color = Some(RED);
     square.style.fill = Some(BLUE);
     doc.add_annotation(0, &square, None).unwrap();
-    if let Some(page) = poppler_render(&doc.save().unwrap()) {
-        let fill = page.at(350, 230);
-        let sig = page.at(150, 350);
-        assert!(fill[2] > 200 && fill[0] < 60 && sig[1] > 120 && sig[0] < 60);
-        assert_eq!(page.at(250, 350), [255, 255, 255]);
-    }
+    let page = poppler_render(&doc.save().unwrap());
+    let fill = page.at(350, 230);
+    let sig = page.at(150, 350);
+    assert!(fill[2] > 200 && fill[0] < 60 && sig[1] > 120 && sig[0] < 60);
+    assert_eq!(page.at(250, 350), [255, 255, 255]);
     doc.update_annotation(0, &stamp.translated(0., 200.), None)
         .unwrap();
     let (_d, reopened, _) = reopen_doc(&mut doc);
@@ -575,7 +572,8 @@ fn form_fields_fill_round_trip_and_container_isolation() {
                 .into_iter()
                 .map(|s| prev_pdf::annotation::ChoiceOption {
                     value: s.into(),
-                    label: s.into()
+                    label: s.into(),
+                    chosen: false,
                 })
                 .collect(),
             editable: false,
@@ -615,9 +613,7 @@ fn form_fields_fill_round_trip_and_container_isolation() {
     }
     let states = appearance_states(&dir.path().join("fixture.pdf"));
     assert!(states.contains(&"Large".to_owned()) && !states.contains(&"Small".to_owned()));
-    if let Some(text) = poppler_text(&dir.path().join("fixture.pdf")) {
-        assert!(text.contains("Ada Lovelace"));
-    }
+    assert!(poppler_text(&dir.path().join("fixture.pdf")).contains("Ada Lovelace"));
 
     // Checkbox under container keeps its value to itself.
     let (_d, mut nested) = open_doc(&common::nested_form_fixture());
@@ -685,9 +681,7 @@ fn rich_text_sticky_notes_layers_and_null_slots() {
     };
     assert!(count_pixels(reopened.as_ref(), area, reddish) > 100);
     assert!(count_pixels(reopened.as_ref(), area, blackish) > 100);
-    if let Some(page) = poppler_render(&bytes) {
-        assert!(page.red_pixels(72..540, 400..470) > 100);
-    }
+    assert!(poppler_render(&bytes).red_pixels(72..540, 400..470) > 100);
     let mut plain = text.clone();
     plain.runs.clear();
     plain.contents = "Plain now".into();
@@ -806,9 +800,7 @@ fn rich_text_sticky_notes_layers_and_null_slots() {
             .try_into()
             .unwrap();
         assert!(is_coral(px), "MuPDF: {px:?}");
-        if let Some(page) = poppler_render(&bytes) {
-            assert!(is_coral(page.at(73, 107)));
-        }
+        assert!(is_coral(poppler_render(&bytes).at(73, 107)));
     }
 
     // 3. Legacy note on layered page keeps hidden layer hidden.
@@ -897,7 +889,7 @@ fn narrow_text_wraps_a_long_code_without_changing_its_value() {
         assert_eq!(value.runs, mark.runs);
         let path = dir.path().join("codes.pdf");
         std::fs::write(&path, bytes).unwrap();
-        let text = poppler_text(&path).unwrap();
+        let text = poppler_text(&path);
         assert!(text.contains("ABCDEFG\nHIJKLMN\n1234567"), "{text:?}");
     }
 }
@@ -973,7 +965,7 @@ fn lines_break_in_the_saved_page_where_the_editor_breaks_them() {
             assert_eq!(value.runs, mark.runs);
             let path = dir.path().join("lines.pdf");
             std::fs::write(&path, bytes).unwrap();
-            let saved = poppler_text(&path).unwrap();
+            let saved = poppler_text(&path);
             // Poppler joins a word it finds split by a hyphen at a line's end.
             let shown = lines.join("\n").replace("-\n", "");
             assert!(saved.contains(&shown), "{styled} {saved:?}");
@@ -1276,7 +1268,7 @@ fn words_sized_to_fill_a_box_save_as_they_were_shown() {
     assert_eq!(reopened.page_count().unwrap(), expected.len());
     let path = dir.path().join("filled.pdf");
     std::fs::write(&path, bytes).unwrap();
-    let text = poppler_text(&path).unwrap();
+    let text = poppler_text(&path);
     let pages: Vec<_> = text.split_terminator('\x0c').collect();
     assert_eq!(pages.len(), expected.len());
     // Poppler joins a word it finds split by a hyphen at a line's end.

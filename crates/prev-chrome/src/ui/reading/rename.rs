@@ -4,7 +4,7 @@
 use super::{self as bar, document as doc};
 use iced::widget::{Id, column, container, row, text, text_input};
 use iced::{Color, Element, Fill, Task, Theme};
-use prev_pdf::worker::{FileStamp, RenameMove};
+use prev_pdf::worker::RenameMove;
 use prev_store::atomic::FileIdentity;
 use std::path::{Path, PathBuf};
 
@@ -171,6 +171,16 @@ fn field_style(t: &Theme, read_only: bool) -> text_input::Style {
     style
 }
 
+/// Takes a renamed file's versions along, or says why it could not.
+fn move_versions(from: &Path, to: &Path) -> Option<String> {
+    let store = prev_store::versions::VersionStore::default_location()?;
+    let error = store.relocate(from, to).err()?;
+    Some(crate::fl!(
+        "rename-versions-failed",
+        error = error.to_string()
+    ))
+}
+
 impl RenameController {
     pub fn draft(&self) -> &str {
         &self.draft
@@ -196,12 +206,13 @@ impl RenameController {
     /// Called only after the owning window has checked sharing and pending edits.
     /// Only a started move reserves a target or increments a window's task count.
     /// `opened` is the file as this window read or last wrote it: whatever else
-    /// has its name by now is not renamed.
+    /// has its name by now is not renamed. The kept versions go along before
+    /// `done` hears of the move, with what to say when they could not.
     pub fn submit<M: Send + 'static>(
         slot: &mut Option<Self>,
         path: &Path,
         opened: Option<FileIdentity>,
-        done: impl FnOnce(PathBuf, RenameMove) -> M + Send + 'static,
+        done: impl FnOnce(PathBuf, RenameMove, Option<String>) -> M + Send + 'static,
     ) -> Result<Option<Task<M>>, String> {
         let Some(name) = slot.as_mut().filter(|n| n.phase == RenamePhase::Editing) else {
             return Ok(None);
@@ -213,22 +224,22 @@ impl RenameController {
         name.transition(RenamePhase::Renaming {
             target: target.clone(),
         });
-        let stamp = opened.map(|file| FileStamp {
-            len: file.len,
-            dev: file.dev,
-            ino: file.ino,
-            mtime_sec: file.mtime_sec,
-            mtime_nsec: file.mtime_nsec,
-        });
+        let stamp = opened.map(crate::saving::pdf_file_stamp);
         let from = path.to_owned();
         let requested = from.clone();
         Ok(Some(Task::perform(
-            crate::bg::spawn(move || crate::rename_macos::rename_file(&from, &target, stamp)),
+            crate::bg::spawn(move || {
+                let result = crate::rename_macos::rename_file(&from, &target, stamp);
+                let problem = match &result {
+                    RenameMove::Moved { path, .. } => move_versions(&from, path),
+                    _ => None,
+                };
+                (result, problem)
+            }),
             move |result| {
-                done(
-                    requested,
-                    result.unwrap_or_else(|_| RenameMove::Refused(crate::fl!("rename-failed"))),
-                )
+                let (result, problem) = result
+                    .unwrap_or_else(|_| (RenameMove::Refused(crate::fl!("rename-failed")), None));
+                done(requested, result, problem)
             },
         )))
     }

@@ -605,8 +605,6 @@ dependencies = [
 [[package]]
 name = "cosmic-text"
 version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "173852283a9a57a3cbe365d86e74dc428a09c50421477d5ad6fe9d9509e37737"
 dependencies = [
  "bitflags 2.13.2",
  "fontdb",
@@ -625,6 +623,10 @@ dependencies = [
  "unicode-script",
  "unicode-segmentation",
 ]
+
+[[package]]
+name = "cove-pdf-kernels"
+version = "2.4.2"
 
 [[package]]
 name = "cpubits"
@@ -1845,9 +1847,9 @@ dependencies = [
 
 [[package]]
 name = "kamadak-exif"
-version = "0.6.1"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1130d80c7374efad55a117d715a3af9368f0fa7a2c54573afc15a188cd984837"
+checksum = "8772c92c0f41c4a672cbdee6728253e5ae8fcc1c5eb5c6c676579565684bbf68"
 dependencies = [
  "mutate_once",
 ]
@@ -2205,6 +2207,7 @@ version = "0.8.0"
 dependencies = [
  "bitflags 2.13.2",
  "font-kit",
+ "memmap2",
  "mupdf-sys",
 ]
 
@@ -2793,6 +2796,7 @@ dependencies = [
  "prev-app",
  "prev-chrome",
  "prev-frame-timing",
+ "prev-image",
  "prev-pdf",
  "prev-store",
  "prev-test-kit",
@@ -2834,7 +2838,6 @@ dependencies = [
  "prev-store",
  "prev-test-kit",
  "raw-window-handle",
- "rfd",
  "rmcp",
  "scramble-ui",
  "serde",
@@ -2948,6 +2951,7 @@ name = "prev-pdf"
 version = "2.4.2"
 dependencies = [
  "chrono",
+ "cove-pdf-kernels",
  "futures",
  "futures-channel",
  "image",
@@ -2983,6 +2987,7 @@ dependencies = [
  "tempfile",
  "tiff",
  "tiny-skia",
+ "ttf-parser",
  "unicode-segmentation",
  "usvg",
  "winit",
@@ -3296,8 +3301,6 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 [[package]]
 name = "resvg"
 version = "0.46.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b563218631706d614e23059436526d005b50ab5f2d506b55a17eb65c5eb83419"
 dependencies = [
  "gif",
  "image-webp",
@@ -3698,8 +3701,6 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "simplecss"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7a9c6883ca9c3c7c90e888de77b7a5c849c779d25d74a1269b0218b14e8b136c"
 dependencies = [
  "log",
 ]
@@ -4266,8 +4267,6 @@ checksum = "b4ac048d71ede7ee76d585517add45da530660ef4390e49b098733c6e897f254"
 [[package]]
 name = "usvg"
 version = "0.46.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e419dff010bb12512b0ae9e3d2f318dfbdf0167fde7eb05465134d4e8756076f"
 dependencies = [
  "base64 0.22.1",
  "data-url",

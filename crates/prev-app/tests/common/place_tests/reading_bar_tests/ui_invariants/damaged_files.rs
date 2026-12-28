@@ -58,8 +58,8 @@ fn rejected(name: &str, bytes: &[u8], heading: &str) {
         "{name}: invisible error"
     );
     app.shortcut(Action::Save);
-    app.shortcut(Action::Export);
-    pump(&mut app);
+    let doc = app.doc();
+    wait(&mut app, |a| a.prev.save_state(doc) == SaveState::Saved);
     assert!(
         label_bounds(&mut app, heading).is_some(),
         "{name}: error lost"
@@ -185,7 +185,7 @@ fn corpus_wrong_extensions_draw_and_export_the_detected_picture() {
             app.deliver(vec![
                 Message::Image(doc, I::Export),
                 Message::Image(doc, I::ExportFormat("png")),
-                Message::Image(doc, I::ExportTarget(Ok(Some((target.clone(), vec![]))))),
+                Message::Image(doc, I::ExportTarget(Ok(Some(target.clone())))),
             ]);
             wait(&mut app, |_| target.is_file());
             let copy = ::image::open(target).unwrap().to_rgb8();

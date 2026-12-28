@@ -169,8 +169,10 @@
                                 /*       `jmp_buf` is defined as a macro */
                                 /*       on certain platforms            */
 
-#define ft_longjmp     longjmp
-#define ft_setjmp( b ) setjmp( *(ft_jmp_buf*) &(b) ) /* same thing here */
+#define ft_longjmp     _longjmp
+#define ft_setjmp( b ) _setjmp( *(ft_jmp_buf*) &(b) ) /* same thing here */
+  /* Cove: on a Mac setjmp also asks the system for the signal mask, for */
+  /* every letter. Nothing here changes it.                              */
 
 
   /* The following is only used for debugging purposes, i.e., if   */

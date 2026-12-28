@@ -27,6 +27,8 @@ const OF_MARKS: [&str; 7] = [
     "Highlighted-comment",
     "Typed-in-a-box",
 ];
+const AUTHOR: &str = "Private-Name";
+const PICTURE: &str = "/Subtype /Image";
 const PAGE_WORDS: [&str; 3] = ["Public report", "Under a mark", "Second page"];
 
 /// A tagged two-page report as other apps write them: a web link, a link to
@@ -131,6 +133,7 @@ fn cove_marks() -> Vec<(Annotation, Option<StampContent>)> {
         .into_iter()
         .map(|(kind, rect)| {
             let mut mark = Annotation::new(new_id(), kind.clone(), rect);
+            mark.author = Some(AUTHOR.into());
             let mut content = None;
             match kind {
                 Kind::Markup { .. } | Kind::Note => mark.contents = OF_MARKS[5].into(),
@@ -159,7 +162,10 @@ fn cove_marks() -> Vec<(Annotation, Option<StampContent>)> {
 /// are written in it.
 fn kinds(path: &Path, page: i32) -> Vec<String> {
     let bytes = std::fs::read(path).unwrap();
-    let document = mupdf::pdf::PdfDocument::from_bytes(&bytes).unwrap();
+    kinds_in(&mupdf::pdf::PdfDocument::from_bytes(&bytes).unwrap(), page)
+}
+
+fn kinds_in(document: &mupdf::pdf::PdfDocument, page: i32) -> Vec<String> {
     let page = document.find_page(page).unwrap();
     let Some(list) = page.get_dict("Annots").unwrap() else {
         return Vec::new();
@@ -198,6 +204,7 @@ fn a_clean_copy_holds_no_mark_and_the_open_file_keeps_every_one() {
     // this but for the marks the report came with.
     let plain = dir.path().join("plain.pdf");
     export_handle(&handle, ExportOptions::default(), &plain);
+    assert!(!qpdf_whole_file(&plain).contains(PICTURE));
     for (mark, content) in cove_marks() {
         edit_doc(&handle, 0, Edit::Add(mark, content));
     }
@@ -232,9 +239,10 @@ fn a_clean_copy_holds_no_mark_and_the_open_file_keeps_every_one() {
         assert!(reopened.annotations(0).unwrap().is_empty());
         // Read whole by another program, every stream opened up.
         let written = qpdf_whole_file(copy);
-        for words in OF_MARKS
-            .into_iter()
-            .chain(["SECRET-GONE", "/Redact", "/Highlight"])
+        for words in
+            OF_MARKS
+                .into_iter()
+                .chain([AUTHOR, PICTURE, "SECRET-GONE", "/Redact", "/Highlight"])
         {
             assert!(!written.contains(words), "{}: {words}", copy.display());
         }
@@ -272,8 +280,82 @@ fn a_clean_copy_holds_no_mark_and_the_open_file_keeps_every_one() {
     save_handle(&handle, &path);
     assert_eq!([kinds(&path, 0), kinds(&path, 1)], marked);
     let written = qpdf_whole_file(&path);
-    for words in OF_MARKS {
+    for words in OF_MARKS.into_iter().chain([AUTHOR, PICTURE]) {
         assert!(written.contains(words), "the open file lost {words}");
     }
     assert!(!written.contains("SECRET-GONE"));
+}
+
+/// A page, its link and three notes, each with a tag that repeats its words.
+/// One note is on no page any more; only its tag still leads to it.
+#[test]
+fn a_clean_copy_loses_the_words_of_the_tags_about_a_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let note = |words: &str| {
+        format!("<< /Type /Annot /Subtype /Text /Rect [20 20 40 40] /Contents ({words}) >>")
+            .into_bytes()
+    };
+    let words = |of: &str| {
+        format!("/Alt ({of}-alt) /ActualText ({of}-actual) /E ({of}-long) /T ({of}-title)")
+    };
+    let tag = |of: &str, kids: &str| {
+        let words = words(of);
+        format!("<< /Type /StructElem /S /Annot /P 9 0 R /Pg 3 0 R {words} /K {kids} >>")
+            .into_bytes()
+    };
+    let link = |number: usize| format!("<< /Type /OBJR /Obj {number} 0 R >>");
+    let pdf = assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R /MarkInfo << /Marked true >> >>"
+            .to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 14 0 R /StructParents 0 \
+/Resources << >> /Annots [4 0 R 5 0 R 6 0 R] >>"
+            .to_vec(),
+        note("SECRET-one"),
+        note("SECRET-two"),
+        b"<< /Type /Annot /Subtype /Link /Rect [60 60 90 90] \
+/A << /S /URI /URI (https://example.org) >> >>"
+            .to_vec(),
+        note("SECRET-stray"),
+        b"<< /Type /StructTreeRoot /K 9 0 R /ParentTree << /Nums [0 [9 0 R]] >> >>".to_vec(),
+        format!(
+            "<< /Type /StructElem /S /Sect /P 8 0 R /Pg 3 0 R {} /K [0 10 0 R 11 0 R 12 0 R 13 0 R] >>",
+            words("KEEP-part")
+        )
+        .into_bytes(),
+        tag("SECRET-a", &link(4)),
+        tag("SECRET-b", &format!("[{} {}]", link(5), link(6))),
+        tag("KEEP-link", &link(6)),
+        tag("SECRET-c", &format!("[{}]", link(7))),
+        stream_object("", b"/Sect << /MCID 0 >> BDC 10 10 50 50 re f EMC"),
+    ]);
+    let (handle, _, path) = open_handle(&dir, "tagged.pdf", &pdf);
+    let copy = dir.path().join("clean.pdf");
+    for (password, pages) in [(None, None), (Some("open"), None), (None, Some(vec![0]))] {
+        let options = ExportOptions {
+            marks: Marks::Remove,
+            password: password.map(str::to_owned),
+            pages: pages.clone(),
+            ..Default::default()
+        };
+        export_handle(&handle, options, &copy);
+        let mut file = mupdf::pdf::PdfDocument::open(copy.to_str().unwrap()).unwrap();
+        if let Some(password) = password {
+            assert!(file.authenticate(password).unwrap());
+        }
+        let written: String = (1..file.xref_len().unwrap() as i32)
+            .filter_map(|number| file.new_indirect(number, 0).unwrap().resolve().unwrap())
+            .map(|object| object.to_string())
+            .collect();
+        assert!(!written.contains("SECRET"), "{written}");
+        if pages.is_none() {
+            for of in ["KEEP-part", "KEEP-link"] {
+                for word in ["alt", "actual", "long", "title"] {
+                    assert!(written.contains(&format!("({of}-{word})")), "{written}");
+                }
+            }
+        }
+        assert_eq!(kinds_in(&file, 0), ["Link"]);
+    }
+    assert!(std::fs::read(&path).unwrap() == pdf);
 }

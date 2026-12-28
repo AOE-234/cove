@@ -382,7 +382,7 @@ impl Widget<StripMessage, Theme, iced::Renderer> for Row<'_> {
                     let was_pulled = drag.pulled;
                     drag.at = at;
                     drag.lifted |= at.distance(drag.from) > LIFT;
-                    // In full screen a tab can still fill its own window’s blank pane.
+                    // In full screen a tab can still go to a side of its own window.
                     drag.pulled = drag.lifted
                         && (self.detach.is_some() || self.strip.defer_selection.get())
                         && beyond_row(bounds, at);

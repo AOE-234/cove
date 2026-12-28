@@ -23,7 +23,12 @@
 #include "mupdf/fitz.h"
 #include "draw-imp.h"
 
+#include <pthread.h>
 #include <string.h>
+#include <limits.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 /* Unpack image samples and optionally pad pixels with opaque alpha */
 
@@ -60,16 +65,10 @@ static const unsigned char mask[9] = { 0x00, 0x80, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc,
 #endif
 
 static void
-init_get1_tables(void)
+fill_get1_tables(void)
 {
-	static int once = 0;
 	unsigned char bits[1];
 	int i, k, x;
-
-	/* Cove: no thread sees the flag before the tables. Two threads may both
-	 * fill them, with the same bytes. */
-	if (__atomic_load_n(&once, __ATOMIC_ACQUIRE))
-		return;
 
 	for (i = 0; i < 256; i++)
 	{
@@ -87,8 +86,14 @@ init_get1_tables(void)
 			get1_tab_255p[i][k * 2 + 1] = 255;
 		}
 	}
+}
 
-	__atomic_store_n(&once, 1, __ATOMIC_RELEASE);
+/* Cove: another thread saw that it was done before it saw the tables. */
+static void
+init_get1_tables(void)
+{
+	static pthread_once_t once = PTHREAD_ONCE_INIT;
+	pthread_once(&once, fill_get1_tables);
 }
 
 static void
@@ -158,17 +163,27 @@ fz_unpack_mono_line_scaled_with_padding(unsigned char *dp, unsigned char *sp, in
 static void
 fz_unpack_line(unsigned char *dp, unsigned char *sp, int w, int n, int depth, int scale, int pad, int skip)
 {
-	size_t len = (size_t)w * n;
-	while (len--)
-		*dp++ = *sp++;
+	memcpy(dp, sp, (size_t)w * n);
 }
 
 static void
 fz_unpack_line_with_padding(unsigned char *dp, unsigned char *sp, int w, int n, int depth, int scale, int pad, int skip)
 {
-	int x, k;
+	int x = 0, k;
 
-	for (x = 0; x < w; x++)
+#ifdef __ARM_NEON
+	const uint8x16_t opaque = vdupq_n_u8(255);
+	if (n == 1)
+		for (; x + 16 <= w; x += 16, sp += 16, dp += 32)
+			vst2q_u8(dp, ((uint8x16x2_t){{ vld1q_u8(sp), opaque }}));
+	else if (n == 3)
+		for (; x + 16 <= w; x += 16, sp += 48, dp += 64)
+		{
+			uint8x16x3_t p = vld3q_u8(sp);
+			vst4q_u8(dp, ((uint8x16x4_t){{ p.val[0], p.val[1], p.val[2], opaque }}));
+		}
+#endif
+	for (; x < w; x++)
 	{
 		for (k = 0; k < n; k++)
 			*dp++ = *sp++;
@@ -395,6 +410,7 @@ typedef struct
 	int scale;
 	size_t src_stride;
 	size_t dst_stride;
+	int rows;
 	fz_unpack_line_fn unpack;
 	unsigned char buf[1];
 } unpack_state;
@@ -403,27 +419,24 @@ static int
 unpack_next(fz_context *ctx, fz_stream *stm, size_t max)
 {
 	unpack_state *state = (unpack_state *)stm->state;
-	size_t n = state->src_stride;
+	/* Cove: as many rows at once as were given room, as a picture may be all
+	 * height, but never one behind the last. */
+	int i, rows = fz_clampi(state->h, 1, state->rows);
+	size_t n = rows * state->src_stride;
+	unsigned char *packed = state->buf + state->rows * state->dst_stride;
 
+	n = fz_read(ctx, state->src, packed, n);
+	rows = state->src_stride ? n / state->src_stride : 0;
+	if (rows == 0)
+		return EOF;
+
+	for (i = 0; i < rows; i++)
+		state->unpack(state->buf + i * state->dst_stride, packed + i * state->src_stride,
+			state->w, state->n, state->depth, state->scale, state->pad, state->skip);
+	state->h -= rows;
 	stm->rp = state->buf;
-	do
-	{
-		size_t a = fz_available(ctx, state->src, n);
-		if (a == 0)
-			return EOF;
-		if (a > n)
-			a = n;
-		memcpy(stm->rp, state->src->rp, a);
-		stm->rp += a;
-		state->src->rp += a;
-		n -= a;
-	}
-	while (n);
-
-	state->h--;
-	stm->pos += state->dst_stride;
-	stm->wp = stm->rp + state->dst_stride;
-	state->unpack(stm->rp, state->buf, state->w, state->n, state->depth, state->scale, state->pad, state->skip);
+	stm->wp = stm->rp + rows * state->dst_stride;
+	stm->pos += rows * state->dst_stride;
 
 	return *stm->rp++;
 }
@@ -437,23 +450,18 @@ unpack_drop(fz_context *ctx, void *state)
 fz_stream *
 fz_unpack_stream(fz_context *ctx, fz_stream *src, int depth, int w, int h, int n, int indexed, int pad, int skip)
 {
-	uint64_t src_bytes;
 	size_t src_stride, dst_stride;
 	unpack_state *state;
 	fz_unpack_line_fn unpack_line = NULL;
-	int scale = 1;
+	int scale = 1, rows;
 
-	if (n < 1 || n > FZ_MAX_COLORS || depth < 1 || depth > 32 || w < 0 || h < 0 || pad < 0 || pad > 1 || skip < 0)
-		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Invalid image size in fz_unpack_stream");
-
-	/* 31 bits of width, 6 of depth and 6 of components fit in 64. */
-	src_bytes = ((uint64_t)w * depth * n + 7) >> 3;
-	if (src_bytes > SIZE_MAX || (size_t)w > SIZE_MAX / (n + pad))
-		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Image is too wide to unpack");
-	src_stride = (size_t)src_bytes;
-	dst_stride = (size_t)w * (n + pad);
-	if (dst_stride > SIZE_MAX - sizeof(unpack_state) || src_stride > SIZE_MAX - sizeof(unpack_state) - dst_stride)
-		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Image is too wide to unpack");
+	/* Cove (CVE-2026-3308): an int overflowed here for a wide image, and the
+	 * row was unpacked past the end of its buffer. The line functions count
+	 * samples in an int. */
+	if (w < 0 || h < 0 || depth < 1 || depth > 32 || n < 1 || n > FZ_MAX_COLORS || pad < 0 || pad > 1 || skip < 0 ||
+		(uint64_t)w * ((uint64_t)n + skip + 1) > INT_MAX)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image row is too long");
+	src_stride = ((size_t)w * depth * n + 7) >> 3;
 
 	if (depth == 1)
 		init_get1_tables();
@@ -465,6 +473,8 @@ fz_unpack_stream(fz_context *ctx, fz_stream *src, int depth, int w, int h, int n
 		case 2: scale = 85; break;
 		case 4: scale = 17; break;
 		}
+
+	dst_stride = (size_t)w * (n + !!pad);
 
 	if (n == 1 && depth == 1 && scale == 1 && !pad && !skip)
 		unpack_line = fz_unpack_mono_line_unscaled;
@@ -483,7 +493,9 @@ fz_unpack_stream(fz_context *ctx, fz_stream *src, int depth, int w, int h, int n
 	else
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "Unsupported combination in fz_unpack_stream");
 
-	state = fz_malloc(ctx, sizeof(unpack_state) + dst_stride + src_stride);
+	rows = fz_clampi(h, 1, 4096 / fz_minz(dst_stride + 1, 4096));
+	state = fz_malloc(ctx, sizeof(unpack_state) + rows * (dst_stride + src_stride));
+	state->rows = rows;
 	state->src = src;
 	state->depth = depth;
 	state->w = w;

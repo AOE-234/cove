@@ -44,37 +44,50 @@ struct Swap {
     let app, candidate, folder, lock: URL
     let ticket: Ticket
     let restart: Bool
+    /// How long another Cove may take to be gone, in seconds.
+    var patience = 5.0
     let inspect: (URL) throws -> Identity
     let busy: () -> Bool
     let enabled: () -> Bool
     let start: (URL) -> Void
     let healthy: (Launch) -> Bool
 
-    func perform(swap: (URL, URL) throws -> Void = exchange) throws {
-        let root = folder.deletingLastPathComponent()
-        let record = root.appendingPathComponent("launch.json")
-        func prepare(_ target: Version) throws -> Launch {
-            let launch = Launch(nonce: UUID().uuidString, version: target.version, build: target.build,
-                                path: app.path, folder: folder.lastPathComponent, restart: restart,
-                                fallback: target == ticket.new.release ? ticket.old.release : ticket.new.release)
-            try JSONEncoder().encode(launch).write(to: record, options: .atomic)
-            return launch
+    /// Notes which version starts next. The other one may only open the windows.
+    @discardableResult
+    func prepare(_ target: Version, save: (Data, URL) throws -> Void = keep) throws -> Launch {
+        let launch = Launch(nonce: UUID().uuidString, version: target.version, build: target.build,
+                            path: app.path, folder: folder.lastPathComponent, restart: restart,
+                            fallback: target == ticket.new.release ? ticket.old.release : ticket.new.release)
+        try save(JSONEncoder().encode(launch), folder.deletingLastPathComponent().appendingPathComponent("launch.json"))
+        return launch
+    }
+
+    /// macOS can list Cove for a moment after its process is gone.
+    private func gone() -> Bool {
+        let until = ProcessInfo.processInfo.systemUptime + patience
+        while busy() {
+            guard ProcessInfo.processInfo.systemUptime < until else { return false }
+            Thread.sleep(forTimeInterval: 0.1)
         }
-        try locked(lock) {
-            try require(enabled() && !busy())
+        return true
+    }
+
+    /// The Mac may go off between any two steps. What lies on the disk then is
+    /// in the tests, step for step.
+    func perform(swap: (URL, URL) throws -> Void = exchange, save: (Data, URL) throws -> Void = keep) throws {
+        let root = folder.deletingLastPathComponent()
+        var exchanged = false
+        func exchangeAndStart() throws {
+            try require(enabled() && gone())
             try require(try inspect(app) == ticket.old && inspect(candidate) == ticket.new)
             try require(try ticket.old.release.precedes(ticket.new.release))
             try require(ticket.old.signer == ticket.new.signer && ticket.expires > Int(Date().timeIntervalSince1970))
             try untagged(candidate)
-            try JSONEncoder().encode(ticket).write(to: folder.appendingPathComponent("recovery.json"), options: .atomic)
-            let launch = try prepare(ticket.new.release)
-            do {
-                try require(enabled() && !busy())
-                try swap(app, candidate)
-            } catch {
-                if restart { _ = try? prepare(ticket.old.release); start(app) }
-                throw error
-            }
+            try save(JSONEncoder().encode(ticket), folder.appendingPathComponent("recovery.json"))
+            let launch = try prepare(ticket.new.release, save: save)
+            try require(enabled() && gone())
+            try swap(app, candidate)
+            exchanged = true
             guard restart else { return }
             let session = folder.appendingPathComponent("relaunch.toml")
             let pending = try? Data(contentsOf: session)
@@ -82,13 +95,26 @@ struct Swap {
             guard !healthy(launch) else { return }
             // A slow, still-running app must never be swapped out from under its process.
             try require(try inspect(app) == ticket.new && inspect(candidate) == ticket.old && !busy())
-            try Data().write(to: root.appendingPathComponent("blocked-" + ticket.new.release.version), options: .atomic)
+            try save(Data(), root.appendingPathComponent("blocked-" + ticket.new.release.version))
             if let pending, !files.fileExists(atPath: session.path) {
-                try pending.write(to: session, options: .withoutOverwriting)
+                try save(pending, session)
             }
-            _ = try prepare(ticket.old.release)
+            try prepare(ticket.old.release, save: save)
             try swap(app, candidate)
             start(app)
+        }
+        try locked(lock) {
+            do {
+                try exchangeAndStart()
+            } catch {
+                // Keep the install lock until the original app has been checked
+                // and reopened. A concurrent installer must wait for both.
+                if restart, !exchanged, gone(), (try? inspect(app)) == ticket.old {
+                    _ = try? prepare(ticket.old.release, save: save)
+                    start(app)
+                }
+                throw error
+            }
         }
     }
 }
@@ -106,7 +132,9 @@ func retireConfirmedStage(root: URL, app: URL, running: Identity) {
     let stage = root.appendingPathComponent(launch.folder)
     let journal = stage.appendingPathComponent("recovery.json")
     let backup = stage.appendingPathComponent("unpacked/Cove.app")
-    guard !files.fileExists(atPath: stage.appendingPathComponent("relaunch.toml").path),
+    // Cove takes the first name off the list of windows once it has started to open them.
+    let lists = ["relaunch.toml", "relaunch-tried.toml"]
+    guard !lists.contains(where: { files.fileExists(atPath: stage.appendingPathComponent($0).path) }),
           let previous = try? Identity.inspect(backup), previous.release == launch.fallback,
           previous.signer == running.signer, (try? previous.release.precedes(running.release)) == true,
           confirmed(launch, at: stage, hash: running.hash, alive: { (try? runningHash($0)) == $1 }, seconds: 0, grace: 0)
@@ -118,23 +146,33 @@ func retireConfirmedStage(root: URL, app: URL, running: Identity) {
         try? files.removeItem(at: journal)
     }
     guard let names = try? files.contentsOfDirectory(atPath: stage.path),
-          !names.contains("recovery.json"), !names.contains("relaunch.toml") else { return }
+          !names.contains("recovery.json"), !lists.contains(where: names.contains) else { return }
     try? files.removeItem(at: stage)
 }
 
 func install(_ ticket: Ticket, app: URL, stage: URL, pid: pid_t, restart: Bool, enabled: @escaping () -> Bool) throws {
     let lock = app.deletingLastPathComponent().appendingPathComponent(".Cove-install.lock")
     let candidate = stage.appendingPathComponent("unpacked/Cove.app")
-    let deadline = ProcessInfo.processInfo.systemUptime + 60
+    let swap = Swap(app: app, candidate: candidate, folder: stage, lock: lock, ticket: ticket, restart: restart,
+        inspect: { try Identity.inspect($0) },
+        busy: {
+            // The list of apps only changes while this runs, and can still name one that has ended.
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+            return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains {
+                !$0.isTerminated && $0.processIdentifier > 0 && (kill($0.processIdentifier, 0) == 0 || errno == EPERM)
+            }
+        },
+        enabled: enabled, start: { _ = try? run("/usr/bin/open", ["-n", $0.path]) },
+        healthy: { confirmed($0, at: stage, hash: ticket.new.hash, alive: { (try? runningHash($0)) == $1 }) })
+    // Cove has left its windows with this update alone. If the Mac goes off now, or
+    // nothing comes of it, the next start still finds them.
+    if restart { _ = try? swap.prepare(ticket.old.release) }
+    // Nobody but this brings Cove back after a restart, so it waits longer for it to end.
+    let deadline = ProcessInfo.processInfo.systemUptime + (restart ? 600 : 60)
     while kill(pid, 0) == 0 || (errno != ESRCH && errno != EPERM) {
         try require(ProcessInfo.processInfo.systemUptime < deadline)
         Thread.sleep(forTimeInterval: 0.1)
     }
-    let swap = Swap(app: app, candidate: candidate, folder: stage, lock: lock, ticket: ticket, restart: restart,
-        inspect: { try Identity.inspect($0) },
-        busy: { NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).contains { !$0.isTerminated } },
-        enabled: enabled, start: { _ = try? run("/usr/bin/open", ["-n", $0.path]) },
-        healthy: { confirmed($0, at: stage, hash: ticket.new.hash, alive: { (try? runningHash($0)) == $1 }) })
     do {
         try swap.perform()
         if restart, (try? Identity.inspect(app)) == ticket.new {

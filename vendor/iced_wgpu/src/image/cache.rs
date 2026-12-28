@@ -131,10 +131,7 @@ impl Cache {
                     return Err(core::image::Error::OutOfMemory);
                 };
 
-                let _ = device.poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
-                    timeout: None,
-                });
+                crate::wait::for_chip(device, Some(submission));
 
                 #[allow(unsafe_code)]
                 let allocation = unsafe {
@@ -636,10 +633,7 @@ mod worker {
                 callback(&shell);
             });
 
-            let _ = self.device.poll(wgpu::PollType::Wait {
-                submission_index: Some(submission),
-                timeout: None,
-            });
+            crate::wait::for_chip(&self.device, Some(submission));
         }
     }
 }

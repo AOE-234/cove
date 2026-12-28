@@ -393,6 +393,27 @@ fn ui_invariant_share_settings_rows_and_arrows() {
 }
 
 #[test]
+fn ui_invariant_customize_share_draws_its_first_frame() {
+    use iced::advanced::Renderer as _;
+    let mut app = fixture(1000.);
+    app.prev.focused = Some(app.id);
+    let opening = app.prev.update(Message::External(crate::External::Share(
+        prev::share_macos::Event::Customize,
+    )));
+    app.absorb(opening);
+    let sheet = app.prev.view(app.id);
+    let cache = app.cache.take().unwrap();
+    let mut ui = UserInterface::build(sheet, app.size, cache, &mut app.renderer);
+    let drawn = iced::advanced::renderer::Style {
+        text_color: iced::Color::BLACK,
+    };
+    app.renderer.reset(Rectangle::with_size(app.size));
+    ui.draw(&mut app.renderer, &Theme::Light, &drawn, app.pointer);
+    app.cache = Some(ui.into_cache());
+    assert!(label_bounds(&mut app, "AirDrop").is_some());
+}
+
+#[test]
 fn ui_invariant_share_rows_drag_into_another_order() {
     use iced::keyboard::key::Named;
     load_ui_fonts();

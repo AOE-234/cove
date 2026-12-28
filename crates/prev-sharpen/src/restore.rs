@@ -417,12 +417,16 @@ fn slab<const N: usize>(
     } else {
         plan.look.blur.sigma
     };
-    let x = done.x.enlarged_smooth(scale / done.fine);
-    let x = if done.drawn { x } else { along(&x, scale) };
+    let mut x = if done.drawn {
+        done.x
+    } else {
+        let x = done.x;
+        along(&x.enlarged_smooth(scale / done.fine), scale)
+    };
     // A small screenshot has no blur, only too few pixels.
     let few = scale > 1 && sigma < 0.3 && !plan.shape;
     // No lens draws an edge harder than its pixels. A computer does.
-    let mut x = x.blur(if few { 0.05 } else { 0.2 } * scale as f32);
+    x = x.blur(if few { 0.05 } else { 0.2 } * scale as f32);
     if plan.look.blur.shake.is_none() && plan.faint.is_none() {
         let known = [&done.ground, &done.side, &done.print];
         x = trust(
@@ -499,18 +503,14 @@ fn slab<const N: usize>(
         1. - step(sigma, 0.35, 0.8)
     };
     let (bright, dim) = (soft.lightest(2), soft.darkest(2));
-    let calm: Vec<Plane> = channels
-        .iter()
-        .map(|c| {
-            if plan.quiet && uneven > 1.5 / 255. {
-                c.blur((255. * uneven * 0.6).min(2.))
-            } else {
-                c.clone()
-            }
-        })
-        .collect();
     let big: Vec<Plane> = channels.iter().map(|c| c.enlarged_smooth(scale)).collect();
-    let flat: Vec<Plane> = calm.iter().map(|c| c.enlarged_smooth(scale)).collect();
+    let calm: Option<Vec<Plane>> = (plan.quiet && uneven > 1.5 / 255.).then(|| {
+        let width = (255. * uneven * 0.6).min(2.);
+        (channels.iter())
+            .map(|c| c.blur(width).enlarged_smooth(scale))
+            .collect()
+    });
+    let flat = calm.as_ref().unwrap_or(&big);
     // Taking heavy smeared grain out of thin strokes also pales them.
     let smeared = step(grain, 2. / 255., 4. / 255.) * step(plan.look.smear, 1.2, 1.8);
     let firm = plan.firm.max(0.6 * smeared);

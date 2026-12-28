@@ -39,11 +39,7 @@ impl Prev {
             return Task::none();
         };
         let start = self.start_mut(id).unwrap();
-        // The arrow keys pick one file, as in Finder, without showing the
-        // selection circles.
-        start.picked = vec![path.clone()];
-        start.by_arrow = true;
-        start.selected = Some(path);
+        start.pick_one(path);
         self.scroll_start(id, offset)
     }
 

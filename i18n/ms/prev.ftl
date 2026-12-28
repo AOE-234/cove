@@ -219,7 +219,6 @@ pages-copy = { $count ->
 pages-paste = { $count ->
    *[other] Tampal { $count } Halaman
 }
-pages-crop = Kerat mengikut Pilihan
 pages-select-all = Pilih Semua Halaman
 pages-delete = { $count ->
    *[other] Padam Halaman
@@ -242,7 +241,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Tidak dapat memadam versi terdahulu: { $error }
 pages-redact-title = Gunakan penghitaman?
 pages-redact-body = { $count ->
-   *[other] Teks, imej dan lukisan di bawah { $count } tanda penghitaman akan dialih keluar daripada dokumen secara kekal, dan tanda itu menjadi kotak hitam. Tindakan ini tidak boleh dibuat asal, dan versi terdahulu fail ini yang disimpan oleh Cove akan dipadam.
+   *[other] Teks, imej, lukisan, anotasi dan medan borang di bawah { $count } tanda penghitaman akan dialih keluar daripada dokumen secara kekal, dan tanda itu menjadi kotak hitam. Tindakan ini tidak boleh dibuat asal, dan versi terdahulu fail ini yang disimpan oleh Cove akan dipadam.
 }
 pages-redact-apply = Guna
 
@@ -613,6 +612,7 @@ menu-zoom-to-fit = Zum untuk Muat
 menu-inspector = Tunjukkan Pemeriksa
 menu-slideshow = Tayangan Slaid
 menu-full-screen = Masuk Skrin Penuh
+menu-exit-full-screen = Keluar dari Skrin Penuh
 menu-go = Pergi
 menu-next-page = Halaman Seterusnya
 menu-previous-page = Halaman Sebelumnya

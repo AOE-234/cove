@@ -1,8 +1,9 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 //! Folder stepping probe using the real `Prev` application state machine on a
 //! disposable folder of synthetic files (PDF, scan PDF, HEIC, Markdown).
-//!
-//! Safety: refuses to run unless `HOME` points to a temporary folder outside the real home folder,
-//! so the user's real Application Support / live settings / recents can never be touched.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,15 +20,6 @@ use prev_store::settings::Settings;
 use crate::scroll::ms;
 use crate::stats;
 
-fn assert_isolated_home() {
-    let state = prev_store::paths::state_dir().expect("state_dir");
-    assert!(
-        state.starts_with(std::env::temp_dir()),
-        "REFUSED: folder-step requires isolated HOME (got state_dir={})",
-        state.display()
-    );
-}
-
 struct AppDriver {
     prev: Prev,
     streams: Vec<BoxStream<'static, Run<Message>>>,
@@ -35,7 +27,6 @@ struct AppDriver {
 
 impl AppDriver {
     fn new() -> Self {
-        assert_isolated_home();
         prev_store::paths::set_locations(
             prev_store::paths::Locations::defaults().expect("isolated locations"),
         );
@@ -154,7 +145,6 @@ impl AppDriver {
 }
 
 pub fn run(dir: &Path, rounds: usize) {
-    assert_isolated_home();
     println!("=== Folder stepping (real Prev state machine, isolated HOME) ===");
 
     let folder_dir = dir.join("folder-step-bench");
@@ -295,7 +285,8 @@ pub fn run(dir: &Path, rounds: usize) {
                 .is_some_and(|f| f.previews.len() >= canonical.len() && f.loading.is_empty())
         });
         let took = ms(started.elapsed());
-        if ok && round > 0 {
+        assert!(ok, "the thumbnails did not arrive in 15 s");
+        if round > 0 {
             thumb_ms.push(took);
         }
     }

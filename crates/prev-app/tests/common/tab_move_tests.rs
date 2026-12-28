@@ -824,6 +824,37 @@ fn merge_all_windows_gathers_every_tab_with_its_edits() {
 }
 
 #[test]
+fn a_combine_list_stays_when_another_begins_or_windows_are_merged() {
+    let (dir, first, _, mut driver, window, ..) = two_tabs();
+    let (_, other, c, _) = window_beside(&mut driver, dir.path(), &first, "Third.pdf", window);
+    let combine = driver.prev.open_combine_dialog(other);
+    driver.add(combine);
+    let listed = |d: &Driver| {
+        let dialog = d.prev.combine_dialog.as_ref().unwrap();
+        (dialog.id, dialog.window, dialog.all_paths())
+    };
+    assert!(driver.run_until(LIMIT, |d| listed(d).2.len() == 1));
+    let before = listed(&driver);
+
+    driver.focused.clear();
+    let again = driver.prev.open_combine_dialog(window);
+    driver.add(again);
+    assert!(driver.run_until(LIMIT, |d| d.focused == [other]));
+    assert_eq!(listed(&driver), before);
+
+    driver.send(Message::Perform(window, Action::MergeAllWindows));
+    // waits: proves that the other window is not closed.
+    assert!(!driver.run_until(Duration::from_millis(100), |d| d.closed.contains(&other)));
+    assert_eq!(driver.tabs(other), [c]);
+    assert_eq!(listed(&driver), before);
+
+    driver.prev.combine_dialog.as_mut().unwrap().entries.clear();
+    driver.send(Message::Perform(window, Action::MergeAllWindows));
+    assert!(driver.run_until(LIMIT, |d| d.closed.contains(&other)));
+    assert!(driver.tabs(window).contains(&c));
+}
+
+#[test]
 fn empty_tabs_need_no_notice_timers_but_recurring_warnings_still_do() {
     let (_dir, _, _, mut driver, _, a, b) = two_tabs();
     let app = &mut driver.prev;

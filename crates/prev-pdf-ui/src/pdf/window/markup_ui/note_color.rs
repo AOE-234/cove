@@ -91,18 +91,16 @@ impl PdfWindow {
                         .unwrap()
                         .set_note_color_loaded(page, *annotation, color);
                 tasks.push(self.viewer_task(task));
+            } else {
+                // The card already shows the color. Bring it back to what
+                // the document has.
+                self.notice = Some(crate::fl!("markup-note-color-failed"));
+                tasks.push(self.load_notes());
             }
         }
-        if self.pending_note_colors == 0 {
-            if std::mem::take(&mut self.pending_save_after_note_colors) {
-                tasks.push(self.save_everything());
-            }
-            for (export, target) in std::mem::take(&mut self.pending_exports_after_note_colors) {
-                tasks.push(self.run_export_with(export, target));
-            }
-            if std::mem::take(&mut self.pending_print_after_note_colors) {
-                tasks.push(self.print());
-            }
+        if self.pending_note_colors == 0 && std::mem::take(&mut self.pending_save_after_note_colors)
+        {
+            tasks.push(self.save_everything());
         }
         Task::batch(tasks)
     }

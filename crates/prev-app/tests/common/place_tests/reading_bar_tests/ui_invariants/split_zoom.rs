@@ -40,7 +40,7 @@ fn splits() -> Vec<(&'static str, App)> {
 }
 
 /// The two pages' scrollers, first (left or top) before second.
-fn panes(app: &mut App) -> [(Rectangle, Rectangle); 2] {
+pub(super) fn panes(app: &mut App) -> [(Rectangle, Rectangle); 2] {
     draw_only(app, &reading_theme(false));
     let mut found: Vec<_> = (app.scrollers().into_iter())
         .filter(|(at, _, _)| at.width > 300. && at.height > 250.)
@@ -132,34 +132,44 @@ fn split_view_keys_zoom_the_page_under_the_pointer_without_a_click() {
     });
 }
 
+/// Clicks the bar's own + or −, looking for it only when it is not at `found`.
+fn press_zoom(app: &mut App, closer: bool, found: &mut Option<iced::Point>) {
+    let zooms = |message: &Message| match message {
+        Message::Pdf(_, P::ReadingShortcut(Action::ZoomIn))
+        | Message::Markdown(_, M::ZoomIn)
+        | Message::Image(_, I::ZoomIn) => closer,
+        Message::Pdf(_, P::ReadingShortcut(Action::ZoomOut))
+        | Message::Markdown(_, M::ZoomOut)
+        | Message::Image(_, I::ZoomOut) => !closer,
+        _ => false,
+    };
+    let along = (4..app.size.width as usize).step_by(8);
+    let places = along.map(|x| iced::Point::new(x as f32, 27.));
+    let (at, sent) = (found.take().into_iter().chain(places))
+        .find_map(|at| {
+            let sent = app.mouse_click(at);
+            sent.iter().any(zooms).then_some((at, sent))
+        })
+        .unwrap_or_else(|| panic!("no zoom button in the bar, closer {closer}"));
+    *found = Some(at);
+    app.deliver(sent);
+    app.settle(vec![]);
+}
+
 #[test]
 fn split_view_bar_buttons_zoom_the_page_last_scrolled() {
     each_page(|app, page, _| {
+        // A narrower bar keeps − in its More menu.
+        app.frame(TITLE_BAR, Size::new(1500., 900.), false);
+        finish(app);
         let at = panes(app)[page].0.center();
         wheel_at(app, at, -30.);
         // Reaching the bar from the lower page crosses the upper one.
         point(app, iced::Point::new(at.x, 250.));
         point(app, iced::Point::new(at.x, 27.));
+        let mut found = [None; 2];
         zoomed(app, page, |app, closer| {
-            let doc = app.doc();
-            let Content::Document(d) = &app.prev.tab(doc).unwrap().content else {
-                panic!()
-            };
-            let button = if d.pdf.is_some() {
-                Message::Pdf(
-                    doc,
-                    P::ReadingShortcut(if closer {
-                        Action::ZoomIn
-                    } else {
-                        Action::ZoomOut
-                    }),
-                )
-            } else if d.markdown.is_some() {
-                Message::Markdown(doc, if closer { M::ZoomIn } else { M::ZoomOut })
-            } else {
-                Message::Image(doc, if closer { I::ZoomIn } else { I::ZoomOut })
-            };
-            app.send(button);
+            press_zoom(app, closer, &mut found[usize::from(closer)]);
         })
     });
 }
@@ -192,3 +202,5 @@ fn split_view_pinch_and_command_scroll_zoom_the_page_under_the_pointer() {
     });
 }
 mod focus;
+mod select;
+mod text_size;

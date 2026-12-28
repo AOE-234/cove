@@ -34,6 +34,7 @@ use prev_store::settings::{SplitOrientation, WidthMargins};
 thread_local! {
     static LAST_MENU_STATE: Cell<Option<MenuState>> = const { Cell::new(None) };
     static TOOL_KEYS: RefCell<Vec<(shortcuts::ToolKey, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };
+    static FULL_SCREEN: RefCell<Option<PredefinedMenuItem>> = const { RefCell::new(None) };
     static CLOSE_ITEM: RefCell<Option<MenuItem>> = const { RefCell::new(None) };
     static ITEMS: RefCell<HashMap<&'static str, MenuItem>> = RefCell::new(HashMap::new());
     static READING: RefCell<Vec<(Control, muda::CheckMenuItem)>> = const { RefCell::new(Vec::new()) };

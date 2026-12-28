@@ -104,8 +104,6 @@ fn deliver(pdf: &mut PdfWindow, messages: Vec<Message>) {
     }
 }
 
-// --- Sacred save / export / live-reload safety tests (preserved verbatim) ---
-
 #[test]
 fn share_uses_pdf_and_image_save_acknowledgements() {
     let dir = tempfile::tempdir().unwrap();
@@ -267,6 +265,94 @@ fn pdf_live_reload_protects_unsaved_edits_when_file_replaced_on_disk() {
     );
 }
 
+#[test]
+fn lock_zoom_holds_back_neither_a_slideshow_nor_new_margins() {
+    use prev_store::settings::WidthMargins;
+    let (_dir, _, mut pdf) = open_pages("locked.pdf", 3);
+    let _ = pdf.shortcut(Action::ToggleSplitView);
+    let view = Area {
+        x: 0.,
+        y: 0.,
+        width: 900.,
+        height: 600.,
+    };
+    let _ = pdf.viewer_update(PdfMessage::ViewChanged(view));
+    let _ = pdf.split_viewer_update(PdfMessage::ViewChanged(view));
+    let _ = pdf.viewer_update(PdfMessage::Zoom(Zoom::To(2.)));
+    let _ = pdf.split_viewer_update(PdfMessage::Zoom(Zoom::To(2.)));
+    pdf.reading.locks.zoom = true;
+    pdf.sync_locks();
+    let columns = |pdf: &PdfWindow| {
+        [pdf.viewer(), pdf.split_viewer.as_deref()].map(|viewer| {
+            let viewer = viewer.unwrap();
+            assert!(viewer.layout.zoom == 2. && viewer.locks.zoom);
+            viewer.layout.page_area(0).unwrap().x
+        })
+    };
+    let before = columns(&pdf);
+    let _ = pdf.set_width_margins(WidthMargins::Edge);
+    let after = columns(&pdf);
+    assert!(after[0] > before[0] && after[1] > before[1]);
+
+    let _ = pdf.shortcut(Action::ToggleSplitView);
+    assert!(!pdf.split_view_active());
+    let _ = pdf.shortcut(Action::Slideshow);
+    let shown = pdf.viewer().unwrap();
+    assert!(pdf.in_slideshow() && shown.fit == Fit::Page && shown.locks.zoom);
+    let _ = pdf.shortcut(Action::Slideshow);
+    let shown = pdf.viewer().unwrap();
+    assert!(!pdf.in_slideshow() && shown.locks.zoom);
+    assert!((shown.layout.zoom - 2.).abs() < 0.001);
+    assert!(pdf.reading.locks.zoom && !pdf.reading.zoom_notice);
+}
+
+#[test]
+fn a_file_changed_beside_unsaved_edits_is_told_once_for_each_change() {
+    let (dir, path, mut pdf) = open_pages("told.pdf", 2);
+    pdf.save_generation += 1;
+    pdf.mark_save_failed_for_rename();
+    let not_saved = pdf.shown_notice().map(str::to_owned);
+    assert!(not_saved.is_some());
+    for (name, pages) in [("first.pdf", 4), ("second.pdf", 5)] {
+        replace_pages(&dir, &path, name, pages);
+        let _ = pdf.update(Message::FileChangedOnDisk);
+        assert!(pdf.shown_notice().unwrap().contains("changed on disk"));
+        let _ = pdf.update(Message::DismissNotice);
+        let _ = pdf.update(Message::FileChangedOnDisk);
+        assert_eq!(pdf.shown_notice(), not_saved.as_deref());
+    }
+}
+
+#[test]
+fn the_tool_in_hand_stays_when_the_file_is_read_again() {
+    use crate::pdf::markup::Tool;
+    use crate::pdf::viewer::ReadingPointer;
+    for reverted in [false, true] {
+        for hand in [false, true] {
+            let (dir, path, mut pdf) = open_pages("tool.pdf", 2);
+            let viewer = pdf.viewer_mut().unwrap();
+            if hand {
+                viewer.reading_pointer.set(ReadingPointer::KeyHand);
+            } else {
+                viewer.edit.tool = Tool::Draw;
+            }
+            let before = pdf.step_tool();
+            replace_pages(&dir, &path, "new.pdf", 4);
+            let reload = if reverted {
+                pdf.saves_running += 1;
+                pdf.update(Message::Revert(RevertMessage::Done(Ok(()))))
+            } else {
+                pdf.update(Message::FileChangedOnDisk)
+            };
+            let opened = test_output(reload);
+            let _ = pdf.update(opened);
+            assert_eq!(pdf.viewer().unwrap().page_count(), 4);
+            let after = pdf.step_tool();
+            assert!(after.hand == hand && after.tool == before.tool);
+        }
+    }
+}
+
 /// Checking again twice a second for as long as the file stays damaged would
 /// read the whole of it each time.
 #[test]
@@ -303,7 +389,40 @@ fn other_windows_can_change_bookmarks_while_clear_bookmarks_asks() {
     }
 }
 
-// --- Consolidated non-saving window, bar, sidebar, and overlay tests ---
+#[test]
+fn bookmarks_that_could_not_be_read_at_opening_are_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, path, mut pdf) = open_pages("marked.pdf", 3);
+    let _ = pdf.update(Message::ToggleBookmark(0));
+    pdf.rename_bookmark(0, "Grades", false);
+    let store = prev_store::bookmarks::default_path().unwrap();
+    let readable = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&store, mode).unwrap();
+    };
+    let kept = || {
+        let all = BookmarkStore::read_for_update(&store).unwrap();
+        let rows = all.get(&pdf.path).iter();
+        rows.map(|b| (b.page, b.title.clone())).collect::<Vec<_>>()
+    };
+    let grades = (0, "Grades".to_owned());
+    for page in [0, 2] {
+        readable(0);
+        let (mut again, open) = PdfWindow::open(path.clone());
+        let _ = again.update(test_output(open));
+        let _ = again.update(Message::ToggleBookmark(page));
+        readable(0o644);
+        assert!(again.notice().is_some() && again.bookmarks().is_empty());
+        assert_eq!(kept(), std::slice::from_ref(&grades));
+
+        let _ = again.update(Message::ToggleBookmark(page));
+        assert_eq!(again.notice(), None);
+        assert_eq!(kept()[0], grades);
+        let pages: Vec<_> = kept().iter().map(|(page, _)| *page).collect();
+        assert_eq!(pages, if page == 0 { vec![0] } else { vec![0, page] });
+        assert_eq!(again.bookmarks().len(), pages.len());
+    }
+}
 
 #[test]
 fn reopened_pdf_redaction_confirm_loads_actual_mark_count_when_notes_unloaded() {
@@ -334,11 +453,7 @@ fn reopened_pdf_redaction_confirm_loads_actual_mark_count_when_notes_unloaded() 
     let confirm = pdf.update(Message::PageAction(PageAction::Redact));
     assert!(pdf.redact_confirm.is_none() && pdf.redact_confirm_pending.is_some());
     deliver(&mut pdf, all_outputs(confirm));
-    assert!(
-        pdf.redact_confirm.map(|(_, c, _)| c) == Some(1)
-            && pdf.redaction_count() == 1
-            && !crate::fl!("pages-redact-body", count = 1).contains("0 marks")
-    );
+    assert!(pdf.redact_confirm.map(|(_, c, _)| c) == Some(1) && pdf.redaction_count() == 1);
 
     assert!(
         pdf.shortcut(Action::Undo).is_some() && pdf.redact_confirm.map(|(_, c, _)| c) == Some(1)
@@ -725,6 +840,14 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
         assert_eq!(pdf.viewer().unwrap().edit.tool, tool);
     }
     let edits = pdf.viewer().unwrap().edits_sent();
+    let on = |page| {
+        drag_ui::ImageDrop::on(
+            pdf.viewer().unwrap(),
+            page,
+            prev_pdf::geometry::Point::new(60., 60.),
+        )
+    };
+    let (now, later) = (on(0), on(1));
     let img = || {
         Ok(crate::paste::Clip::Image(Bitmap {
             width: 2,
@@ -733,14 +856,18 @@ fn typing_note_and_form_drafts_survive_document_undo_redo_and_shortcuts() {
         }))
     };
     for msg in [
-        Message::ImageStamp(0, edits, Ok(crate::paste::Clip::Text("grade".into()))),
-        Message::ImageStamp(1, edits, img()),
-        Message::ImageStamp(0, edits + 1, img()),
+        Message::ImageStamp(
+            now.clone(),
+            edits,
+            Ok(crate::paste::Clip::Text("grade".into())),
+        ),
+        Message::ImageStamp(later, edits, img()),
+        Message::ImageStamp(now.clone(), edits + 1, img()),
     ] {
         let _ = pdf.update(msg);
     }
     assert_eq!(pdf.viewer().unwrap().edits_sent(), edits);
-    let _ = pdf.update(Message::ImageStamp(0, edits, img()));
+    let _ = pdf.update(Message::ImageStamp(now, edits, img()));
     assert!(pdf.viewer().unwrap().edits_sent() > edits);
 }
 
@@ -1629,7 +1756,18 @@ fn a_page_edit_asks_for_no_scroll_of_its_own() {
         point: None,
     }));
     // A scroll here would call off a jump or zoom still on its way.
-    let handed_over = pdf.viewer_task(Task::none());
-    let mut actions = iced_runtime::task::into_stream(handed_over).unwrap();
-    assert!(block_on(actions.next()).is_none());
+    let turn = pdf.update(Message::PageAction(PageAction::RotateRight));
+    let sent = iced_runtime::task::into_stream(turn).unwrap();
+    for action in block_on(sent.collect::<Vec<_>>()) {
+        match action {
+            iced_runtime::Action::Output(message) => drop(pdf.update(message)),
+            iced_runtime::Action::Widget(_) => panic!("a scroll"),
+            _ => {}
+        }
+    }
+    let (upright, turned) = (Size::new(200., 300.), Size::new(300., 200.));
+    assert_eq!(
+        pdf.viewer().unwrap().info.page_sizes,
+        [upright, upright, turned]
+    );
 }

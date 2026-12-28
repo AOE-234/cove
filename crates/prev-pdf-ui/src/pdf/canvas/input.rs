@@ -129,8 +129,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         let view = visible_area(bounds, viewport);
         // A cached tab's scroller can have its old offset at exactly the
         // same size. Reconcile it with any position carried from another pane.
-        let restoring = self.viewer.place_to_restore.is_some()
-            && matches!(event, Event::Window(window::Event::RedrawRequested(_)));
+        let expected = self.viewer.place_to_restore.is_some() || self.viewer.returning;
+        let restoring =
+            expected && matches!(event, Event::Window(window::Event::RedrawRequested(_)));
         if (state.reported_view != Some(view) || restoring) && view.width > 0.0 && view.height > 0.0
         {
             state.reported_view = Some(view);
@@ -139,7 +140,7 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
             // translation already visible to input before that redraw.
             let fits = bounds.width <= viewport.width && bounds.height <= viewport.height;
             let previous = self.viewer.view;
-            if self.viewer.place_to_restore.is_some() {
+            if expected {
                 shell.publish((self.on_message)(PdfMessage::ViewChanged(view)));
             } else if !self.scroller_reports {
                 if view != previous {
@@ -324,18 +325,30 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
         }
         // Control + Command + D (macOS universal Look Up shortcut) looks up
         // the word under the pointer (or the selected text) without engaging
-        // Command pan hand or triggering Cmd+D Bookmark.
+        // Command pan hand or triggering Cmd+D Bookmark. Two views of the
+        // PDF both get the key, and the one pointed at answers.
         if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event
             && modifiers.control()
             && modifiers.logo()
             && matches!(key.as_ref(), iced::keyboard::Key::Character("d" | "D"))
+            && self.viewer.edit.text.is_none()
+            && !self.viewer.edit.typing_field()
         {
+            if shell.is_event_captured() {
+                return;
+            }
+            let pointed_at = self
+                .beside
+                .is_none_or(|(pointed, pane)| pointed.page().is_none_or(|page| page == pane));
             let mut shown = false;
             if let Some((over, window_at)) = press_point() {
                 let (x, y) = to_document(over);
                 shown = show_lookup_word(self.viewer, x, y, window_at);
             }
-            if !shown && let Some((text, origin, height)) = self.viewer.selection_lookup_anchor() {
+            if !shown
+                && pointed_at
+                && let Some((text, origin, height)) = self.viewer.selection_lookup_anchor()
+            {
                 let scroll_x = (viewport.x - bounds.x).max(0.0);
                 let scroll_y = (viewport.y - bounds.y).max(0.0);
                 let view_pt = (
@@ -343,8 +356,11 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     f64::from(bounds.y + origin.1 - scroll_y),
                 );
                 crate::lookup_macos::show(&text, view_pt, f64::from(height / 1.2));
+                shown = true;
             }
-            shell.capture_event();
+            if shown || self.beside.is_none() {
+                shell.capture_event();
+            }
             return;
         }
         // Middle click over a PDF word opens macOS Look Up without modifying
@@ -462,6 +478,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 let (x, y) = to_document(position);
                 state.last_ink =
                     matches!(self.viewer.edit.tool, Tool::Draw | Tool::Sketch).then_some((x, y));
+                // Until it moves, a click meant for the window: it leaves no dot.
+                state.raising_tap = state.last_ink.filter(|_| press_raised_window());
                 if state.last_ink.is_some() {
                     shell.request_redraw();
                 }
@@ -474,11 +492,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 }));
                 shell.capture_event();
             }
-            // Check hardware mouse-button state BEFORE `if state.pressed` so a
-            // missed release (e.g. macOS Three-Finger Drag) can never leave an
-            // eraser stroke permanently stuck in drag mode.
+            // A missed release (e.g. macOS Three-Finger Drag) must not leave an
+            // eraser stroke going. Ask the record kept in the order of the
+            // events, not the button itself: that already reads up at the move
+            // the Mac sends with each release, which is still part of the stroke.
             Event::Mouse(mouse::Event::CursorMoved { .. })
-                if self.viewer.eraser_active() && !left_mouse_button_down() =>
+                if self.viewer.eraser_active() && !winit::platform::scroll_touch::button_down() =>
             {
                 state.pressed = false;
                 state.last_eraser_drag = None;
@@ -493,6 +512,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     return;
                 };
                 let (x, y) = to_document(position);
+                // Where the drag is let go if the release brings no place, as
+                // under a button that hangs over the page.
+                state.last_drag = Some((x, y));
                 if state.highlight_press && shell.is_empty() && self.viewer.drag_highlight(x, y) {
                     shell.request_redraw();
                     return;
@@ -510,10 +532,10 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                         return;
                     }
                     state.last_ink = Some((x, y));
+                    (state.raising_tap).take_if(|from| (x - from.0).hypot(y - from.1) >= MOVE_SLOP);
                     shell.request_redraw();
                     shell.capture_event();
                 }
-                state.last_drag = Some((x, y));
                 shell.publish((self.on_message)(PdfMessage::Drag { x, y }));
             }
             // A drag out of the window took the pointer, and with it the
@@ -544,8 +566,8 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     state.pressed = false;
                     state.last_eraser_drag = None;
                     let end = match state.last_ink.take() {
-                        Some((x, y)) => PdfMessage::Release { x, y },
-                        None => PdfMessage::CancelPress,
+                        Some((x, y)) if state.raising_tap.is_none() => PdfMessage::Release { x, y },
+                        _ => PdfMessage::CancelPress,
                     };
                     shell.publish((self.on_message)(end));
                 }
@@ -557,7 +579,9 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                 state.last_eraser_drag = None;
                 let ink_end = state.last_ink.take();
                 let at = cursor.land().position().map(to_document);
-                if let Some((x, y)) = at.or(ink_end).or(state.last_drag) {
+                if state.raising_tap.take().is_none()
+                    && let Some((x, y)) = at.or(ink_end).or(state.last_drag)
+                {
                     shell.publish((self.on_message)(PdfMessage::Release { x, y }));
                 } else {
                     shell.publish((self.on_message)(PdfMessage::CancelPress));

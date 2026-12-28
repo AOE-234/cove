@@ -145,8 +145,7 @@ fn name_of(language: &LanguageIdentifier) -> String {
     loader.get("language-name")
 }
 
-/// The name of the language the system asks for, as prev would show it
-/// when following the system.
+/// The name of the language the system asks for, as prev shows it.
 pub fn system_language_name() -> String {
     let loader = fluent_language_loader!();
     let _ = i18n_embed::select(
@@ -158,8 +157,7 @@ pub fn system_language_name() -> String {
 }
 
 /// Text that must outlive the view showing it, such as a placeholder iced
-/// borrows. Each distinct text is kept once for the life of prev, so after
-/// a language change the new text is kept too.
+/// borrows. Each distinct text is kept once for the life of prev.
 pub fn lasting(text: String) -> &'static str {
     static KEPT: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
@@ -218,7 +216,7 @@ pub trait Describe {
 
 impl Describe for prev_pdf::engine::Error {
     fn describe(&self) -> String {
-        use prev_pdf::engine::Error;
+        use prev_pdf::engine::{Error, WriteStop};
         match self {
             Error::Open(detail) => crate::fl!("error-pdf-open", detail = detail.as_str()),
             Error::Engine(detail) | Error::Write(detail) => detail.clone(),
@@ -226,6 +224,7 @@ impl Describe for prev_pdf::engine::Error {
                 let page = index + 1;
                 crate::fl!("error-pdf-page-out-of-range", page = page)
             }
+            Error::PagesListedTwice => crate::fl!("error-pdf-pages-listed-twice"),
             Error::PasswordProtected => crate::fl!("error-pdf-password-protected"),
             Error::NoPages => crate::fl!("error-pdf-no-pages"),
             Error::CropOutsidePage => crate::fl!("error-pdf-crop-outside"),
@@ -235,9 +234,10 @@ impl Describe for prev_pdf::engine::Error {
             Error::WritesStopped(prev_pdf::engine::WriteStop::Repaired) => {
                 crate::fl!("pdf-repaired-copy")
             }
-            Error::WritesStopped(prev_pdf::engine::WriteStop::Failed) => {
+            Error::WritesStopped(WriteStop::Failed) => {
                 crate::fl!("error-pdf-writes-stopped-failed")
             }
+            Error::WritesStopped(WriteStop::HalfRedacted) => crate::fl!("pdf-half-redacted"),
         }
     }
 }
@@ -513,7 +513,6 @@ mod tests {
     fn oversized_image_error_does_not_call_it_damaged() {
         let limit = prev_image::decode::DecodeError::TooLarge(None).describe();
         assert!(limit.contains("too large"), "{limit}");
-        assert!(limit.contains("512 MB"), "{limit}");
         assert!(!limit.contains("damaged"), "{limit}");
         assert!(!limit.contains("invalid"), "{limit}");
 

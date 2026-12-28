@@ -174,6 +174,14 @@ typedef struct
 		fz_rect rect;
 	} stack[STACK_SIZE];
 	int tiled;
+
+	/* Cove: what `fz_cove_ready_colors` was asked for. */
+	fz_default_colorspaces *default_cs;
+	struct {
+		fz_colorspace *cs; /* only to compare */
+		int how;
+	} readied[8];
+	int readied_count;
 } fz_list_device;
 
 enum { ISOLATED = 1, KNOCKOUT = 2 };
@@ -763,11 +771,33 @@ fz_unpack_color_params(fz_color_params *color_params, int flags)
 	color_params->opm = (flags >> OPM) & 1;
 }
 
+/* Cove: while a page is read there is time to get its colors ready. */
+static void
+ready_colors(fz_context *ctx, fz_device *dev, fz_colorspace *cs, fz_color_params params, int pictures)
+{
+	fz_list_device *writer = (fz_list_device *)dev;
+	int how = params.ri * 4 + !!params.bp * 2 + pictures;
+	int i;
+
+	if (!ctx->cove_only_drawing || !cs || writer->readied_count == (int)nelem(writer->readied))
+		return;
+	if (cs == fz_device_cmyk(ctx) && writer->default_cs)
+		cs = fz_default_cmyk(ctx, writer->default_cs);
+	for (i = 0; i < writer->readied_count; i++)
+		if (writer->readied[i].cs == cs && writer->readied[i].how == how)
+			return;
+	writer->readied[i].cs = cs;
+	writer->readied[i].how = how;
+	writer->readied_count++;
+	fz_cove_ready_colors(ctx, cs, params, pictures);
+}
+
 static void
 fz_list_fill_path(fz_context *ctx, fz_device *dev, const fz_path *path, int even_odd, fz_matrix ctm,
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_rect rect = fz_bound_path(ctx, path, NULL, ctm);
+	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_append_display_node(
 		ctx,
 		dev,
@@ -789,6 +819,7 @@ fz_list_stroke_path(fz_context *ctx, fz_device *dev, const fz_path *path, const 
 	fz_matrix ctm, fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_rect rect = fz_bound_path(ctx, path, stroke, ctm);
+	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_append_display_node(
 		ctx,
 		dev,
@@ -852,6 +883,7 @@ fz_list_fill_text(fz_context *ctx, fz_device *dev, const fz_text *text, fz_matri
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_text *cloned_text = fz_keep_text(ctx, text);
+	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_try(ctx)
 	{
 		fz_rect rect = fz_bound_text(ctx, text, NULL, ctm);
@@ -882,6 +914,7 @@ fz_list_stroke_text(fz_context *ctx, fz_device *dev, const fz_text *text, const 
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_text *cloned_text = fz_keep_text(ctx, text);
+	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_try(ctx)
 	{
 		fz_rect rect = fz_bound_text(ctx, text, stroke, ctm);
@@ -1048,6 +1081,7 @@ static void
 fz_list_fill_image(fz_context *ctx, fz_device *dev, fz_image *image, fz_matrix ctm, float alpha, fz_color_params color_params)
 {
 	fz_image *image2 = fz_keep_image(ctx, image);
+	ready_colors(ctx, dev, image->colorspace, color_params, 1);
 	fz_try(ctx)
 	{
 		fz_rect rect = fz_transform_rect(fz_unit_rect, ctm);
@@ -1078,6 +1112,7 @@ fz_list_fill_image_mask(fz_context *ctx, fz_device *dev, fz_image *image, fz_mat
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_image *image2 = fz_keep_image(ctx, image);
+	ready_colors(ctx, dev, colorspace, color_params, 0);
 
 	fz_try(ctx)
 	{
@@ -1323,6 +1358,8 @@ fz_list_set_default_colorspaces(fz_context *ctx, fz_device *dev, fz_default_colo
 {
 	fz_default_colorspaces *default_cs2 = fz_keep_default_colorspaces(ctx, default_cs);
 
+	fz_drop_default_colorspaces(ctx, ((fz_list_device *)dev)->default_cs);
+	((fz_list_device *)dev)->default_cs = fz_keep_default_colorspaces(ctx, default_cs);
 	fz_try(ctx)
 	{
 		fz_append_display_node(
@@ -1489,6 +1526,7 @@ fz_list_drop_device(fz_context *ctx, fz_device *dev)
 	fz_drop_stroke_state(ctx, writer->stroke);
 	fz_drop_path(ctx, writer->path);
 	fz_drop_display_list(ctx, writer->list);
+	fz_drop_default_colorspaces(ctx, writer->default_cs);
 }
 
 fz_device *
@@ -1700,6 +1738,11 @@ fz_bound_display_list(fz_context *ctx, fz_display_list *list)
 	return list->mediabox;
 }
 
+size_t fz_cove_list_size(const fz_display_list *list)
+{
+	return list->len * sizeof *list->list;
+}
+
 int fz_display_list_is_empty(fz_context *ctx, const fz_display_list *list)
 {
 	return !list || list->len == 0;
@@ -1721,7 +1764,13 @@ fz_run_display_list(fz_context *ctx, fz_display_list *list, fz_device *dev, fz_m
 	fz_matrix ctm = fz_identity;
 	fz_stroke_state *stroke = NULL;
 	float color[FZ_MAX_COLORS] = { 0 };
-	fz_colorspace *colorspace = fz_keep_colorspace(ctx, fz_device_gray(ctx));
+	/* Cove: every thread drawing this list would otherwise count the same few
+	 * color spaces and pens up and down at each change. The list keeps its own
+	 * for longer than this, and these three are kept once for the whole run. */
+	fz_colorspace *gray = fz_keep_colorspace(ctx, fz_device_gray(ctx));
+	fz_colorspace *rgb = fz_keep_colorspace(ctx, fz_device_rgb(ctx));
+	fz_colorspace *cmyk = fz_keep_colorspace(ctx, fz_device_cmyk(ctx));
+	fz_colorspace *colorspace = gray;
 	fz_color_params color_params;
 	fz_rect rect = { 0 };
 
@@ -1774,39 +1823,38 @@ fz_run_display_list(fz_context *ctx, fz_display_list *list, fz_device *dev, fz_m
 		{
 			int i, en;
 
-			fz_drop_colorspace(ctx, colorspace);
 			switch (n.cs)
 			{
 			default:
 			case CS_GRAY_0:
-				colorspace = fz_keep_colorspace(ctx, fz_device_gray(ctx));
+				colorspace = gray;
 				color[0] = 0.0f;
 				break;
 			case CS_GRAY_1:
-				colorspace = fz_keep_colorspace(ctx, fz_device_gray(ctx));
+				colorspace = gray;
 				color[0] = 1.0f;
 				break;
 			case CS_RGB_0:
-				colorspace = fz_keep_colorspace(ctx, fz_device_rgb(ctx));
+				colorspace = rgb;
 				color[0] = 0.0f;
 				color[1] = 0.0f;
 				color[2] = 0.0f;
 				break;
 			case CS_RGB_1:
-				colorspace = fz_keep_colorspace(ctx, fz_device_rgb(ctx));
+				colorspace = rgb;
 				color[0] = 1.0f;
 				color[1] = 1.0f;
 				color[2] = 1.0f;
 				break;
 			case CS_CMYK_0:
-				colorspace = fz_keep_colorspace(ctx, fz_device_cmyk(ctx));
+				colorspace = cmyk;
 				color[0] = 0.0f;
 				color[1] = 0.0f;
 				color[2] = 0.0f;
 				color[3] = 0.0f;
 				break;
 			case CS_CMYK_1:
-				colorspace = fz_keep_colorspace(ctx, fz_device_cmyk(ctx));
+				colorspace = cmyk;
 				color[0] = 0.0f;
 				color[1] = 0.0f;
 				color[2] = 0.0f;
@@ -1814,7 +1862,7 @@ fz_run_display_list(fz_context *ctx, fz_display_list *list, fz_device *dev, fz_m
 				break;
 			case CS_OTHER_0:
 				align_node_for_pointer(&node);
-				colorspace = fz_keep_colorspace(ctx, *(fz_colorspace **)(node));
+				colorspace = *(fz_colorspace **)node;
 				node += SIZE_IN_NODES(sizeof(fz_colorspace *));
 				en = fz_colorspace_n(ctx, colorspace);
 				for (i = 0; i < en; i++)
@@ -1870,15 +1918,14 @@ fz_run_display_list(fz_context *ctx, fz_display_list *list, fz_device *dev, fz_m
 		if (n.stroke)
 		{
 			align_node_for_pointer(&node);
-			fz_drop_stroke_state(ctx, stroke);
-			stroke = fz_keep_stroke_state(ctx, *(fz_stroke_state **)node);
+			stroke = *(fz_stroke_state **)node;
 			node += SIZE_IN_NODES(sizeof(fz_stroke_state *));
 		}
 		if (n.path)
 		{
 			align_node_for_pointer(&node);
-			fz_drop_path(ctx, path);
-			path = fz_keep_path(ctx, (fz_path *)node);
+			/* Cove: the list keeps it for longer than this. */
+			path = (fz_path *)node;
 			node += SIZE_IN_NODES(fz_packed_path_size(path));
 		}
 
@@ -2109,9 +2156,9 @@ visible:
 		{
 			if (fz_caught(ctx) == FZ_ERROR_SYSTEM)
 			{
-				fz_drop_colorspace(ctx, colorspace);
-				fz_drop_stroke_state(ctx, stroke);
-				fz_drop_path(ctx, path);
+				fz_drop_colorspace(ctx, gray);
+				fz_drop_colorspace(ctx, rgb);
+				fz_drop_colorspace(ctx, cmyk);
 				fz_rethrow(ctx);
 			}
 			/* Swallow the error */
@@ -2126,9 +2173,9 @@ visible:
 			fz_warn(ctx, "Ignoring error during interpretation");
 		}
 	}
-	fz_drop_colorspace(ctx, colorspace);
-	fz_drop_stroke_state(ctx, stroke);
-	fz_drop_path(ctx, path);
+	fz_drop_colorspace(ctx, gray);
+	fz_drop_colorspace(ctx, rgb);
+	fz_drop_colorspace(ctx, cmyk);
 	if (cookie)
 		cookie->progress = progress;
 }

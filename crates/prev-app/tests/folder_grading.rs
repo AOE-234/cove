@@ -79,9 +79,7 @@ fn folder_step_flushes_a_live_grade_then_markdown_without_touching_the_neighbor(
     fs::write(&next, "# Work").unwrap();
     let (mut d, w) = Driver::new().with_file(&path);
     wait_at(&mut d, w, &path);
-    if !folder(&d, w).prefs.checkmarks {
-        choose(&mut d, w, Action::Checkmarks);
-    }
+    choose(&mut d, w, Action::Checkmarks);
     click_field(&mut d, w, "name");
     let release = d.block_pdf_worker(w, LIMIT);
     d.send_edit(d.prev.doc(w), EditMessage::FieldInput("Grade 94".into()));
@@ -156,27 +154,6 @@ fn folder_step_waits_for_photo_rotation_before_opening_svg() {
 }
 
 #[test]
-fn failed_grade_save_keeps_the_editor_and_both_disk_files() {
-    let _guard = options();
-    let (dir, path) = form_in_folder();
-    let next = dir.path().join("next.md");
-    fs::write(&next, "Leave alone").unwrap();
-    let (mut d, w) = Driver::new().with_file(&path);
-    wait_at(&mut d, w, &path);
-    let doc = d.prev.doc(w);
-    click_field(&mut d, w, "name");
-    d.send_edit(doc, EditMessage::FieldInput("Keep me".into()));
-    let other = form_pdf();
-    replace_on_disk(&path, &other);
-    choose(&mut d, w, Action::Go(next.clone()));
-    assert!(d.run_until(LIMIT, |d| d.prev.open_batches.is_empty()
-        && d.pdf(w).is_some_and(|p| p.save_failed())));
-    assert_eq!(d.prev.doc(w), doc);
-    assert_eq!(fs::read(path).unwrap(), other);
-    assert_eq!(fs::read(next).unwrap(), b"Leave alone");
-}
-
-#[test]
 fn open_directory_in_finder_order_skip_marked_but_still_pick_them() {
     let _guard = options();
     let dir = tempfile::tempdir().unwrap();
@@ -209,13 +186,9 @@ fn open_directory_in_finder_order_skip_marked_but_still_pick_them() {
     wait_at(&mut d, w, &paths[0]);
     assert!(d.run_until(LIMIT, |d| d.pdf(w).is_some_and(|p| p.viewer().is_some())));
     assert_eq!(&*folder(&d, w).files, paths.as_slice());
-    if !folder(&d, w).prefs.checkmarks {
-        choose(&mut d, w, Action::Checkmarks);
-    }
+    choose(&mut d, w, Action::Checkmarks);
     choose(&mut d, w, Action::Tick(paths[1].clone()));
-    if !folder(&d, w).prefs.skip {
-        choose(&mut d, w, Action::Skip);
-    }
+    choose(&mut d, w, Action::Skip);
     choose(&mut d, w, Action::Panel);
     d.send(Message::Key(
         w,
@@ -253,7 +226,6 @@ fn open_directory_in_finder_order_skip_marked_but_still_pick_them() {
     wait_at(&mut again, w, &paths[0]);
     assert!(folder(&again, w).prefs.checked.contains(&paths[1]));
     assert_eq!(fs::read_dir(root).unwrap().count(), 9);
-    choose(&mut again, w, Action::Checkmarks);
 }
 
 #[test]
@@ -264,25 +236,7 @@ fn folder_controls_open_from_the_filename_and_bar() {
         fs::write(p, form_pdf()).unwrap();
         fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
     });
-    use prev_app::shortcuts::Action::{FolderCheckmarks, FolderSidebar, FolderSkip};
     use reading::{label_bounds as label, toolbar_click_label as click};
-    // The shared settings may hold an earlier test's switches: start all off.
-    let menu = |app: &mut prev_test_kit::place::App, action| {
-        app.send(Message::External(prev_app::External::Menu(action)))
-    };
-    let on = |app: &prev_test_kit::place::App| {
-        let p = &app_folder(app).prefs;
-        [p.skip, p.checkmarks, p.sidebar]
-    };
-    for (i, action) in [FolderSkip, FolderCheckmarks, FolderSidebar]
-        .into_iter()
-        .enumerate()
-    {
-        if on(&app)[i] {
-            menu(&mut app, action);
-        }
-    }
-    assert_eq!(on(&app), [false; 3]);
     let count = label(&mut app, "1 of 2").unwrap();
     // The folder icon and its gap (22 pt), "File" and the count share the centre.
     let file = label(&mut app, "File").unwrap();
@@ -557,9 +511,7 @@ fn reopening_remembers_folder_disclosure_view_and_modes() {
     ] {
         choose(&mut d, w, action);
     }
-    if !folder(&d, w).prefs.skip {
-        choose(&mut d, w, Action::Skip);
-    }
+    choose(&mut d, w, Action::Skip);
     d.prev.drain_preferences();
     let (mut d, w) = open();
     let p = &folder(&d, w).prefs;
@@ -667,7 +619,6 @@ fn wheel_over_the_pill_scrolls_the_pdf_and_rearms_after_motion() {
     let page_bottom = app.viewer().layout.page_area(0).unwrap().bottom();
     let (viewport, _, offset) = app.scroller();
     assert!(viewport.y + page_bottom - offset.y <= point.y - 21.);
-    app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::AutoHide))));
 }
 
 #[test]
@@ -778,10 +729,6 @@ fn clicking_a_file_in_the_top_popover_switches_to_it_including_open_images() {
     app.send_image(prev_app::image::window::Message::Named(true));
     reading::toolbar_click_label(&mut app, "03 Other.png");
     assert!(reading::label_bounds(&mut app, "Folder Options").is_none());
-    // Reset expanded preference for subsequent tests sharing state_dir.
-    app.send_image(prev_app::image::window::Message::Side(Outside::new(
-        Action::Expand,
-    )));
 }
 
 #[test]
@@ -892,7 +839,6 @@ fn scrolled_filename_list_selects_the_photo_in_another_windows_filmstrip() {
     assert!(app.prev.shown_path(photos).unwrap().ends_with("Lab 7.jpg"));
     assert_eq!(app.doc(), pdf);
     assert!(reading::label_bounds(&mut app, "Folder Options").is_none());
-    app.send_pdf(Pdf::Side(Outside::new(Action::Expand)));
 }
 
 #[test]
@@ -1059,6 +1005,35 @@ fn folder_bar_drags_to_each_edge_and_its_drawer_opens_away_from_it() {
 }
 
 #[test]
+fn escape_ends_a_drag_of_the_folder_bar_and_stays_in_full_screen() {
+    use iced::mouse::{Button, Event as Mouse};
+    use iced::{Point, Vector};
+    use reading::{label_bounds as label, move_pointer, strike};
+    let _guard = options();
+    reading::load_toolbar_picture_fonts();
+    let mut app = reading::pdf_fixture_with(900., "First.pdf", |p| {
+        fs::write(p, form_pdf()).unwrap();
+        fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
+    });
+    app.full_screen(true);
+    let from = label(&mut app, "1 of 2").unwrap().center();
+    let edge = app_folder(&app).prefs.edge;
+    move_pointer(&mut app, from);
+    app.mouse(Mouse::ButtonPressed(Button::Left));
+    move_pointer(&mut app, from + Vector::new(6., -6.));
+    let beside = Point::new(20., app.size.height / 2.);
+    move_pointer(&mut app, beside);
+    strike(&mut app, Key::Named(Named::Escape), Modifiers::empty());
+    assert!(app.window().fullscreen, "Escape only ended the drag");
+    app.mouse(Mouse::ButtonReleased(Button::Left));
+    reading::finish(&mut app);
+    assert_eq!(app_folder(&app).prefs.edge, edge);
+    assert!(!app_folder(&app).panel);
+    strike(&mut app, Key::Named(Named::Escape), Modifiers::empty());
+    assert!(!app.window().fullscreen, "the next one leaves full screen");
+}
+
+#[test]
 fn the_bar_is_slimmer_on_a_side_and_auto_hide_rests_as_a_handle_on_every_edge() {
     use iced::{Point, Vector};
     let _guard = options();
@@ -1129,7 +1104,6 @@ fn the_bar_is_slimmer_on_a_side_and_auto_hide_rests_as_a_handle_on_every_edge() 
         assert!(pill_active(&mut app, at + rim * 0.7), "{side:?}");
         assert!(!pill_active(&mut app, at + rim * 1.1), "{side:?}");
     }
-    app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::AutoHide))));
 }
 
 /// Where the Folder Bar's Next File arrow sits on `edge`, from its count.
@@ -1239,7 +1213,6 @@ fn clicking_next_file_on_every_edge_never_flashes_an_opening_reader() {
         reading::finish(&mut app);
         assert_eq!(app_folder(&app).current, 0);
     }
-    app.send_pdf(Pdf::Side(Outside::new(Action::Edge(Edge::Bottom))));
 }
 
 #[test]
@@ -1328,7 +1301,6 @@ fn folder_bar_right_click_menu_stays_open_with_shared_checks_until_off() {
     click(&mut app, "Off");
     assert!(!app_folder(&app).context);
     assert!(label(&mut app, "1 of 2").is_none());
-    app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::AutoHide))));
 }
 
 #[test]
@@ -1358,26 +1330,14 @@ fn folder_drawer_closes_on_a_click_anywhere_else_and_popups_do_not_reopen() {
     app.send_pdf(Pdf::Side(Outside::new(Action::Sidebar)));
     // A Folder Options pop-up left open does not come back with the menu.
     app.send_pdf(Pdf::ToggleNamePopover);
-    let expand = label(&mut app, "Folder Options").is_none();
-    if expand {
-        click(&mut app, "File 1 of 2");
-    }
-    let options = label(&mut app, "Folder Bar").is_none();
-    if options {
-        click(&mut app, "Folder Options");
-    }
+    click(&mut app, "File 1 of 2");
+    click(&mut app, "Folder Options");
     click(&mut app, "Auto-Hide");
     assert!(label(&mut app, "Always").is_some());
     app.send_pdf(Pdf::ToggleNamePopover);
     app.send_pdf(Pdf::ToggleNamePopover);
     assert!(label(&mut app, "Folder Bar").is_some());
     assert!(label(&mut app, "Always").is_none(), "the pop-up reopened");
-    if options {
-        app.send_pdf(Pdf::Side(Outside::new(Action::Options)));
-    }
-    if expand {
-        app.send_pdf(Pdf::Side(Outside::new(Action::Expand)));
-    }
     app.send_pdf(Pdf::CloseNamePopover);
 }
 
@@ -1394,7 +1354,6 @@ fn folder_switches_are_in_the_bars_right_click_menu_and_view_folder_bar() {
         fs::write(p, form_pdf()).unwrap();
         fs::write(p.with_file_name("Second.md"), "# Next").unwrap();
     });
-    // The shared settings may hold an earlier test's switches: start all off.
     let menu = |app: &mut prev_test_kit::place::App, action| {
         app.send(Message::External(prev_app::External::Menu(action)))
     };
@@ -1402,15 +1361,6 @@ fn folder_switches_are_in_the_bars_right_click_menu_and_view_folder_bar() {
         let p = &app_folder(app).prefs;
         [p.skip, p.checkmarks, p.sidebar]
     };
-    for (i, action) in [FolderSkip, FolderCheckmarks, FolderSidebar]
-        .into_iter()
-        .enumerate()
-    {
-        if on(&app)[i] {
-            menu(&mut app, action);
-        }
-    }
-    assert_eq!(on(&app), [false; 3]);
     let count = label(&mut app, "1 of 2").unwrap();
     reading::move_pointer(&mut app, count.center());
     for event in [
@@ -1486,7 +1436,6 @@ fn folder_bar_can_leave_the_window_and_drop_or_cancel() {
         assert!(!app_folder(&app).panel);
         app.settle(vec![Event::Window(window::Event::Focused)]);
     }
-    app.send_pdf(Pdf::Side(Outside::new(Action::Edge(original))));
 }
 
 #[test]
@@ -1516,6 +1465,8 @@ fn shrinking_folder_hides_stale_controls() {
             fs::write(p.with_file_name(name), "# Work").unwrap();
         }
     });
+    app.send_pdf(Pdf::Side(Outside::new(Action::Bar(Mode::Always))));
+    assert!(reading::label_bounds(&mut app, "3 of 3").is_some());
     let folder = &mut app.prev.pdf_mut(app.doc()).unwrap().folder;
     folder.files = folder.files[..2].into();
     folder.panel = true;
@@ -1627,7 +1578,10 @@ fn folder_bar_names_the_file_above_its_coral_line_and_fits_every_pane() {
                 assert!((file.center_y() - count.center_y()).abs() < 0.6, "{case}");
                 assert!(file.x + file.width + 2. <= count.x, "{case}");
                 let icon = across(count.y, words - 1.).expect(&case);
-                assert!(icon.1 + 2. <= file.x, "{case}: {icon:?} {file:?}");
+                assert!(
+                    (2. ..=12.).contains(&(file.x - icon.1)),
+                    "{case}: {icon:?} {file:?}"
+                );
                 icon.0
             });
             // The words stay over the line, and the line inside the count's button.
@@ -1732,7 +1686,6 @@ fn next_and_previous_are_wide_stay_put_and_give_way_only_in_a_narrow_pane() {
             }
         }
     }
-    set(&mut app, 1, 2, Edge::Bottom, false);
 }
 
 #[test]
@@ -1768,32 +1721,30 @@ fn folder_reuses_only_unchanged_pictures_when_reopened() {
 }
 
 #[test]
-fn folder_disclosure_does_not_sync_before_a_checkmark() {
+fn folder_options_check_no_file_and_a_checkmark_is_on_disk() {
     let _guard = options();
     let (_dir, path) = form_in_folder();
     let (mut d, w) = Driver::new().with_file(&path);
     wait_at(&mut d, w, &path);
     let file = prev_store::paths::folder_choices_file().unwrap();
-    let lock = fs::File::create(file.with_extension("lock")).unwrap();
-    lock.try_lock().unwrap();
-    let old = fs::read(&file).ok();
+    let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&file).unwrap()).unwrap();
     choose(&mut d, w, Action::Options);
-    assert_eq!(fs::read(&file).ok(), old);
-    lock.unlock().unwrap();
+    d.prev.drain_preferences();
+    let disk = read();
+    assert_eq!(
+        (&disk["options"], &disk["checked"]),
+        (&true.into(), &serde_json::json!([]))
+    );
     choose(&mut d, w, Action::Options);
-    if !folder(&d, w).prefs.checkmarks {
-        choose(&mut d, w, Action::Checkmarks);
-    }
+    choose(&mut d, w, Action::Checkmarks);
     choose(&mut d, w, Action::Tick(path.clone()));
-    let disk: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+    let disk = read();
     assert!(
         disk["checked"]
             .as_array()
             .unwrap()
             .contains(&serde_json::json!(path))
     );
-    choose(&mut d, w, Action::Tick(path));
-    choose(&mut d, w, Action::Checkmarks);
     d.prev.drain_preferences();
 }
 
@@ -1805,9 +1756,7 @@ fn a_checkmark_stays_with_its_file_when_cove_renames_it() {
     fs::write(&essay, "# Essay").unwrap();
     let (mut d, w) = Driver::new().with_file(&pdf);
     wait_at(&mut d, w, &pdf);
-    if !folder(&d, w).prefs.checkmarks {
-        choose(&mut d, w, Action::Checkmarks);
-    }
+    choose(&mut d, w, Action::Checkmarks);
     choose(&mut d, w, Action::Tick(pdf.clone()));
     choose(&mut d, w, Action::Tick(essay.clone()));
 

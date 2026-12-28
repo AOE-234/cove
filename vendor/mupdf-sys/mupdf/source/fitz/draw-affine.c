@@ -27,6 +27,10 @@
 #include <float.h>
 #include <assert.h>
 
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
 typedef int64_t affint;
 
 /* Number of fraction bits for fixed point math */
@@ -1067,7 +1071,7 @@ template_affine_solid_g2rgb_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_
 static fz_forceinline void
 template_affine_color_N_lerp(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1091,7 +1095,7 @@ template_affine_color_N_lerp(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -1110,7 +1114,7 @@ template_affine_color_N_lerp(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 static fz_forceinline void
 template_affine_color_N_lerp_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp, const fz_overprint * FZ_RESTRICT eop)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1135,7 +1139,7 @@ template_affine_color_N_lerp_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_R
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -1154,7 +1158,7 @@ template_affine_color_N_lerp_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_R
 static fz_forceinline void
 template_affine_color_N_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1172,7 +1176,7 @@ template_affine_color_N_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -1191,7 +1195,7 @@ template_affine_color_N_near(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 static fz_forceinline void
 template_affine_color_N_near_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, affint u, affint v, affint fa, affint fb, int w, int dn1, int sn1, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp, const fz_overprint * FZ_RESTRICT eop)
 {
-	int sa = color[dn1];
+	int sa = FZ_EXPAND(color[dn1]);
 	int k;
 
 	do
@@ -1210,7 +1214,7 @@ template_affine_color_N_near_op(byte * FZ_RESTRICT dp, int da, const byte * FZ_R
 				if (da)
 					dp[dn1] = FZ_BLEND(255, dp[dn1], masa);
 				if (hp)
-					hp[0] = FZ_BLEND(255, hp[0], ma);
+					hp[0] = FZ_BLEND(255, hp[0], FZ_EXPAND(ma));
 				if (gp)
 					gp[0] = FZ_BLEND(255, gp[0], masa);
 			}
@@ -1355,11 +1359,51 @@ paint_affine_lerp_sa_alpha_3(byte * FZ_RESTRICT dp, int da, const byte * FZ_REST
 	template_affine_alpha_N_lerp(dp, 0, sp, sw, sh, ss, 1, u, v, fa, fb, w, 3, 3, alpha, hp, gp);
 }
 
+#ifdef __ARM_NEON
+/* Cove: a pixel between the middles of four, exactly as bilerp has it. Two bytes
+ * behind the second pixel of each row are read too. */
+static fz_forceinline void
+bilerp_rgb(byte * FZ_RESTRICT dp, const byte * FZ_RESTRICT top, const byte * FZ_RESTRICT bottom, int uf, int vf)
+{
+	static const uint8_t first[16] = { 0, 255, 1, 255, 2, 255, 255, 255, 8, 255, 9, 255, 10, 255, 255, 255 };
+	static const uint8_t second[16] = { 3, 255, 4, 255, 5, 255, 255, 255, 11, 255, 12, 255, 13, 255, 255, 255 };
+	uint8x16_t four = vcombine_u8(vld1_u8(top), vld1_u8(bottom));
+	int16x8_t left = vreinterpretq_s16_u8(vqtbl1q_u8(four, vld1q_u8(first)));
+	int16x8_t across = vsubq_s16(vreinterpretq_s16_u8(vqtbl1q_u8(four, vld1q_u8(second))), left);
+	int16x4_t upper = vadd_s16(vget_low_s16(left), vshrn_n_s32(vmull_n_s16(vget_low_s16(across), uf), PREC));
+	int16x4_t lower = vadd_s16(vget_high_s16(left), vshrn_n_s32(vmull_n_s16(vget_high_s16(across), uf), PREC));
+	int16x4_t mixed = vadd_s16(upper, vshrn_n_s32(vmull_n_s16(vsub_s16(lower, upper), vf), PREC));
+	uint8x8_t rgb = vmovn_u16(vreinterpretq_u16_s16(vcombine_s16(mixed, mixed)));
+
+	vst1_lane_u16((void *)dp, vreinterpret_u16_u8(rgb), 0);
+	vst1_lane_u8(dp + 2, rgb, 2);
+}
+#endif
+
 static void
 paint_affine_lerp_3(byte * FZ_RESTRICT dp, int da, const byte * FZ_RESTRICT sp, affint sw, affint sh, ptrdiff_t ss, int sa, affint u, affint v, affint fa, affint fb, int w, int dn, int sn, int alpha, const byte * FZ_RESTRICT color, byte * FZ_RESTRICT hp, byte * FZ_RESTRICT gp, const fz_overprint * FZ_RESTRICT eop)
 {
 	TRACK_FN();
+#ifdef __ARM_NEON
+	for (; w > 0; w--, dp += 3, u += fa, v += fb)
+	{
+		if (u >= 0 && v >= 0 && (u >> PREC) + 2 < sw >> PREC && (v >> PREC) + 1 < sh >> PREC)
+		{
+			const byte *top = sp + (v >> PREC) * ss + (u >> PREC) * 3;
+			bilerp_rgb(dp, top, top + ss, u & MASK, v & MASK);
+			if (hp)
+				*hp = 255;
+			if (gp)
+				*gp = 255;
+		}
+		else
+			template_affine_N_lerp(dp, 0, sp, sw, sh, ss, 0, u, v, fa, fb, 1, 3, 3, hp, gp);
+		hp = hp ? hp + 1 : NULL;
+		gp = gp ? gp + 1 : NULL;
+	}
+#else
 	template_affine_N_lerp(dp, 0, sp, sw, sh, ss, 0, u, v, fa, fb, w, 3, 3, hp, gp);
+#endif
 }
 
 static void
@@ -3911,9 +3955,12 @@ fz_paint_image_imp(fz_context *ctx,
 	const fz_overprint *eop)
 {
 	byte *dp, *sp, *hp, *gp;
-	affint u, v, fa, fb, fc, fd;
+	affint fa, fb;
+	double u, v;
 	int x, y, w, h;
 	affint sw, sh, sa, sn, hs, da, dn, gs;
+	float drift;
+	int reach = 256;
 	ptrdiff_t ss;
 	fz_irect bbox;
 	int dolerp;
@@ -3978,16 +4025,14 @@ fz_paint_image_imp(fz_context *ctx,
 
 	fa = (affint)(ctm.a *= ONE);
 	fb = (affint)(ctm.b *= ONE);
-	fc = (affint)(ctm.c *= ONE);
-	fd = (affint)(ctm.d *= ONE);
+	ctm.c *= ONE;
+	ctm.d *= ONE;
 	ctm.e *= ONE;
 	ctm.f *= ONE;
 
 	/* Calculate initial texture positions. Do a half step to start. */
-	/* Bug 693021: Keep calculation in float for as long as possible to
-	 * avoid overflow. */
-	u = (int)((ctm.a * x) + (ctm.c * y) + ctm.e + ((ctm.a + ctm.c) * .5f));
-	v = (int)((ctm.b * x) + (ctm.d * y) + ctm.f + ((ctm.b + ctm.d) * .5f));
+	u = ctm.e;
+	v = ctm.f;
 
 	dp = dst->samples + (y - dst->y) * (size_t)dst->stride + (x - dst->x) * (size_t)dst->n;
 	da = dst->alpha;
@@ -4099,14 +4144,33 @@ fz_paint_image_imp(fz_context *ctx,
 		sh = (sh<<PREC) + HALF;
 	}
 
-	while (h--)
+	/* Cove: worked out anew at the start of each row and at every column that
+	 * is a multiple of reach, so that no pixel depends on where the tile or
+	 * strip begins. A step loses its fraction, so a small picture made much
+	 * larger has a shorter reach: at most a quarter of a pixel is lost. */
+	drift = fz_max(fabsf(ctm.a - fa), fabsf(ctm.b - fb));
+	while (reach > 1 && drift * reach > fz_max(fabsf(ctm.a), fabsf(ctm.b)) / 4)
+		reach /= 2;
+	for (; h > 0; h--, y++)
 	{
-		paintfn(dp, da, sp, sw, sh, ss, sa, u, v, fa, fb, w, dn, sn, alpha, color, hp, gp, eop);
+		byte *d = dp, *hd = hp, *gd = gp;
+		int col = x, left = w;
+		while (left > 0)
+		{
+			int base = col & -reach;
+			int n = fz_mini(left, base + reach - col);
+			affint col_u = (affint)(u + ctm.a * (base + .5) + ctm.c * (y + .5)) + (col - base) * fa;
+			affint col_v = (affint)(v + ctm.b * (base + .5) + ctm.d * (y + .5)) + (col - base) * fb;
+			paintfn(d, da, sp, sw, sh, ss, sa, col_u, col_v, fa, fb, n, dn, sn, alpha, color, hd, gd, eop);
+			d += n * (size_t)dst->n;
+			hd = hd ? hd + n : NULL;
+			gd = gd ? gd + n : NULL;
+			col += n;
+			left -= n;
+		}
 		dp += dst->stride;
 		hp += hs;
 		gp += gs;
-		u += fc;
-		v += fd;
 	}
 }
 

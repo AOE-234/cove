@@ -24,7 +24,7 @@ markup-menu-color = Colour
 
 pdf-file-dialog-failed = Could not show the file dialogue: { $error }
 
-pages-insert-cancelled = Page insertion was cancelled because the document's pages changed.
+pages-export-pages-gone = Export was cancelled because the chosen pages are no longer in this PDF.
 
 ## Start window
 
@@ -68,3 +68,5 @@ color-picker-replace-hint = Click a swatch to put this colour in its place.
 color-picker-custom = Custom colour…
 settings-accent-tuned = Cove fine-tunes this colour slightly so text stays easy to read.
 notes-change-color = Change Colour
+image-depth-copy = This image has more colour detail than Cove can save directly. Export a copy with less colour detail instead. Your original stays unchanged.
+image-notes-copy = Cove can’t keep all of this photo’s details, such as its date, camera or colours. Export a copy instead. Your original stays unchanged.

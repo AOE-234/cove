@@ -252,7 +252,7 @@ impl Prev {
         pointer: Point,
         under: Option<Under>,
     ) -> Option<Over> {
-        let source = &self.windows[&drop.source];
+        let source = self.windows.get(&drop.source)?;
         let (target, local) = match drop.origin {
             // The window under the dragged one.
             Origin::TopBar { .. } => self.window_beneath(pointer, drop.source)?,

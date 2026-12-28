@@ -6,6 +6,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 thread_local! {
     pub(super) static NO_CLONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(super) static WHILE_READING: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
 }
 
 fn work() -> Vec<u8> {
@@ -131,7 +132,7 @@ fn a_locked_documents_copy_is_not_locked_and_can_be_forgotten() {
         let copy = std::fs::metadata(store.folder(&document).join(&kept.file)).unwrap();
         assert_eq!(
             (copy.st_flags(), copy.permissions().mode() & 0o777),
-            (0, 0o644)
+            (0, 0o600)
         );
         assert_eq!(std::fs::metadata(&document).unwrap().st_flags(), locked);
         assert_eq!(store.contents(&document, &kept).unwrap(), work());
@@ -182,4 +183,31 @@ fn a_file_the_system_compressed_is_kept_whole() {
     let kept = store.keep(&document).unwrap();
     assert_eq!(kept.size, 2000);
     assert_eq!(store.contents(&document, &kept).unwrap(), answer);
+}
+
+#[test]
+fn an_original_changed_while_it_was_read_is_not_kept() {
+    let (_dir, store, document) = chosen_store(false);
+    let kept = store.keep(&document).unwrap();
+    let changing = document.clone();
+    WHILE_READING.set(Some(Box::new(move || {
+        let file = std::fs::File::options().write(true).open(changing);
+        std::os::unix::fs::FileExt::write_all_at(&file.unwrap(), b"grade 95", 9).unwrap();
+    })));
+    assert!(store.keep(&document).is_err());
+    assert_eq!(store.list(&document), [kept]);
+    assert_eq!(files(&store, &document), 2);
+}
+
+#[test]
+fn a_file_swapped_in_while_its_version_was_made_is_offered_nothing() {
+    let (_dir, store, document) = chosen_store(true);
+    let first = std::fs::File::open(&document).unwrap();
+    std::fs::rename(&document, document.with_extension("old")).unwrap();
+    std::fs::write(&document, b"another student's work").unwrap();
+    let kept = store.keep_open(&document, first).unwrap();
+    let file = std::fs::File::options().write(true).open(&document);
+    let moment = UNIX_EPOCH + Duration::from_secs(kept.saved_at);
+    file.unwrap().set_modified(moment).unwrap();
+    assert!(store.offered(&document).is_empty());
 }

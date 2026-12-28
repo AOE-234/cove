@@ -422,6 +422,6 @@ fn copy_pages_includes_the_open_field() {
         })
         .unwrap();
     let copy = dir.path().join("copy.pdf");
-    std::fs::write(&copy, bytes).unwrap();
+    std::fs::write(&copy, &*bytes).unwrap();
     assert_eq!(name_field(&copy).value, "Ada");
 }

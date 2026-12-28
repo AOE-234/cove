@@ -62,6 +62,8 @@ pub(super) enum WindowMenuTarget {
     /// The ▾ beside Start's Open Both (Open 3, …) button.
     StartSeveral,
     Tab(DocId),
+    /// Paste, with files copied in Finder.
+    Files(paste_files::Menu),
 }
 
 /// The commands of a Start file's or a tab's right-click menu.
@@ -75,6 +77,11 @@ pub enum WindowPick {
     Trash,
     CloseTab,
     CloseOtherTabs,
+    /// What Paste does with files copied in Finder.
+    Paste,
+    NewWindow,
+    AddPages,
+    Combine,
 }
 
 /// A Start file's or a tab's open right-click menu, at a window point.
@@ -116,6 +123,10 @@ pub struct Window {
     pub(super) confirmed_photo_closes: Vec<DocId>,
     pub(super) device_scale: f32,
     pub(super) pointer_inside: bool,
+    /// The keys this window last heard were held, as for ⌘-click and ⇧-click
+    /// on the Start screen's files. A window left behind by a
+    /// shortcut can hear of a key the one in front has not.
+    pub(super) modifiers: Modifiers,
     pub native_open: bool,
     pub focus_on_open: bool,
     pub settings_open: bool,
@@ -159,6 +170,7 @@ impl Window {
             confirmed_photo_closes: Vec::new(),
             device_scale: 1.0,
             pointer_inside: true,
+            modifiers: Modifiers::empty(),
             native_open: false,
             focus_on_open: false,
             settings_open: false,
@@ -251,16 +263,12 @@ impl Window {
         self.accepts_tabs() || matches!(self.active_tab().content, Content::Start(_))
     }
 
-    /// Tells both pages of a comparison which keys are down.
+    /// Tells every tab which keys are down, hidden ones too: the shortcut
+    /// that hides a tab is let go of over the next one.
     pub(super) fn set_modifiers(&mut self, modifiers: Modifiers) {
-        let active = self.active_tab().id;
-        let other = self.pair().and_then(|pair| pair.other(active));
+        self.modifiers = modifiers;
         for tab in &mut self.tabs {
-            if (tab.id == active || Some(tab.id) == other)
-                && let Content::Document(document) = &mut tab.content
-            {
-                document.set_modifiers(modifiers);
-            }
+            tab.set_modifiers(modifiers);
         }
     }
 
@@ -301,6 +309,19 @@ impl Tab {
         if let Content::Document(document) = &mut self.content {
             document.set_pointer_inside(inside);
         }
+    }
+
+    pub(super) fn set_modifiers(&mut self, modifiers: Modifiers) {
+        if let Content::Document(document) = &mut self.content {
+            document.set_modifiers(modifiers);
+        }
+    }
+
+    pub(super) fn enter(&mut self, fullscreen: bool, pointer_inside: bool, modifiers: Modifiers) {
+        self.set_fullscreen(fullscreen);
+        self.set_pointer_inside(pointer_inside);
+        self.set_modifiers(modifiers);
+        self.set_pdf_active(true);
     }
 
     pub(super) fn set_pdf_active(&mut self, active: bool) {
@@ -348,6 +369,9 @@ pub struct Document {
     pub pdf: Option<Box<PdfWindow>>,
     pub images: Option<Box<ImageWindow>>,
     pub markdown: Option<Box<MarkdownWindow>>,
+    pub markdown_outputs: usize,
+    /// The note beside this one that its open text size box is for.
+    pub size_beside: Option<DocId>,
 }
 
 macro_rules! on_reader {
@@ -385,6 +409,8 @@ impl Document {
             pdf: None,
             images: None,
             markdown: None,
+            markdown_outputs: 0,
+            size_beside: None,
         }
     }
 
@@ -578,45 +604,6 @@ impl Document {
             .as_ref()
             .is_some_and(|md| md.find_focusing(now))
     }
-
-    pub(super) fn save_state(&self) -> SaveState {
-        if let Some(pdf) = &self.pdf {
-            return pdf.save_state();
-        }
-        if let Some(md) = &self.markdown {
-            if md.is_saving() {
-                return SaveState::Saving;
-            }
-            return if !md.has_unsaved_edits() {
-                SaveState::Saved
-            } else if md.save_failed() {
-                SaveState::Failed
-            } else {
-                SaveState::Owed
-            };
-        }
-        self.images
-            .as_ref()
-            .map_or(SaveState::Saved, |images| images.save_state())
-    }
-
-    /// Whether the window shows anything its file does not hold.
-    pub(super) fn has_unsaved_edits(&self) -> bool {
-        self.save_state() != SaveState::Saved
-            || (self.images.as_ref()).is_some_and(|images| images.has_unexported_markup())
-    }
-
-    pub(super) fn ask_unsaved(&mut self) {
-        if let Some(pdf) = self.pdf.as_mut() {
-            pdf.ask_unsaved();
-        }
-        if let Some(images) = self.images.as_mut() {
-            images.ask_unsaved();
-        }
-        if let Some(md) = self.markdown.as_mut() {
-            md.request_close();
-        }
-    }
 }
 
 impl Prev {
@@ -647,8 +634,14 @@ impl Prev {
     }
 
     pub(super) fn save_settings_if_writable(&mut self) {
-        if !self.settings_unreadable && self.settings_error.is_none() {
-            self.save_settings();
+        if self.settings_unreadable {
+            return;
+        }
+        // Only the message of an earlier failed save is out of date now.
+        let said = (!self.settings_write.failed).then(|| self.settings_error.take());
+        self.save_settings();
+        if self.settings_error.is_none() {
+            self.settings_error = said.flatten();
         }
     }
 
@@ -741,13 +734,13 @@ pub enum Message {
     /// The target captured on release and its asynchronously decoded payload.
     DropDecodedTargeted(
         DocId,
-        f32,
-        f32,
+        DropPlace,
         prev::drag::Action,
         prev::drag::Dropped,
         bool,
         pdf_window::DropTarget,
     ),
+    PagesArrived(DocId, pdf_window::OutgoingPages, bool),
     ScaleFactor(window::Id, f32),
     Frame,
     StartView(window::Id, prev_store::settings::StartView),
@@ -781,6 +774,9 @@ pub enum Message {
     /// the menu closes without one.
     WindowMenu(window::Id, Option<WindowPick>),
     WindowMenuEscape(window::Id),
+    /// Files copied in Finder were pasted, or could not be used after all.
+    FilesPasted(paste_files::Found),
+    PasteRefused(DocId, String),
     StartPreview(
         start::preview::Key,
         start::preview::Cancel,
@@ -808,6 +804,7 @@ pub enum Message {
     Pdf(DocId, pdf_window::Message),
     Image(DocId, image_window::Message),
     Markdown(DocId, markdown::Message),
+    MarkdownOutputFinished(DocId),
     SystemTheme(iced::theme::Mode),
     Key(window::Id, Key, Modifiers),
     Modifiers(window::Id, Modifiers),

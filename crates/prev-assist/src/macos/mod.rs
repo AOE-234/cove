@@ -15,7 +15,7 @@ use http::{Control, Turn};
 use serde_json::json;
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
-use stream::Reply;
+use stream::{Cut, Reply};
 
 fn png_url(encoded: &str) -> String {
     format!("data:image/png;base64,{encoded}")
@@ -163,11 +163,16 @@ fn trial(choice: &ModelChoice, key: Option<&str>, wait: Duration) -> Result<(), 
     };
     let msg = [Message::User("Reply with OK.".into(), vec![])];
     let run = || chat.request(&msg, false, &turn, &|_| {}).map(|_| ());
-    match run() {
+    let result = match run() {
         Err(Problem::RateLimited(_)) => {
             std::thread::sleep(wait);
             run()
         }
+        result => result,
+    };
+    match result {
+        // A model that thinks for as long as it may has answered too.
+        Err(problem) if problem == Cut::Length.problem() => Ok(()),
         result => result,
     }
 }
@@ -186,6 +191,7 @@ impl ToolSpec {
     }
 }
 
+#[derive(Clone)]
 enum Part {
     Text(String),
     Reasoning(String),
@@ -236,6 +242,33 @@ impl Message {
             text,
             images.into_iter().map(|png| STANDARD.encode(png)).collect(),
         )
+    }
+
+    /// What a model that cannot see pictures gets. The chat keeps them for
+    /// one that can.
+    fn without_pictures(&self) -> Self {
+        match self {
+            Self::User(text, images) if images.is_empty() => Self::User(text.clone(), vec![]),
+            Self::User(text, _) => Self::User(format!("{text}\n\n{NO_VISION}"), vec![]),
+            Self::Assistant(parts) => Self::Assistant(parts.clone()),
+            Self::Results(blocks) => Self::Results(
+                blocks
+                    .iter()
+                    .map(|block| ResultBlock {
+                        call: block.call.clone(),
+                        content: block
+                            .content
+                            .iter()
+                            .map(|part| match part {
+                                Content::Text(text) => Content::Text(text.clone()),
+                                Content::Png(_) => Content::Text(NO_VISION.into()),
+                            })
+                            .collect(),
+                        failed: block.failed,
+                    })
+                    .collect(),
+            ),
+        }
     }
 }
 
@@ -309,7 +342,6 @@ impl Conversation {
         if self.waiting.is_empty() || self.waiting.iter().any(|(_, _, r)| r.is_none()) {
             return false;
         }
-        let no_vision = self.choice.vision == Some(false);
         let blocks = self
             .waiting
             .drain(..)
@@ -330,7 +362,6 @@ impl Conversation {
                     .into_iter()
                     .map(|part| match part {
                         Content::Text(text) => Content::Text(text),
-                        Content::Png(_) if no_vision => Content::Text(NO_VISION.into()),
                         Content::Png(png) => Content::Png(STANDARD.encode(png)),
                     })
                     .collect();
@@ -364,7 +395,7 @@ impl Conversation {
                     true
                 }
                 Part::Signed(v) if v["thought"] != true => {
-                    if let Some(text) = v["text"].as_str() {
+                    if let Some(text) = v["text"].as_str().filter(|s| !s.is_empty()) {
                         *p = Part::Text(text.into());
                         true
                     } else {
@@ -385,6 +416,13 @@ impl Conversation {
         turn: &Turn<'_>,
         emit: &dyn Fn(Event),
     ) -> Result<Reply, Problem> {
+        let without_pictures: Vec<Message>;
+        let history = if self.choice.vision == Some(false) {
+            without_pictures = history.iter().map(Message::without_pictures).collect();
+            &without_pictures
+        } else {
+            history
+        };
         let (path, mut body) = match self.choice.provider {
             Provider::Anthropic => anthropic::request(self, history),
             Provider::OpenAi => openai::request(self, history),
@@ -519,7 +557,12 @@ impl Conversation {
             .push(Message::User(COMPACT_PROMPT.into(), vec![]));
         let result = self.request(&self.history, false, turn, &|_| {});
         self.history.pop();
-        let summary = result.ok().map(|r| r.text()).unwrap_or_default();
+        // Half a summary would lose the rest of the chat without a word.
+        let summary = result
+            .ok()
+            .filter(|r| r.cut.is_none())
+            .map(|r| r.text())
+            .unwrap_or_default();
         if !turn.current() || summary.trim().is_empty() {
             self.history.append(&mut kept);
             if turn.current() && self.shorten_old_results() {

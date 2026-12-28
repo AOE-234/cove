@@ -6,44 +6,25 @@ fn overlap(a: Rectangle, b: Rectangle) -> bool {
         .is_some_and(|r| r.width > 0.5 && r.height > 0.5)
 }
 
-fn notice_card(app: &mut App, text: &str) -> Rectangle {
-    let label = label_bounds(app, text).unwrap_or_else(|| panic!("no notice {text}"));
-    Rectangle::new(
-        Point::new(label.x - 16., label.y - 8.),
-        Size::new(label.width + 56., label.height + 16.),
-    )
+/// The outermost box around such a text that does not fill the page.
+fn card(app: &mut App, is: impl Fn(&str, Rectangle) -> bool) -> Rectangle {
+    // The bar over the page has 54 points.
+    let page = app.size;
+    let texts = reading::inspect_geometry(app).text_ancestors;
+    let mut cards = texts.iter().rev().filter_map(|(text, _, around)| {
+        let own = |r: &&Rectangle| r.width < page.width - 12. || r.height < page.height - 66.;
+        around.iter().find(own).filter(|r| is(text, **r))
+    });
+    *cards.next().expect("a card")
 }
 
 fn folder_parts(app: &mut App, edge: Edge, total: usize, drawer: bool) -> Vec<Rectangle> {
     let next = next_arrow(app, edge, total);
-    let mut parts = vec![if edge.side() {
-        Rectangle::new(
-            Point::new(next.x - 15., next.y - 102.),
-            Size::new(30., 123.),
-        )
-    } else {
-        Rectangle::new(
-            Point::new(next.x - 178., next.y - 19.),
-            Size::new(206., 38.),
-        )
-    }];
+    let (total, of) = (total.to_string(), format!(" of {total}"));
+    let counts = |text: &str| text == total || text.ends_with(&of);
+    let mut parts = vec![card(app, |text, r| counts(text) && r.contains(next))];
     if drawer {
-        let list = label_bounds(app, "List").unwrap();
-        let bounds = app_folder(app).bounds.get();
-        parts.push(match edge {
-            Edge::Bottom => Rectangle::new(
-                Point::new(bounds.x + 10., list.y - 10.),
-                Size::new(bounds.width - 20., next.y - list.y),
-            ),
-            Edge::Top => Rectangle::new(
-                Point::new(bounds.x + 10., next.y),
-                Size::new(bounds.width - 20., 200.),
-            ),
-            Edge::Left | Edge::Right => Rectangle::new(
-                Point::new(list.x - 170., list.y),
-                Size::new(200., bounds.height - 80.),
-            ),
-        });
+        parts.push(card(app, |text, _| text == "List"));
     }
     parts
 }
@@ -90,17 +71,17 @@ fn notices_stay_clear_of_the_folder_bar_and_its_drawer() {
                             side(&mut app, Action::Panel);
                         }
                         app.settle(vec![]);
-                        let card = notice_card(&mut app, TEXT);
+                        let notice = card(&mut app, |text, _| text == TEXT);
                         let window = Rectangle::with_size(size);
                         assert!(
-                            card.x >= 0. && card.x + card.width <= window.width,
-                            "{name} {edge:?}: {card:?} leaves the window"
+                            notice.x >= 0. && notice.x + notice.width <= window.width,
+                            "{name} {edge:?}: {notice:?} leaves the window"
                         );
                         for part in folder_parts(&mut app, edge, files.len(), drawer) {
                             assert!(
-                                !overlap(card, part),
+                                !overlap(notice, part),
                                 "{name}, own {own}, {size:?}, {edge:?}, drawer {drawer}: \
-                                 {card:?} covers {part:?}"
+                                 {notice:?} covers {part:?}"
                             );
                         }
                         if drawer {

@@ -34,6 +34,17 @@ fn a_system_service_goes_by_its_own_name() {
 }
 
 #[test]
+fn settings_shows_a_system_service_with_the_picture_macos_gives_it() {
+    for (id, _) in preferred_services() {
+        let Some(iced::widget::image::Handle::Rgba { pixels, .. }) = service_icon_handle(id) else {
+            panic!("{id}")
+        };
+        assert!(pixels.as_chunks::<4>().0.iter().any(|px| px[3] > 0), "{id}");
+    }
+    assert!(service_icon_handle("fax").is_none());
+}
+
+#[test]
 fn share_requires_an_existing_file_with_all_acknowledged_edits_saved() {
     let clean = ShareStatus {
         edited: 3,

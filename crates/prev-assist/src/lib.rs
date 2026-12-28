@@ -72,8 +72,8 @@ pub struct ModelChoice {
     /// takes it from prev: [`DEFAULT_CONTEXT`] when not given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u32>,
-    /// Whether the model sees pictures: `Some(false)` gets the render
-    /// tools' text without their pictures.
+    /// Whether the model sees pictures: `Some(false)` gets the chat's text
+    /// without its pictures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vision: Option<bool>,
 }

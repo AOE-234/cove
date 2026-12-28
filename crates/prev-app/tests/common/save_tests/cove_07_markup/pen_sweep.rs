@@ -273,7 +273,7 @@ fn every_photo_pen_colour_and_width_exports_as_drawn_into_only_the_intended_phot
     );
     d.send_image(doc, Image::Export);
     d.send_image(doc, Image::ExportFormat("png"));
-    d.send_image(doc, Image::ExportTarget(Ok(Some((photo.clone(), vec![])))));
+    d.send_image(doc, Image::ExportTarget(Ok(Some(photo.clone()))));
     assert!(d.run_until(WAIT, |d| {
         d.images(id)
             .unwrap()

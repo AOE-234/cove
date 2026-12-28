@@ -150,8 +150,8 @@ impl Storage {
                     || upload.group_version != group.version
                     || upload.transformation != new_transformation
                 {
-                    if !cache.text.is_empty() {
-                        let _ = prepare(
+                    if !cache.text.is_empty()
+                        && prepare(
                             device,
                             queue,
                             viewport,
@@ -163,6 +163,15 @@ impl Storage {
                             &cache.text,
                             bounds,
                             new_transformation,
+                        )
+                        .is_err()
+                    {
+                        // Draw nothing, not the letters of the last version.
+                        upload.renderer = cryoglyph::TextRenderer::new(
+                            &mut group.atlas,
+                            device,
+                            wgpu::MultisampleState::default(),
+                            None,
                         );
                     }
 

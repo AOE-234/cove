@@ -39,6 +39,34 @@ pub(super) fn check(go: &Submenu, pdf: MenuState) {
     assert_eq!(equivalent(go, "Next File  ⌥→").0, "");
 }
 
+pub(super) fn check_full_screen(view: &Submenu, documents: [MenuState; 3]) {
+    let names = || {
+        view.items()
+            .iter()
+            .filter_map(|entry| match entry {
+                MenuItemKind::Predefined(item) => Some(item.text()),
+                _ => None,
+            })
+            .filter(|name| name.contains("Full Screen"))
+            .collect::<Vec<_>>()
+    };
+    let shortcut = equivalent(view, "Enter Full Screen");
+    for state in documents {
+        for (settings_open, dialog_open) in [(false, false), (true, false), (false, true)] {
+            for (fullscreen, name) in [(true, "Exit Full Screen"), (false, "Enter Full Screen")] {
+                sync_menu_state(MenuState {
+                    fullscreen,
+                    settings_open,
+                    dialog_open,
+                    ..state
+                });
+                assert_eq!(names(), [name]);
+                assert_eq!(equivalent(view, name), shortcut);
+            }
+        }
+    }
+}
+
 pub(super) fn check_formats(view: &Submenu, tools: &Submenu, [pdf, md, photo]: [MenuState; 3]) {
     let names = [
         "Bold",
@@ -97,5 +125,42 @@ pub(super) fn check_formats(view: &Submenu, tools: &Submenu, [pdf, md, photo]: [
         });
         assert!(titles.into_iter().all(|title| title != "Format"));
         assert_eq!(command(view, &prev::fl!("menu-inspector")), "i");
+    }
+}
+
+fn inspector_key(view: &Submenu, app: &prev_test_kit::AppHarness) -> String {
+    sync_menu_state(app.prev.menu_state());
+    let name = prev::fl!("menu-inspector");
+    assert!(has_item(view, &name, Some(true)));
+    equivalent(view, &name).0.to_lowercase()
+}
+
+pub(super) fn check_text_boxes(view: &Submenu) {
+    use prev::image::window::Message as Image;
+    use prev::pdf::viewer::editing::EditMessage;
+    use prev::pdf::window::Message as Pdf;
+    use prev_test_kit::reading::finish;
+
+    let start = || {
+        Pdf::Edit(EditMessage::CreateContextText {
+            page: 0,
+            point: prev_pdf::geometry::Point::new(60., 60.),
+            note: false,
+        })
+    };
+    let commit = || Pdf::Edit(EditMessage::CommitText);
+    let mut pdf = prev_test_kit::reading::fixture(1040.);
+    let mut photo = prev_test_kit::formats::photo_fixture(false);
+    photo.send_image(Image::ToggleMarkup);
+    finish(&mut photo);
+    for (message, key) in [(start(), ""), (commit(), "i")] {
+        pdf.send_pdf(message);
+        finish(&mut pdf);
+        assert_eq!(inspector_key(view, &pdf), key, "PDF");
+    }
+    for (message, key) in [(start(), ""), (commit(), "i")] {
+        photo.send_image(Image::Markup(1, message));
+        finish(&mut photo);
+        assert_eq!(inspector_key(view, &photo), key, "Photo");
     }
 }

@@ -55,7 +55,13 @@ void pdf_load_annots(fz_context *ctx, pdf_page *page);
 void pdf_drop_annots(fz_context *ctx, pdf_annot *annot_list);
 void pdf_drop_widgets(fz_context *ctx, pdf_annot *widget_list);
 
+/* Cove: the list or dictionary under key, to change it. One with a number can
+ * have other holders, so holder is given its own copy first. */
+pdf_obj *pdf_cove_own_value(fz_context *ctx, pdf_obj *holder, pdf_obj *key);
+
 void pdf_set_annot_has_changed(fz_context *ctx, pdf_annot *annot);
+
+void pdf_append_utf16(fz_context *ctx, fz_buffer *buf, int c);
 
 /*
 	Create a destination object given an internal link URI.

@@ -530,15 +530,24 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
         let bounds = layout.bounds();
         let enabled = self.enabled();
         let state = tree.state.downcast_mut::<State>();
+        // The keyboard leaves a button once it is off, and wherever a click
+        // lands: the next Space or Return belongs to what was clicked.
         if !enabled {
             state.press = Press::None;
+        }
+        if !enabled
+            || matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+            )
+        {
+            state.unfocus();
         }
         if !shell.is_event_captured() {
             match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                     if enabled && cursor.is_over(bounds) {
                         state.press = Press::Mouse;
-                        state.focus_visible = false;
                         shell.capture_event();
                     }
                 }
@@ -555,9 +564,14 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
                 }
                 Event::Keyboard(keyboard::Event::KeyPressed {
                     key: keyboard::Key::Named(Named::Enter | Named::Space),
+                    modifiers,
                     repeat,
                     ..
-                }) if enabled && state.focused && state.press != Press::Mouse => {
+                }) if enabled
+                    && state.focused
+                    && state.press != Press::Mouse
+                    && modifiers.is_empty() =>
+                {
                     if !repeat && let Some(message) = &self.on_press {
                         state.press = Press::Key;
                         shell.publish(message.clone());

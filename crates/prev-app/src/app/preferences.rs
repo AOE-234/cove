@@ -13,6 +13,8 @@ pub(super) struct Latest<T: Send + Sync + 'static> {
     next: Option<(PathBuf, Arc<T>)>,
     running: Option<JoinHandle<io::Result<Arc<T>>>>,
     write: fn(&Path, &T, &T) -> io::Result<()>,
+    /// The last write was refused, so `saved` is behind what was chosen.
+    pub(super) failed: bool,
 }
 
 impl<T: Send + Sync + 'static> Drop for Latest<T> {
@@ -32,6 +34,7 @@ impl<T: Send + Sync + 'static> Latest<T> {
             write,
             next: None,
             running: None,
+            failed: false,
         }
     }
     pub(super) fn queue(&mut self, path: PathBuf, next: Arc<T>) {
@@ -66,20 +69,32 @@ impl<T: Send + Sync + 'static> Latest<T> {
             .running
             .take_if(|j| id.is_none_or(|id| j.thread().id() == id))
         {
+            self.failed = true;
             self.saved = job
                 .join()
                 .map_err(|_| io::Error::other("preferences writer stopped"))??;
+            self.failed = false;
         }
         Ok(())
     }
     pub(super) fn drain(&mut self) -> io::Result<()> {
+        self.drain_or_retry(None)
+    }
+    /// As [`Self::drain`]; when nothing waits and the last write was refused,
+    /// `current` gets one more try.
+    fn drain_or_retry(&mut self, current: Option<(PathBuf, Arc<T>)>) -> io::Result<()> {
         let earlier = self.finish(None);
+        if self.failed && self.next.is_none() {
+            self.next = current;
+        }
         let Some((path, next)) = self.next.take() else {
             return earlier;
         };
         // The waiting snapshot also holds whatever an earlier write failed
         // to save, so only its own outcome counts.
+        self.failed = true;
         (self.write)(&path, &self.saved, &next)?;
+        self.failed = false;
         self.saved = next;
         Ok(())
     }
@@ -202,8 +217,7 @@ impl Prev {
             .into()
     }
 
-    /// The interface's language: the system's, or one prev has text for,
-    /// each named in its own language.
+    /// Each interface language appears in its own language.
     pub(super) fn language_field(&self) -> Element<'_, Message> {
         let system = LanguageChoice {
             tag: SYSTEM_LANGUAGE.to_owned(),
@@ -231,12 +245,12 @@ impl Prev {
             ui::dropdown::pick(choices, Some(selected), |choice: LanguageChoice| {
                 Message::LanguageSelected(choice.tag)
             })
-            .width(Fill),
+            .width(Fill)
+            .top_room(settings_view::MENU_ROOM),
         )
     }
 
-    /// The language typed into text fields: the keyboard layout's, or one
-    /// of the languages in `INPUT_LANGUAGES`, each named in itself.
+    /// Text input follows the keyboard or a chosen language.
     pub(super) fn input_language_field(&self) -> Element<'_, Message> {
         let mut choices = vec![LanguageChoice {
             tag: SYSTEM_LANGUAGE.to_owned(),
@@ -255,7 +269,8 @@ impl Prev {
             ui::dropdown::pick(choices, Some(selected), |choice: LanguageChoice| {
                 Message::InputLanguageSelected(choice.tag)
             })
-            .width(Fill),
+            .width(Fill)
+            .top_room(settings_view::MENU_ROOM),
         )
     }
 
@@ -353,12 +368,11 @@ impl Prev {
                         }
                     }))
                     .width(Fill),
-                    toggler(kind.asks(&self.settings.ask_before))
+                    crate::ui::toggle(kind.asks(&self.settings.ask_before))
                         .on_toggle_maybe(
                             enabled.then_some(move |asks| Message::AskBeforeToggled(kind, asks)),
                         )
-                        .size(28)
-                        .style(style::switch),
+                        .size(28),
                 ]
                 .spacing(16)
                 .align_y(Center),
@@ -596,8 +610,18 @@ impl Prev {
         self.submit_places();
         let _ = self.places.drain();
         prev::recents_macos::drain();
-        self.drain_settings();
-        self.drain_folder();
+        let refused = self.settings_write.failed;
+        let settings = Arc::new(self.settings.clone());
+        let settings = self.settings_path.clone().zip(Some(settings));
+        match self.settings_write.drain_or_retry(settings) {
+            Ok(()) if refused => self.settings_error = None,
+            Ok(()) => {}
+            Err(error) => self.settings_failed(error),
+        }
+        let folder = prev_store::paths::folder_choices_file().zip(self.grading.clone());
+        if let Err(error) = self.folder_write.drain_or_retry(folder) {
+            self.folder_failed(error);
+        }
     }
 }
 
@@ -614,4 +638,28 @@ fn drain_writes_the_latest_preferences_on_the_calling_thread() {
     latest.queue("prefs".into(), Arc::new((here, 2)));
     latest.drain().unwrap();
     assert_eq!(latest.saved.1, 2);
+}
+
+#[test]
+fn a_refused_choice_is_tried_once_more_at_the_end_and_never_on_its_own() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static TRIES: AtomicUsize = AtomicUsize::new(0);
+    let mut latest = Latest::new(Arc::new(0), |_, saved, next| {
+        assert_eq!(*saved, 0);
+        match (TRIES.fetch_add(1, Ordering::Relaxed), *next) {
+            (0, 1) | (1, 2) => Err(io::Error::other("refused")),
+            (2, 2) => Ok(()),
+            other => panic!("{other:?}"),
+        }
+    });
+    let current = || Some(("prefs".into(), Arc::new(2)));
+    latest.queue("prefs".into(), Arc::new(1));
+    assert!(latest.drain().is_err() && latest.failed);
+    latest.drain().unwrap();
+    assert_eq!(TRIES.load(Ordering::Relaxed), 1);
+    assert!(latest.drain_or_retry(current()).is_err() && latest.failed);
+    latest.drain_or_retry(current()).unwrap();
+    assert!(!latest.failed && *latest.saved == 2);
+    latest.drain_or_retry(current()).unwrap();
+    assert_eq!(TRIES.load(Ordering::Relaxed), 3);
 }

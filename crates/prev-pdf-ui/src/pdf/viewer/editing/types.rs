@@ -43,6 +43,8 @@ pub enum EditMessage {
     SetTool(Tool),
     Style(StyleChange),
     ToolSetting(ToolSetting, bool),
+    PreviewToolSetting(ToolSetting, bool),
+    ApplyPreview,
     Delete,
     Deselect,
     Undo,
@@ -90,20 +92,24 @@ pub enum EditMessage {
         image: Arc<Bitmap>,
         subject: String,
     },
-    /// Pastes an image at its own size where it fits: centered on a point
-    /// in document space, or in the middle of the view.
-    PasteImage(Arc<Bitmap>, Option<(f32, f32)>),
+    /// Pastes an image at its own size where it fits: near a point of a
+    /// page, in view or not, or in the middle of the view.
+    PasteImage(Arc<Bitmap>, Option<(usize, Point)>),
     /// Pastes text as a text box, placed as images are.
-    PasteText(String, Option<(f32, f32)>),
+    PasteText(String, Option<(usize, Point)>),
     LoupeRendered(Box<LoupeRender>),
     /// An area was copied, or could not be.
     Copied(Option<String>),
     /// The images of an annotation being moved or circle-erased: the page
-    /// without it, and optionally the annotation alone.
-    Lifted(String, Option<(ImageHandle, Option<ImageHandle>, Source)>),
+    /// without it, and optionally the annotation alone, at this scale.
+    Lifted(
+        String,
+        f32,
+        Option<(ImageHandle, Option<ImageHandle>, Source)>,
+    ),
     /// Those images, now on the GPU, so the first frame that shows them
     /// draws them together.
-    LiftUploaded(String, Option<(Allocation, Option<Allocation>)>),
+    LiftUploaded(String, f32, Option<(Allocation, Option<Allocation>)>),
     /// A render of an annotation being reshaped.
     Drafted(Box<DraftRender>),
     /// That render, now on the GPU.

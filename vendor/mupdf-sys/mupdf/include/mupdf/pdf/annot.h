@@ -842,7 +842,7 @@ void pdf_set_annot_resynthesised(fz_context *ctx, pdf_annot *annot);
 void pdf_dirty_annot(fz_context *ctx, pdf_annot *annot);
 
 int pdf_annot_field_flags(fz_context *ctx, pdf_annot *annot);
-const char *pdf_annot_field_value(fz_context *ctx, pdf_annot *annot);
+char *pdf_load_annot_field_value(fz_context *ctx, pdf_annot *annot);
 const char *pdf_annot_field_label(fz_context *ctx, pdf_annot *widget);
 
 int pdf_set_annot_field_value(fz_context *ctx, pdf_document *doc, pdf_annot *widget, const char *text, int ignore_trigger_events);
@@ -915,15 +915,6 @@ int pdf_get_widget_editing_state(fz_context *ctx, pdf_annot *widget);
 	and radio-button widgets.
 */
 int pdf_toggle_widget(fz_context *ctx, pdf_annot *widget);
-
-fz_display_list *pdf_new_display_list_from_annot(fz_context *ctx, pdf_annot *annot);
-
-/*
-	Render an annotation suitable for blending on top of the opaque
-	pixmap returned by fz_new_pixmap_from_page_contents.
-*/
-fz_pixmap *pdf_new_pixmap_from_annot(fz_context *ctx, pdf_annot *annot, fz_matrix ctm, fz_colorspace *cs, fz_separations *seps, int alpha);
-fz_stext_page *pdf_new_stext_page_from_annot(fz_context *ctx, pdf_annot *annot, const fz_stext_options *options);
 
 fz_layout_block *pdf_layout_text_widget(fz_context *ctx, pdf_annot *annot);
 

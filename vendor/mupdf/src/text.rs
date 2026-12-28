@@ -2,7 +2,7 @@ use std::{iter, slice};
 
 use mupdf_sys::*;
 
-use crate::{Matrix, Point};
+use crate::{context, Error, Matrix, Point, Rect};
 
 /// Borrowed from MuPDF while it calls a [`NativeDevice`](crate::NativeDevice).
 #[derive(Debug)]
@@ -32,16 +32,40 @@ impl TextSpan<'_> {
         self.span.trm.into()
     }
 
-    /// Where each letter stands.
-    pub fn origins(&self) -> impl Iterator<Item = Point> + '_ {
-        let items = if self.span.items.is_null() || self.span.len <= 0 {
+    fn items(&self) -> &[fz_text_item] {
+        if self.span.items.is_null() || self.span.len <= 0 {
             &[]
         } else {
             // SAFETY: a span has `len` items.
             unsafe { slice::from_raw_parts(self.span.items, self.span.len as usize) }
-        };
-        items.iter().map(|item| Point::new(item.x, item.y))
+        }
     }
+
+    /// Where each letter stands.
+    pub fn origins(&self) -> impl Iterator<Item = Point> + '_ {
+        self.items().iter().map(|item| Point::new(item.x, item.y))
+    }
+
+    pub fn letters(&self) -> impl Iterator<Item = Letter> + '_ {
+        self.items().iter().map(|item| Letter {
+            glyph: item.gid,
+            character: item.ucs,
+            origin: Point::new(item.x, item.y),
+        })
+    }
+
+    /// The box in which a redaction looks for `glyph`, before it gets its size
+    /// and place.
+    pub fn letter_box(&self, glyph: i32) -> Result<Rect, Error> {
+        unsafe { ffi_try!(mupdf_letter_box(context(), self.span, glyph)) }.map(Into::into)
+    }
+}
+
+/// `glyph` is below 0 when an earlier letter's shape stands for this one too.
+pub struct Letter {
+    pub glyph: i32,
+    pub character: i32,
+    pub origin: Point,
 }
 
 #[cfg(test)]

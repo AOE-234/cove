@@ -449,6 +449,15 @@ jbig2_build_huffman_table(Jbig2Ctx *ctx, const Jbig2HuffmanParams *params)
 
             if (PREFLEN == CURLEN) {
                 int RANGELEN = lines[CURTEMP].RANGELEN;
+
+                /* Cove: the table has no room for such a code */
+                if (shift < 0) {
+                    jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "huffman code too long (%d bits)", CURLEN);
+                    jbig2_free(ctx->allocator, result->entries);
+                    jbig2_free(ctx->allocator, result);
+                    jbig2_free(ctx->allocator, LENCOUNT);
+                    return NULL;
+                }
                 uint32_t start_j = CURCODE << shift;
                 uint32_t end_j = (CURCODE + 1) << shift;
                 uint32_t cur_j;

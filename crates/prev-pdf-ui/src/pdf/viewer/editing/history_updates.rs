@@ -1,4 +1,6 @@
 use super::*;
+
+mod snapshot;
 use crate::pdf::history::mark;
 use prev_chrome::undo::Label;
 
@@ -151,6 +153,18 @@ impl PdfViewer {
         };
         if let Some(id) = id {
             self.edit
+                .sent_marks
+                .retain(|sent| sent.page != page || sent.id != *id);
+            self.edit.sent_marks.push(SentMark {
+                page,
+                order: sent.order,
+                id: id.clone(),
+                mark: match &edit {
+                    Edit::Add(mark, _) | Edit::Update(mark, _) => Some(mark.clone()),
+                    _ => None,
+                },
+            });
+            self.edit
                 .pending_annotations
                 .insert(sent.order, (page, id.clone()));
         }
@@ -163,6 +177,7 @@ impl PdfViewer {
             self.edit
                 .pending_fields
                 .insert(owner, (sent.order, value.clone()));
+            sent.field = Some(owner);
         }
         self.preview_change(page, &edit, &sent);
         #[cfg(test)]
@@ -202,6 +217,11 @@ impl PdfViewer {
                     source: last.generation - 1,
                     order: sent.order,
                 });
+        if let Edit::Remove(id) | Edit::RemoveForUndo(id, _) = edit {
+            self.edit
+                .pending_overlays
+                .retain(|o| o.page != page || o.annotation.id != *id);
+        }
         if undo {
             return;
         }
@@ -209,10 +229,13 @@ impl PdfViewer {
             Edit::Add(a, content) | Edit::Update(a, content) => (a, content),
             _ => return,
         };
-        // Moving and trimming already have their own background and draft.
+        // Moving and trimming already have their own background and draft,
+        // except for a mark the page does not show yet.
+        let waiting = |o: &PendingOverlay| o.page == page && o.annotation.id == a.id;
         if self
             .placed_lift(page, &a.id)
             .is_some_and(|l| l.images.is_some() || l.circle.is_some())
+            && !self.edit.pending_overlays.iter().any(waiting)
         {
             return;
         }
@@ -262,6 +285,9 @@ impl PdfViewer {
             .pending_fields
             .retain(|_, (order, _)| *order != sent.order);
         let removed_pending = self.edit.pending_annotations.remove(&sent.order);
+        if result.is_err() {
+            self.edit.sent_marks.retain(|mark| mark.order != sent.order);
+        }
         let edited = match result {
             Ok(edited) => edited,
             Err(error) => {
@@ -300,6 +326,9 @@ impl PdfViewer {
                         *shown = before;
                     }
                     self.edit.history.failed(entry, sent.replay);
+                }
+                if let Some(owner) = sent.field {
+                    self.reread_field(owner);
                 }
                 self.requests.push(Request::Notice(crate::fl!(
                     "markup-change-failed",
@@ -393,40 +422,13 @@ impl PdfViewer {
         if self.edits_shown.get(&page).is_some_and(|&old| old >= order) {
             return;
         }
-        self.edits_shown.insert(page, order);
+        self.show_edits(page, order);
         if self.displays_requested.contains(&page) || self.thumbnail_pages.contains(&page) {
             self.thumbnails_waiting.insert(page);
         }
         self.displays.remove(&page);
         self.markup.remove(&page);
         self.advance_page(page, false);
-    }
-
-    fn advance_page(&mut self, page: usize, keep_words: bool) -> u32 {
-        self.displays_requested.remove(&page);
-        self.markup_requested.remove(&page);
-        // A jump can leave only the overview on screen.
-        if let Some((_, image)) = self.overviews.pages.remove(&page) {
-            self.overviews.visited = 0..0;
-            if self.drawn_pictures.borrow().contains(&image.id()) {
-                self.previews.entry(page).or_insert(image);
-            }
-        }
-        self.previews_stale.insert(page);
-        self.cancel_text(page);
-        if !keep_words {
-            // A filled field or typed note must be copied as it now reads.
-            self.texts.remove(&page);
-            self.native_texts.remove(&page);
-            self.ocr_pages.remove(&page);
-            self.ocr_patches.remove(&page);
-            self.ocr_attempted.remove(&page);
-            self.ocr_in_flight.remove(&page);
-            self.ocr_manual_waiting.remove(&page);
-        }
-        let generation = self.generations.entry(page).or_default();
-        *generation += 1;
-        *generation
     }
 
     fn apply_snapshot(&mut self, sent: Sent, edited: Edited) -> Task<PdfMessage> {
@@ -447,9 +449,7 @@ impl PdfViewer {
             Some(Ok(snapshot)) => snapshot,
             None => {
                 // A later edit's reply brings the page, with this mark on it.
-                if let Some(id) = sent.select {
-                    self.edit.selected = Some((page, id));
-                }
+                self.select_answered(page, &sent);
                 return self.flush_deferred_refresh(page);
             }
             Some(Err(error)) => {
@@ -469,7 +469,7 @@ impl PdfViewer {
                 return self.schedule();
             }
         };
-        self.edits_shown.insert(page, sent.order);
+        self.show_edits(page, sent.order);
         let damage = self.markup_damage(page, &snapshot.markup, sent.moved);
         let display = snapshot.display;
         let single = sent.from_generation == Some(self.generation(page));
@@ -527,9 +527,7 @@ impl PdfViewer {
             true
         });
         self.markup.insert(page, snapshot.markup.into());
-        if let Some(id) = sent.select {
-            self.edit.selected = Some((page, id));
-        }
+        self.select_answered(page, &sent);
         // Forget a selection whose annotation is gone.
         if let Some((selected_page, id)) = self.edit.selected.clone()
             && self.annotation(selected_page, &id).is_none()

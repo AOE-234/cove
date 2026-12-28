@@ -22,8 +22,7 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
-
-#include <assert.h>
+#include "pdf-cove.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -155,12 +154,23 @@ static int strcmp_ignore_space(const char *a, const char *b)
 	}
 }
 
+/* The name without the six letters and + in front of the name of a subset. */
+static const char *skip_subset_prefix(const char *name)
+{
+	int i;
+	for (i = 0; i < 6; i++)
+		if (name[i] < 'A' || name[i] > 'Z')
+			return name;
+	return name[6] == '+' ? name + 7 : name;
+}
+
 const char *pdf_clean_font_name(const char *fontname)
 {
+	const char *name = skip_subset_prefix(fontname);
 	int i, k;
 	for (i = 0; i < (int)nelem(base_font_names); i++)
 		for (k = 0; base_font_names[i][k]; k++)
-			if (!strcmp_ignore_space(base_font_names[i][k], fontname))
+			if (!strcmp_ignore_space(base_font_names[i][k], name))
 				return base_font_names[i][0];
 	return fontname;
 }
@@ -325,7 +335,7 @@ static int lookup_mre_code(const char *name)
 	return -1;
 }
 
-static int ft_find_glyph_by_unicode_name(FT_Face face, const char *name)
+static int ft_find_glyph_by_unicode_name(FT_Face face, const fz_glyph_names *names, const char *name)
 {
 	int unicode, glyph;
 
@@ -339,7 +349,7 @@ static int ft_find_glyph_by_unicode_name(FT_Face face, const char *name)
 	}
 
 	/* Fall back to font glyph name if we can. */
-	glyph = ft_name_index(face, name);
+	glyph = ft_name_index(face, names, name);
 	if (glyph > 0)
 		return glyph;
 
@@ -466,6 +476,7 @@ static struct { int ros, serif; const char *name; } known_cjk_fonts[] = {
 
 	{ FZ_ADOBE_JAPAN, 0, "Gothic" },
 	{ FZ_ADOBE_JAPAN, 1, "Mincho" },
+	{ FZ_ADOBE_JAPAN, 1, "KozMin" },
 
 	{ FZ_ADOBE_KOREA, 1, "Batang" },
 	{ FZ_ADOBE_KOREA, 0, "Gulim" },
@@ -475,6 +486,17 @@ static struct { int ros, serif; const char *name; } known_cjk_fonts[] = {
 static int match_font_name(const char *s, const char *ref)
 {
 	return !!strstr(s, ref);
+}
+
+/* Cove: the name of a known font says better than its flags what it looks like. */
+static int
+is_serif_cjk_font(const char *name, int ros, int serif)
+{
+	size_t i;
+	for (i = 0; i < nelem(known_cjk_fonts); ++i)
+		if (known_cjk_fonts[i].ros == ros && match_font_name(name, known_cjk_fonts[i].name))
+			return known_cjk_fonts[i].serif;
+	return serif;
 }
 
 static void
@@ -508,9 +530,9 @@ pdf_load_system_font(fz_context *ctx, pdf_font_desc *fontdesc, const char *fontn
 		else if (!strcmp(collection, "Adobe-GB1"))
 			pdf_load_substitute_cjk_font(ctx, fontdesc, fontname, FZ_ADOBE_GB, serif);
 		else if (!strcmp(collection, "Adobe-Japan1"))
-			pdf_load_substitute_cjk_font(ctx, fontdesc, fontname, FZ_ADOBE_JAPAN, serif);
+			pdf_load_substitute_cjk_font(ctx, fontdesc, fontname, FZ_ADOBE_JAPAN, is_serif_cjk_font(fontname, FZ_ADOBE_JAPAN, serif));
 		else if (!strcmp(collection, "Adobe-Korea1"))
-			pdf_load_substitute_cjk_font(ctx, fontdesc, fontname, FZ_ADOBE_KOREA, serif);
+			pdf_load_substitute_cjk_font(ctx, fontdesc, fontname, FZ_ADOBE_KOREA, is_serif_cjk_font(fontname, FZ_ADOBE_KOREA, serif));
 		else
 		{
 			size_t i;
@@ -575,7 +597,7 @@ pdf_load_embedded_font(fz_context *ctx, pdf_document *doc, pdf_font_desc *fontde
 
 	fz_var(buf);
 
-	buf = pdf_load_stream(ctx, stmref);
+	buf = pdf_cove_load_font_file(ctx, doc, stmref);
 
 	fz_try(ctx)
 	{
@@ -639,6 +661,13 @@ pdf_drop_font_imp(fz_context *ctx, fz_storable *fontdesc_)
 	fz_free(ctx, fontdesc->cid_to_ucs);
 	fz_free(ctx, fontdesc->hmtx);
 	fz_free(ctx, fontdesc->vmtx);
+	if (fontdesc->t3_unread)
+	{
+		int i;
+		for (i = 0; i < 256; i++)
+			pdf_drop_obj(ctx, fontdesc->t3_unread[i]);
+		fz_free(ctx, fontdesc->t3_unread);
+	}
 	fz_free(ctx, fontdesc);
 }
 
@@ -690,8 +719,27 @@ pdf_new_font_desc(fz_context *ctx)
 	fontdesc->dvmtx.w = -1000;
 
 	fontdesc->is_embedded = 0;
+	fontdesc->only_drawing = ctx->cove_only_drawing;
 
 	return fontdesc;
+}
+
+/* Cove: the number of a letter that is called g and that number, or -1. */
+static int
+numbered_glyph(FT_Face face, const char *name)
+{
+	int gid = 0;
+	if (*name++ != 'g' || *name == 0)
+		return -1;
+	for (; *name; name++)
+	{
+		if (*name < '0' || *name > '9')
+			return -1;
+		gid = gid * 10 + *name - '0';
+		if (gid >= face->num_glyphs)
+			return -1;
+	}
+	return gid;
 }
 
 /*
@@ -796,9 +844,12 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 	int i, k, n;
 	int fterr;
 	int has_lock = 0;
+	int numbered = 0; /* names of letters that are numbers, or -1 if others are unknown */
+	fz_glyph_names *names = NULL;
 
 	fz_var(fontdesc);
 	fz_var(etable);
+	fz_var(names);
 	fz_var(has_lock);
 
 	/* Load font file */
@@ -907,7 +958,13 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 						if (pdf_is_int(ctx, item))
 							k = pdf_to_int(ctx, item);
 						if (pdf_is_name(ctx, item) && k >= 0 && k < (int)nelem(estrings))
+						{
 							estrings[k++] = pdf_to_name(ctx, item);
+							if (numbered >= 0 && numbered_glyph(face, estrings[k-1]) >= 0)
+								numbered++;
+							else if (fz_unicode_from_glyph_name(estrings[k-1]) == FZ_REPLACEMENT_CHARACTER && strcmp(estrings[k-1], ".notdef"))
+								numbered = -1;
+						}
 					}
 				}
 			}
@@ -921,6 +978,11 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 		/* start with the builtin encoding */
 		for (i = 0; i < 256; i++)
 			etable[i] = ft_char_index(face, i);
+
+		for (i = 0, k = 0; i < 256; i++)
+			k += estrings[i] != NULL;
+		if (k > 2)
+			names = fz_new_glyph_names(ctx, face);
 
 		/* built-in and substitute fonts may be a different type than what the document expects */
 		subtype = pdf_dict_get(ctx, dict, PDF_NAME(Subtype));
@@ -942,7 +1004,7 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 			{
 				if (estrings[i])
 				{
-					glyph = ft_name_index(face, estrings[i]);
+					glyph = ft_name_index(face, names, estrings[i]);
 					if (glyph > 0)
 						etable[i] = glyph;
 				}
@@ -959,7 +1021,7 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 				{
 					if (estrings[i])
 					{
-						glyph = ft_find_glyph_by_unicode_name(face, estrings[i]);
+						glyph = ft_find_glyph_by_unicode_name(face, names, estrings[i]);
 						if (glyph > 0)
 							etable[i] = glyph;
 					}
@@ -978,7 +1040,7 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 						if (mrcode > 0)
 							glyph = ft_char_index(face, mrcode);
 						if (glyph == 0)
-							glyph = ft_name_index(face, estrings[i]);
+							glyph = ft_name_index(face, names, estrings[i]);
 						if (glyph > 0)
 							etable[i] = glyph;
 					}
@@ -992,11 +1054,22 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 				{
 					if (estrings[i])
 					{
-						glyph = ft_name_index(face, estrings[i]);
+						glyph = ft_name_index(face, names, estrings[i]);
 						if (glyph > 0)
 							etable[i] = glyph;
 					}
 				}
+			}
+		}
+
+		/* Cove: some programs number the letters of a font that has no names. */
+		if (kind == TRUETYPE && numbered > 0 && !FT_HAS_GLYPH_NAMES(face))
+		{
+			for (i = 0; i < 256; i++)
+			{
+				glyph = estrings[i] ? numbered_glyph(face, estrings[i]) : -1;
+				if (glyph >= 0)
+					etable[i] = glyph;
 			}
 		}
 
@@ -1038,7 +1111,8 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 
 		fz_try(ctx)
 		{
-			pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
+			if (!fontdesc->only_drawing)
+				pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
 		}
 		fz_catch(ctx)
 		{
@@ -1083,6 +1157,8 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 
 		pdf_end_hmtx(ctx, fontdesc);
 	}
+	fz_always(ctx)
+		fz_free(ctx, names);
 	fz_catch(ctx)
 	{
 		if (has_lock)
@@ -1147,15 +1223,19 @@ pdf_load_hail_mary_font(fz_context *ctx, pdf_document *doc)
 
 	if ((fontdesc = fz_find_item(ctx, pdf_drop_font_imp, &hail_mary_store_key, &hail_mary_store_type)) != NULL)
 	{
-		return fontdesc;
+		if (!fontdesc->only_drawing || ctx->cove_only_drawing)
+			return fontdesc;
+		/* Cove: now somebody wants the text. */
+		pdf_drop_font(ctx, fontdesc);
+		fz_remove_item(ctx, pdf_drop_font_imp, &hail_mary_store_key, &hail_mary_store_type);
 	}
 
 	/* FIXME: Get someone with a clue about fonts to fix this */
 	fontdesc = pdf_load_simple_font(ctx, doc, NULL, PDF_NAME(FontFile));
 
+	/* Cove: another thread may have been first. */
 	existing = fz_store_item(ctx, &hail_mary_store_key, fontdesc, fontdesc->size, &hail_mary_store_type);
-	assert(existing == NULL);
-	(void)existing; /* Silence warning in release builds */
+	pdf_drop_font(ctx, existing);
 
 	return fontdesc;
 }
@@ -1163,6 +1243,54 @@ pdf_load_hail_mary_font(fz_context *ctx, pdf_document *doc)
 /*
  * CID Fonts
  */
+
+/* Cove: whether the codes of a CID font that is not embedded, but that the Mac
+ * has, are the numbers of its letters there. The widths in the PDF tell. */
+static int
+widths_match_glyphs(fz_context *ctx, pdf_font_desc *fontdesc)
+{
+	const int mask = FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_NO_BITMAP | FT_LOAD_IGNORE_TRANSFORM;
+	FT_Face face = fontdesc->font->ft_face;
+	int i, seen = 0, same = 0;
+
+	if (!face || fontdesc->font->flags.cjk || ft_kind(ctx, face) != TRUETYPE || face->units_per_EM == 0)
+		return 0;
+	fz_ft_lock(ctx);
+	for (i = 0; i < fontdesc->hmtx_len && seen < 4096; i++)
+	{
+		const pdf_hmtx *h = &fontdesc->hmtx[i];
+		int cid, last = fz_mini(h->hi, h->lo + 255);
+		for (cid = h->lo; cid <= last; cid++)
+		{
+			FT_Fixed adv;
+			seen++;
+			if (cid < face->num_glyphs && FT_Get_Advance(face, cid, mask, &adv) == 0 &&
+				fabsf(adv * 1000.0f / face->units_per_EM - h->w) <= 1)
+				same++;
+		}
+	}
+	fz_ft_unlock(ctx);
+	return same >= 8 && same >= 0.9f * seen;
+}
+
+/* Cove: the widths of one font are read until they cover so many codes, or come
+ * in so many ranges. A font has 65,536 letters at most. */
+#define MOST_WIDTH_CODES 1000000
+#define MOST_WIDTH_RANGES 200000
+
+/* Whether one more range fits. Its ends are kept in 16 bits. */
+static int
+width_range_fits(fz_context *ctx, int *codes, int ranges, unsigned short lo, unsigned short hi)
+{
+	if (*codes >= MOST_WIDTH_CODES || ranges >= MOST_WIDTH_RANGES)
+	{
+		fz_warn(ctx, "too many widths in font; ignoring the rest");
+		return 0;
+	}
+	if (hi >= lo)
+		*codes += hi - lo + 1;
+	return 1;
+}
 
 static pdf_font_desc *
 load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encoding, pdf_obj *to_unicode, pdf_obj *fftype)
@@ -1283,7 +1411,9 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 				fontdesc->to_ttf_cmap = pdf_load_system_cmap(ctx, "Adobe-Korea1-UCS2");
 		}
 
-		pdf_load_to_unicode(ctx, doc, fontdesc, NULL, collection, to_unicode);
+		/* Cove: a font that stands in for another finds its letters with this. */
+		if (!fontdesc->only_drawing || fontdesc->font->flags.ft_substitute)
+			pdf_load_to_unicode(ctx, doc, fontdesc, NULL, collection, to_unicode);
 
 		/* If we have an identity encoding, we're supposed to use the glyph ids directly.
 		 * If we only have a substitute font, that won't work.
@@ -1324,6 +1454,7 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 		if (widths)
 		{
 			int c0, c1, w, n, m;
+			int codes = 0;
 
 			n = pdf_array_len(ctx, widths);
 			for (i = 0; i < n; )
@@ -1336,6 +1467,11 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 					for (k = 0; k < m; k++)
 					{
 						w = pdf_array_get_int(ctx, obj, k);
+						if (!width_range_fits(ctx, &codes, fontdesc->hmtx_len, c0 + k, c0 + k))
+						{
+							i = n;
+							break;
+						}
 						pdf_add_hmtx(ctx, fontdesc, c0 + k, c0 + k, w);
 					}
 					i += 2;
@@ -1344,6 +1480,8 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 				{
 					c1 = pdf_to_int(ctx, obj);
 					w = pdf_array_get_int(ctx, widths, i + 2);
+					if (!width_range_fits(ctx, &codes, fontdesc->hmtx_len, c0, c1))
+						break;
 					pdf_add_hmtx(ctx, fontdesc, c0, c1, w);
 					i += 3;
 				}
@@ -1356,6 +1494,13 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 		}
 
 		pdf_end_hmtx(ctx, fontdesc);
+
+		if (fontdesc->to_ttf_cmap && fontdesc->font->flags.ft_substitute && pdf_name_eq(ctx, fftype, PDF_NAME(FontFile2)) &&
+			strstr(fontdesc->encoding->cmap_name, "Identity-") && widths_match_glyphs(ctx, fontdesc))
+		{
+			pdf_drop_cmap(ctx, fontdesc->to_ttf_cmap);
+			fontdesc->to_ttf_cmap = NULL;
+		}
 
 		/* Vertical */
 
@@ -1377,6 +1522,7 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 			if (widths)
 			{
 				int c0, c1, w, x, y, n;
+				int codes = 0;
 
 				n = pdf_array_len(ctx, widths);
 				for (i = 0; i < n; )
@@ -1391,6 +1537,11 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 							w = pdf_array_get_int(ctx, obj, k * 3 + 0);
 							x = pdf_array_get_int(ctx, obj, k * 3 + 1);
 							y = pdf_array_get_int(ctx, obj, k * 3 + 2);
+							if (!width_range_fits(ctx, &codes, fontdesc->vmtx_len, c0 + k, c0 + k))
+							{
+								i = n;
+								break;
+							}
 							pdf_add_vmtx(ctx, fontdesc, c0 + k, c0 + k, x, y, w);
 						}
 						i += 2;
@@ -1401,6 +1552,8 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 						w = pdf_array_get_int(ctx, widths, i + 2);
 						x = pdf_array_get_int(ctx, widths, i + 3);
 						y = pdf_array_get_int(ctx, widths, i + 4);
+						if (!width_range_fits(ctx, &codes, fontdesc->vmtx_len, c0, c1))
+							break;
 						pdf_add_vmtx(ctx, fontdesc, c0, c1, x, y, w);
 						i += 5;
 					}
@@ -1537,46 +1690,53 @@ pdf_load_font_descriptor(fz_context *ctx, pdf_document *doc, pdf_font_desc *font
 	}
 }
 
+/* Cove: no TrueType or CFF font has a letter with a higher number. */
+#define MOST_GLYPH 65535
+
 static void
 pdf_make_width_table(fz_context *ctx, pdf_font_desc *fontdesc)
 {
 	fz_font *font = fontdesc->font;
-	int i, k, n, cid, gid;
-
-	n = 0;
-	for (i = 0; i < fontdesc->hmtx_len; i++)
-	{
-		for (k = fontdesc->hmtx[i].lo; k <= fontdesc->hmtx[i].hi; k++)
-		{
-			cid = pdf_lookup_cmap(fontdesc->encoding, k);
-			gid = pdf_font_cid_to_gid(ctx, fontdesc, cid);
-			if (gid > n)
-				n = gid;
-		}
-	}
-
-	font->width_count = n + 1;
-	font->width_table = Memento_label(fz_malloc_array(ctx, font->width_count, short), "font_widths");
-	fontdesc->size += font->width_count * sizeof(short);
+	int i, k, cid, gid, room = 256;
 
 	font->width_default = fontdesc->dhmtx.w;
-	for (i = 0; i < font->width_count; i++)
-		font->width_table[i] = -1;
+	font->width_table = Memento_label(fz_malloc_array(ctx, room, short), "font_widths");
+	font->width_count = 1;
+	font->width_table[0] = -1;
 
+	/* Cove: once over them, as to find the glyph of each takes long. */
 	for (i = 0; i < fontdesc->hmtx_len; i++)
 	{
 		for (k = fontdesc->hmtx[i].lo; k <= fontdesc->hmtx[i].hi; k++)
 		{
 			cid = pdf_lookup_cmap(fontdesc->encoding, k);
 			gid = pdf_font_cid_to_gid(ctx, fontdesc, cid);
-			if (gid >= 0 && gid < font->width_count)
-				font->width_table[gid] = fz_maxi(fontdesc->hmtx[i].w, font->width_table[gid]);
+			if (gid < 0 || gid > MOST_GLYPH)
+				continue;
+			if (gid >= room)
+			{
+				int more = fz_maxi(gid + 1, room * 2);
+				font->width_table = fz_realloc_array(ctx, font->width_table, more, short);
+				room = more;
+			}
+			while (font->width_count <= gid)
+				font->width_table[font->width_count++] = -1;
+			font->width_table[gid] = fz_maxi(fontdesc->hmtx[i].w, font->width_table[gid]);
 		}
 	}
+	fontdesc->size += room * sizeof(short);
 
 	for (i = 0; i < font->width_count; i++)
 		if (font->width_table[i] == -1)
 			font->width_table[i] = font->width_default;
+}
+
+int
+pdf_cove_font_is_loaded(fz_context *ctx, pdf_obj *dict)
+{
+	pdf_font_desc *fontdesc = pdf_find_item(ctx, pdf_drop_font_imp, dict);
+	pdf_drop_font(ctx, fontdesc);
+	return fontdesc != NULL;
 }
 
 pdf_font_desc *
@@ -1595,7 +1755,11 @@ pdf_load_font(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, pdf_o
 			pdf_drop_font(ctx, fontdesc);
 			fz_throw(ctx, FZ_ERROR_SYNTAX, "recursive type3 font");
 		}
-		return fontdesc;
+		if (!fontdesc->only_drawing || ctx->cove_only_drawing)
+			return fontdesc;
+		/* Cove: now somebody wants the text. */
+		pdf_drop_font(ctx, fontdesc);
+		pdf_remove_item(ctx, pdf_drop_font_imp, dict);
 	}
 
 	subtype = pdf_dict_get(ctx, dict, PDF_NAME(Subtype));

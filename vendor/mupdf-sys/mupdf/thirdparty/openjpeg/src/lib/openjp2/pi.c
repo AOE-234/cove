@@ -1474,10 +1474,24 @@ opj_pi_iterator_t *opj_pi_create_decode(opj_image_t *p_image,
     /* prevent an integer overflow issue */
     /* 0 < l_tcp->numlayers < 65536 c.f. opj_j2k_read_cod in j2k.c */
     l_current_pi->include = 00;
-    if (l_step_l <= (UINT_MAX / (l_tcp->numlayers + 1U))) {
+    /* Cove: three of the five orders walk over the tile in steps as wide as the
+     * narrowest precinct and as high as the lowest, once for every resolution,
+     * component and change of order. Precincts of 256 dots need a few thousand. */
+    p_cp->packet_places += ((l_tx1 - l_tx0) / l_dx_min + 2ULL) *
+                           ((l_ty1 - l_ty0) / l_dy_min + 2ULL) *
+                           l_max_res * numcomps * l_bound;
+
+    /* Cove: a packet takes a byte or more, and there is room here for one of
+     * every resolution, of which there are up to 33, where one has the most. */
+    if (p_cp->packet_places <= 1U << 26 &&
+            l_step_l <= (UINT_MAX / (l_tcp->numlayers + 1U)) &&
+            (l_tcp->numlayers + 1U) * l_step_l / OPJ_J2K_MAXRLVLS <=
+            (1U << 20) + l_tcp->m_data_size) {
         l_current_pi->include_size = (l_tcp->numlayers + 1U) * l_step_l;
         l_current_pi->include = (OPJ_INT16*) opj_calloc(
                                     l_current_pi->include_size, sizeof(OPJ_INT16));
+    } else {
+        fz_opj_refuse();
     }
 
     if (!l_current_pi->include) {

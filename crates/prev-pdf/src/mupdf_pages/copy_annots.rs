@@ -1,5 +1,5 @@
 use super::*;
-use crate::mupdf_annotations::annotation_id;
+use crate::mupdf_annotations::find;
 
 /// Whether a link goes to a place in its own document, which a copy of
 /// the page elsewhere cannot keep.
@@ -37,13 +37,15 @@ fn copy_dict(
 }
 
 /// Copies a form field and the fields above it, once each, linking the
-/// copies as parent and kid. Returns the copy's reference.
+/// copies as parent and kid. Returns the copy's reference. `depth` is how many
+/// fields were followed up to this one.
 fn copy_field(
     document: &mut PdfDocument,
     map: &mut PdfGraftMap,
     field: &PdfObject,
     copies: &mut HashMap<i32, PdfObject>,
     roots: &mut Vec<PdfObject>,
+    depth: u32,
 ) -> Result<PdfObject> {
     let number = field.as_indirect()?;
     if let Some(copy) = copies.get(&number) {
@@ -53,12 +55,12 @@ fn copy_field(
     dict.dict_put("Kids", document.new_array()?)?;
     let reference = document.add_object(&dict)?;
     copies.insert(number, reference.try_clone()?);
-    attach_field(document, map, field, &reference, copies, roots)?;
+    attach_field(document, map, field, &reference, copies, roots, depth)?;
     Ok(reference)
 }
 
 /// Makes the copy of `field` a kid of its parent's copy, or a top-level
-/// field when it has no parent.
+/// field when it has no parent or that is too far up.
 fn attach_field(
     document: &mut PdfDocument,
     map: &mut PdfGraftMap,
@@ -66,15 +68,16 @@ fn attach_field(
     copy: &PdfObject,
     copies: &mut HashMap<i32, PdfObject>,
     roots: &mut Vec<PdfObject>,
+    depth: u32,
 ) -> Result<()> {
     let parent = field
         .get_dict("Parent")?
         .filter(|parent| parent.is_indirect().unwrap_or(false));
-    let Some(parent) = parent.filter(|_| copies.len() < 10_000) else {
+    let Some(parent) = parent.filter(|_| depth < FIELD_DEPTH) else {
         roots.push(copy.try_clone()?);
         return Ok(());
     };
-    let parent_copy = copy_field(document, map, &parent, copies, roots)?;
+    let parent_copy = copy_field(document, map, &parent, copies, roots, depth + 1)?;
     let mut copy = copy.try_clone()?;
     copy.dict_put("Parent", parent_copy.try_clone()?)?;
     let mut kids = parent_copy
@@ -133,6 +136,7 @@ pub(super) fn copy_annotations(
                     &reference,
                     &mut fields_copied,
                     &mut fields,
+                    0,
                 )?;
             }
             copied.array_push(reference)?;
@@ -294,18 +298,23 @@ fn unique_field_names(
 }
 
 /// A one-page copy of `page` with the annotations `keep` accepts, and
-/// with the page's own contents or without them.
+/// with the page's own contents or without them. What is hidden in the
+/// document shows in it, unless it is `shown_as_here`.
 pub(crate) fn page_copy(
     document: &PdfDocument,
     page: usize,
     keep: &dyn Fn(&PdfObject) -> bool,
     empty: bool,
+    shown_as_here: bool,
 ) -> Result<PdfDocument> {
     let mut copy = PdfDocument::new()?;
     let mut map = copy.new_graft_map()?;
     // An appearance without resources of its own is drawn with the page's.
     let keys = &PAGE_KEYS[usize::from(empty)..];
     copy_pages(&mut copy, &mut map, document, &[(page, 0)], keys, keep)?;
+    if shown_as_here {
+        layers::add_layers(&mut copy, &mut map, document)?;
+    }
     Ok(copy)
 }
 
@@ -317,21 +326,38 @@ pub(crate) fn lift(
     page: usize,
     id: &str,
 ) -> Result<(PdfDocument, PdfDocument)> {
-    check_page(document, page)?;
-    let without = page_copy(document, page, &|annot| annotation_id(annot) != id, false)?;
+    let mark = entry_as_written(document, page, id)?;
+    let without = page_copy(
+        document,
+        page,
+        &|annot| annot.to_string() != mark,
+        false,
+        true,
+    )?;
     Ok((without, alone(document, page, id)?))
 }
 
 /// A copy of `page` with annotation `id` alone on an empty page. The
 /// document is not changed.
 pub(crate) fn alone(document: &PdfDocument, page: usize, id: &str) -> Result<PdfDocument> {
-    check_page(document, page)?;
-    page_copy(document, page, &|annot| annotation_id(annot) == id, true)
+    let mark = entry_as_written(document, page, id)?;
+    page_copy(
+        document,
+        page,
+        &|annot| annot.to_string() == mark,
+        true,
+        true,
+    )
+}
+
+fn entry_as_written(document: &PdfDocument, page: usize, id: &str) -> Result<String> {
+    let page = document.load_pdf_page(check_page(document, page)?)?;
+    Ok(find(&page, id)?.object().to_string())
 }
 
 /// A copy of `page` with its annotations and none of its own contents,
 /// to draw the markup over something else.
 pub(crate) fn annotations_alone(document: &PdfDocument, page: usize) -> Result<PdfDocument> {
     check_page(document, page)?;
-    page_copy(document, page, &|_| true, true)
+    page_copy(document, page, &|_| true, true, false)
 }

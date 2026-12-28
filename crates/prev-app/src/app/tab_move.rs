@@ -71,12 +71,24 @@ impl Prev {
         from: iced::Point,
         to: iced::Point,
     ) -> Task<Message> {
-        // A full-screen window may fill its own vacant side. No tab may
-        // detach or move across windows in full screen.
-        if let Some(win) = self.windows.get(&id).filter(|w| w.fullscreen) {
-            return match win.vacant_at(to) {
-                Some(ticket) if self.locate(doc).is_some_and(|(owner, _)| owner == id) => {
-                    self.fill_pane(ticket, doc)
+        // A full-screen window may split its own tabs or fill its vacant
+        // side. No tab may detach or move across windows in full screen.
+        if let Some(win) = self.windows.get_mut(&id).filter(|w| w.fullscreen) {
+            let indicated = win.file_split.take();
+            win.drag_rails = false;
+            let vacant = win.vacant_at(to);
+            if self.locate(doc).is_none_or(|(owner, _)| owner != id) {
+                return Task::none();
+            }
+            if let Some(ticket) = vacant {
+                return self.fill_pane(ticket, doc);
+            }
+            return match self.own_split_edge(id, doc, to) {
+                Some(edge)
+                    if indicated
+                        .is_some_and(|h| h.ready(Some(edge), Some(doc), paired::edge_now())) =>
+                {
+                    self.split_carried_tab(id, doc, edge)
                 }
                 _ => Task::none(),
             };
@@ -224,7 +236,15 @@ impl Prev {
         grab: iced::Vector,
     ) -> Task<Message> {
         if self.windows.get(&id).is_some_and(|w| w.fullscreen) {
-            return Task::none();
+            let show = at.is_some()
+                && !self.window_busy(id)
+                && self.windows[&id].edge_companion(doc).is_some();
+            let edge = at
+                .filter(|_| show)
+                .and_then(|point| self.own_split_edge(id, doc, point));
+            let win = self.windows.get_mut(&id).unwrap();
+            win.drag_rails = show;
+            return win.track_edge(id, edge, Some(doc), self.settings.edge_split_delay);
         }
         let screen = at.and_then(|at| {
             let corner = self.windows.get(&id)?.position?;
@@ -393,6 +413,9 @@ impl Prev {
         let mut tasks = Vec::new();
         let shown = self.active(target);
         for source in windows.into_iter().filter(|&id| id != target) {
+            if self.combine_list_on(source) {
+                continue;
+            }
             let docs: Vec<_> = self.windows[&source]
                 .tabs
                 .iter()
@@ -583,9 +606,7 @@ impl Prev {
         match destination {
             Destination::Companion(target) => {
                 let window = self.windows.get_mut(&target).unwrap();
-                tab.set_fullscreen(window.fullscreen);
-                tab.set_pointer_inside(window.pointer_inside);
-                tab.set_pdf_active(true);
+                tab.enter(window.fullscreen, window.pointer_inside, window.modifiers);
                 window.tabs.push(tab);
                 if window.tabs.len() == 2 {
                     window.strip.reveal();
@@ -609,9 +630,7 @@ impl Prev {
                 }
                 let one = window.tabs.len() == 1;
                 let at = at.unwrap_or(window.tabs.len()).min(window.tabs.len());
-                tab.set_fullscreen(window.fullscreen);
-                tab.set_pointer_inside(window.pointer_inside);
-                tab.set_pdf_active(true);
+                tab.enter(window.fullscreen, window.pointer_inside, window.modifiers);
                 window.tabs.insert(at, tab);
                 window.active = at;
                 if one {
@@ -626,9 +645,7 @@ impl Prev {
                 }
             }
             Destination::NewWindow(corner) => {
-                tab.set_fullscreen(false);
-                tab.set_pointer_inside(true);
-                tab.set_pdf_active(true);
+                tab.enter(false, true, Modifiers::empty());
                 let (_, min_size) = window_sizes(&tab.content, self.recent().len());
                 let mut window = Window::new(tab, size);
                 window.position = corner;

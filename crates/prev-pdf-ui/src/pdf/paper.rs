@@ -40,21 +40,34 @@ pub(super) fn screen_images(
     mode: PaperMode,
     edits: &[prev_pdf::sharpen::Enhancement],
 ) -> Arc<dyn PageDisplay> {
+    for_screen(with_images(source, edits), mode)
+}
+
+/// The page with its sharpened pictures: in the screen's colors for the
+/// screen, and in its own for a copy.
+pub(super) fn with_images(
+    source: Arc<dyn PageDisplay>,
+    edits: &[prev_pdf::sharpen::Enhancement],
+) -> Arc<dyn PageDisplay> {
     if edits.is_empty() {
-        return for_screen(source, mode);
+        return source;
     }
-    for_screen(
-        Arc::new(Enhanced {
-            source,
-            edits: edits.to_vec(),
-        }),
-        mode,
-    )
+    Arc::new(Enhanced {
+        source,
+        edits: edits.to_vec(),
+    })
 }
 
 struct Enhanced {
     source: Arc<dyn PageDisplay>,
     edits: Vec<prev_pdf::sharpen::Enhancement>,
+}
+
+impl Enhanced {
+    /// The page as it was, if its pictures cannot be sharpened.
+    fn page(&self) -> Arc<dyn PageDisplay> {
+        (self.source.sharpened(&self.edits)).unwrap_or_else(|_| Arc::clone(&self.source))
+    }
 }
 
 impl PageDisplay for Enhanced {
@@ -68,10 +81,10 @@ impl PageDisplay for Enhanced {
         self.source.original_color_areas()
     }
     fn render(&self, scale: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
-        match self.source.sharpened(&self.edits) {
-            Ok(display) => display.render_for_display(scale, area),
-            Err(_) => self.source.render_for_display(scale, area),
-        }
+        self.page().render(scale, area)
+    }
+    fn render_for_display(&self, scale: f32, area: PixelRect) -> prev_pdf::engine::Result<Bitmap> {
+        self.page().render_for_display(scale, area)
     }
 }
 

@@ -219,7 +219,7 @@ impl PdfWindow {
         if !self.image_mode && self.customizing.is_some() {
             return space().width(Fill).height(arranging::HEIGHT).into();
         }
-        container(responsive(move |size| {
+        container(ui::responsive(move |size| {
             self.reading_marking_row(viewer, size.width)
         }))
         .width(Fill)
@@ -335,7 +335,7 @@ impl PdfWindow {
             .push(space::horizontal())
             .push(anchored_popover(
                 more,
-                open.then(|| self.marking_overflow(viewer, width, &fit)),
+                open.then(|| ui::in_front(|| self.marking_overflow(viewer, width, &fit))),
                 Placement::MarkupMore,
                 true,
                 Message::Overflow(None),
@@ -541,7 +541,7 @@ impl PdfWindow {
             return attached_tool(control, content, in_more);
         }
         let Some(menu) = options else { return control };
-        let content = options_open.then(|| options::popover(self, menu, &viewer.edit));
+        let content = options_open.then(|| option_card(self, viewer, menu, row == Bar::Main));
         attached_tool(control, content, in_more)
     }
 
@@ -562,6 +562,17 @@ impl PdfWindow {
             })
             .collect()
     }
+}
+
+/// A tool's open options, in front of the markup row or in the main bar.
+pub(super) fn option_card<'a>(
+    window: &'a PdfWindow,
+    viewer: &PdfViewer,
+    menu: Menu,
+    main: bool,
+) -> Element<'a, Message> {
+    let card = || options::popover(window, menu, &viewer.edit);
+    if main { card() } else { ui::in_front(card) }
 }
 
 pub(super) fn attached_tool<'a>(

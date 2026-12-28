@@ -290,10 +290,12 @@ fn a_title_with_unsaved_work_never_adds_the_older_file_to_a_pdf() {
     let_go_at(&mut notes, Some(add));
     let (target, doc) = (notes.target_doc, notes.source_doc);
     assert!(notes.driver.run_until(LIMIT, |d| {
-        d.prev.open_batches.is_empty() && d.prev.save_state(target) == SaveState::Saved
+        d.prev.open_batches.is_empty()
+            && d.prev.save_state(target) == SaveState::Saved
+            && tabs_showing(d, &notes.source_path) == 2
     }));
-    assert_eq!(notes.pages(notes.target), pages);
-    assert_eq!(tabs_showing(&notes.driver, &notes.source_path), 1);
+    let pdf = notes.driver.prev.pdf_mut(target).unwrap();
+    assert_eq!(pdf.viewer().unwrap().page_count(), pages);
     assert!(notes.driver.prev.markdown_mut(doc).unwrap().is_editing());
 
     // Nor into Combine Files, which reads a photo from its file.

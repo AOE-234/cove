@@ -1141,6 +1141,7 @@
       FT_UInt   dataCount;
       FT_UInt   regionCount;
       FT_ULong  regionListOffset;
+      FT_ULong  indices = 0;
 
 
       /* we need to parse the table to determine its size; */
@@ -1243,6 +1244,14 @@
 
         if ( FT_READ_USHORT( data->regionIdxCount ) )
           goto Exit;
+
+        /* Cove: items may share data, but not without end */
+        indices += data->regionIdxCount;
+        if ( indices > stream->size / 2 + 0xFFFFU )
+        {
+          error = FT_THROW( Invalid_File_Format );
+          goto Exit;
+        }
 
         if ( FT_QNEW_ARRAY( data->regionIndices, data->regionIdxCount ) )
           goto Exit;

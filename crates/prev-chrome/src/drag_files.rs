@@ -3,6 +3,14 @@ use std::path::{Path, PathBuf};
 
 use super::{drag_folder, sanitize};
 
+pub(super) const FOLDER_PREFIX: &str = "prev-drag-";
+
+pub(crate) fn clean_up_after_crashes() {
+    if let Some(folder) = drag_folder().parent() {
+        prev_store::paths::remove_folders_of_ended_processes(folder, FOLDER_PREFIX);
+    }
+}
+
 /// Writes `bytes` to a file called `name` in a fresh folder, for drops
 /// that want a file. Keep it while Finder may still be copying it.
 pub fn temp_file(name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
@@ -51,6 +59,21 @@ fn clean_up_folder(path: &Path, writers: &std::sync::Mutex<()>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_removes_only_abandoned_drag_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let live = format!("prev-drag-{}", std::process::id());
+        let dead = "prev-drag-2147483647";
+        for name in [&live, dead, "other", "prev-drag-0", "prev-drag-12-copy"] {
+            temp_file_in(&root.join(name), "page.pdf", b"page").unwrap();
+        }
+        prev_store::paths::remove_folders_of_ended_processes(root, FOLDER_PREFIX);
+        assert!(!root.join(dead).exists());
+        assert!(root.join(live).exists());
+        assert_eq!(std::fs::read_dir(root).unwrap().count(), 4);
+    }
 
     #[test]
     fn quit_cleanup_does_not_wait_on_a_drag_writer_or_remove_its_file() {

@@ -29,6 +29,7 @@
 #include <string.h>
 #include <math.h>
 #include <assert.h>
+#include <sys/sysctl.h>
 
 /* TODO: here or public? */
 static int
@@ -255,6 +256,14 @@ fz_mask_color_key(fz_context *ctx, fz_pixmap *pix, int n, int bpc, const int *co
 	}
 }
 
+static int
+opaque_8(const unsigned char *s)
+{
+	uint64_t eight;
+	memcpy(&eight, s, sizeof eight);
+	return eight == UINT64_MAX;
+}
+
 static void
 fz_unblend_masked_tile(fz_context *ctx, fz_pixmap *tile, fz_image *image, const fz_irect *isa)
 {
@@ -299,6 +308,13 @@ fz_unblend_masked_tile(fz_context *ctx, fz_pixmap *tile, fz_image *image, const 
 			int w = tile->w;
 			do
 			{
+				/* Cove: most of a picture is opaque, and stays as it is. */
+				while (w > 8 && opaque_8(s))
+				{
+					s += 8;
+					d += 8 * n;
+					w -= 8;
+				}
 				if (*s == 0)
 					for (k = 0; k < image->n; k++)
 						d[k] = image->colorkey[k];
@@ -501,6 +517,13 @@ subarea_stream(fz_context *ctx, fz_stream *stm, fz_image *image, const fz_irect 
 	int w = (subarea->x1 - subarea->x0 + f - 1) >> l2factor;
 	size_t stride = (w * (size_t)image->n * image->bpc + 7) / 8;
 
+	/* Cove: whole rows follow each other, so they are read as one. */
+	if (h > 0 && l_skip == 0 && r_skip == 0 && stride == stream_stride)
+	{
+		stride *= h;
+		h = 1;
+	}
+
 	state = fz_malloc_struct(ctx, subarea_state);
 	state->src = stm;
 	state->l_skip = l_skip;
@@ -664,6 +687,11 @@ fz_decomp_image_from_stream(fz_context *ctx, fz_stream *stm, fz_compressed_image
 			*l2extra = 0;
 		}
 
+		/* Cove: a few bytes can claim any size, and the missing rows are
+		 * filled in, so refuse what could never be shown. */
+		if ((uint64_t)w * h * (image->n + alpha) > UINT32_MAX)
+			fz_throw(ctx, FZ_ERROR_LIMIT, "image is too large (%d x %d)", w, h);
+
 		tile = fz_new_pixmap(ctx, image->colorspace, w, h, NULL, alpha);
 		if (image->interpolate & FZ_PIXMAP_FLAG_INTERPOLATE)
 			tile->flags |= FZ_PIXMAP_FLAG_INTERPOLATE;
@@ -778,6 +806,19 @@ fz_is_lossy_image(fz_context *ctx, fz_image *image)
 	return 0;
 }
 
+/* Under 100 KB a picture may take what one of an A3 page does, at 600 dots an
+ * inch and in color, even if nearly blank. A larger one has data to show for it. */
+size_t
+fz_picture_budget(size_t stored)
+{
+	uint64_t memory = 0;
+	size_t len = sizeof memory;
+
+	if (sysctlbyname("hw.memsize", &memory, &len, NULL, 0) != 0)
+		stored = 0;
+	return stored < 100 << 10 ? (size_t)1200 << 20 : (size_t)fz_minz(memory / 4, (size_t)4 << 30);
+}
+
 /* Cove: a JPEG whose header gives no height, or too much, is read from a
  * copy with the right one. Other threads may be reading the original. */
 static fz_compressed_buffer *
@@ -861,7 +902,10 @@ compressed_image_get_pixmap(fz_context *ctx, fz_image *image_, fz_irect *subarea
 		tile = fz_load_jxr(ctx, image->buffer->buffer->data, image->buffer->buffer->len);
 		break;
 	case FZ_IMAGE_JPX:
-		tile = fz_load_jpx(ctx, image->buffer->buffer->data, image->buffer->buffer->len, image->super.colorspace);
+		/* Cove: for one drawing, the decoder makes the picture smaller itself. That
+		 * is not quite the average that fz_subsample_pixmap makes. */
+		tile = fz_load_jpx(ctx, image->buffer->buffer->data, image->buffer->buffer->len, image->buffer->params.stored, image->super.colorspace,
+			ctx->cove_share_images && !image->super.use_colorkey ? l2factor : NULL);
 		if (image->super.use_decode &&
 			!fz_colorspace_is_indexed(ctx, image->super.colorspace) &&
 			!fz_colorspace_is_lab(ctx, image->super.colorspace)
@@ -980,9 +1024,14 @@ fz_find_image_tile(fz_context *ctx, fz_image *image, fz_image_key *key, fz_matri
 		}
 		key->l2factor--;
 	}
-	while (key->l2factor >= 0);
+	/* Cove: whether a finer one is there depends on which strip came first, and
+	 * it gives other pixels. */
+	while (key->l2factor >= 0 && !ctx->cove_share_images);
 	return NULL;
 }
+
+/* Cove: the largest picture that the strips of a page share, as decoded. */
+#define SHARED_BYTES (128 << 20)
 
 /* Decode the part of the image in key->rect, and keep it in the store. */
 static fz_pixmap *
@@ -991,12 +1040,29 @@ decode_image_tile(fz_context *ctx, fz_image *image, fz_image_key *key, fz_matrix
 	fz_pixmap *tile;
 	int l2factor_remaining;
 	fz_image_key *keyp = NULL;
+	/* Cove: every strip or tile of a page asks for its picture. One that is too large
+	 * is so each time, so that is only found out once. A JPEG 2000 picture is always
+	 * decoded whole, whatever part of it is asked for. Strips decode some pictures
+	 * smaller than the window does, so each has its own bits. */
+	int whole = fz_compressed_image_type(ctx, image) == FZ_IMAGE_JPX ||
+		(key->rect.x0 == 0 && key->rect.y0 == 0 && key->rect.x1 == image->w && key->rect.y1 == image->h);
+	uint16_t size = whole ? 1 << (l2factor + (ctx->cove_share_images ? 8 : 0)) : 0;
+
+	if (__atomic_load_n(&image->cove_refused, __ATOMIC_RELAXED) & size)
+		fz_throw(ctx, FZ_ERROR_LIMIT, "image is too large");
 
 	fz_var(keyp);
 
 	/* We'll have to decode the image; request the correct amount of downscaling. */
 	l2factor_remaining = l2factor;
-	tile = image->get_pixmap(ctx, image, &key->rect, w, h, &l2factor_remaining);
+	fz_try(ctx)
+		tile = image->get_pixmap(ctx, image, &key->rect, w, h, &l2factor_remaining);
+	fz_catch(ctx)
+	{
+		if (fz_caught(ctx) == FZ_ERROR_LIMIT)
+			__atomic_fetch_or(&image->cove_refused, size, __ATOMIC_RELAXED);
+		fz_rethrow(ctx);
+	}
 
 	/* Update the ctm to allow for subareas. */
 	update_ctm_for_subarea(ctm, &key->rect, image->w, image->h);
@@ -1117,11 +1183,13 @@ fz_get_pixmap_from_image(fz_context *ctx, fz_image *image, const fz_irect *subar
 	 * rows from the beginning for each crop. Share a bounded RGB or gray
 	 * picture in the existing store. Keep huge images region-based, unless
 	 * their decoder returns the whole picture anyway. */
-	if (ctx->cove_display && subarea)
+	if ((ctx->cove_display || ctx->cove_share_images) && subarea)
 	{
 		fz_compressed_buffer *buf = fz_compressed_image_buffer(ctx, image);
+		int64_t pixels = (int64_t)image->w * image->h;
 		if (buf && (buf->params.type == FZ_IMAGE_JPX ||
-			(image->n <= 3 && (int64_t)image->w * image->h <= 10000000)))
+			(image->n <= 3 && pixels <= 10000000) ||
+			(ctx->cove_share_images && (pixels * image->n) >> (2 * l2factor) <= SHARED_BYTES)))
 		{
 			subarea = NULL;
 			/* A picture with a matte decodes its mask as well. */
@@ -1549,6 +1617,7 @@ fz_new_image_from_buffer(fz_context *ctx, fz_buffer *buffer)
 		bc = fz_new_compressed_buffer(ctx);
 		bc->buffer = fz_keep_buffer(ctx, buffer);
 		bc->params.type = type;
+		bc->params.stored = len;
 		if (type == FZ_IMAGE_JPEG)
 		{
 			bc->params.u.jpeg.color_transform = -1;
@@ -1566,7 +1635,7 @@ fz_new_image_from_buffer(fz_context *ctx, fz_buffer *buffer)
 }
 
 fz_image *
-fz_new_jpx_image_from_buffer(fz_context *ctx, fz_buffer *buffer, fz_colorspace *defcs)
+fz_new_jpx_image_from_buffer(fz_context *ctx, fz_buffer *buffer, size_t stored, fz_colorspace *defcs)
 {
 	fz_compressed_buffer *bc;
 	fz_colorspace *cs = NULL;
@@ -1580,6 +1649,7 @@ fz_new_jpx_image_from_buffer(fz_context *ctx, fz_buffer *buffer, fz_colorspace *
 		bc = fz_new_compressed_buffer(ctx);
 		bc->buffer = fz_keep_buffer(ctx, buffer);
 		bc->params.type = FZ_IMAGE_JPX;
+		bc->params.stored = stored;
 
 		img =  fz_new_image_from_compressed_buffer(ctx, w, h, 8, cs, xres, yres, 0, 0, NULL, NULL, bc, NULL);
 	}

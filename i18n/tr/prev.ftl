@@ -270,7 +270,6 @@ pages-paste = { $count ->
     [one] Sayfayı Yapıştır
    *[other] { $count } Sayfayı Yapıştır
 }
-pages-crop = Seçime Göre Kırp
 pages-select-all = Tüm Sayfaları Seç
 pages-delete = { $count ->
     [one] Sayfayı Sil
@@ -297,8 +296,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Önceki sürümler silinemedi: { $error }
 pages-redact-title = Karartmalar uygulansın mı?
 pages-redact-body = { $count ->
-    [one] İşaretin altındaki metin, resimler ve çizimler belgeden kalıcı olarak kaldırılır ve işaret siyah bir kutuya dönüşür. Bu işlem geri alınamaz ve Cove'in sakladığı bu dosyanın önceki sürümleri silinir.
-   *[other] { $count } işaretin altındaki metin, resimler ve çizimler belgeden kalıcı olarak kaldırılır ve işaretler siyah kutulara dönüşür. Bu işlem geri alınamaz ve Cove'in sakladığı bu dosyanın önceki sürümleri silinir.
+    [one] İşaretin altındaki metin, resimler, çizimler, ek açıklamalar ve form alanları belgeden kalıcı olarak kaldırılır ve işaret siyah bir kutuya dönüşür. Bu işlem geri alınamaz ve Cove'in sakladığı bu dosyanın önceki sürümleri silinir.
+   *[other] { $count } işaretin altındaki metin, resimler, çizimler, ek açıklamalar ve form alanları belgeden kalıcı olarak kaldırılır ve işaretler siyah kutulara dönüşür. Bu işlem geri alınamaz ve Cove'in sakladığı bu dosyanın önceki sürümleri silinir.
 }
 # Button that applies redactions.
 pages-redact-apply = Uygula
@@ -745,6 +744,7 @@ menu-zoom-to-fit = Sığacak Şekilde Yakınlaştır
 menu-inspector = Denetçiyi Göster
 menu-slideshow = Slayt Gösterisi
 menu-full-screen = Tam Ekrana Geç
+menu-exit-full-screen = Tam Ekrandan Çık
 menu-go = Git
 menu-next-page = Sonraki Sayfa
 menu-previous-page = Önceki Sayfa

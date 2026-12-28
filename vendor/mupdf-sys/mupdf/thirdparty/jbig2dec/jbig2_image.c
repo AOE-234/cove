@@ -30,6 +30,17 @@
 #include "jbig2_priv.h"
 #include "jbig2_image.h"
 
+int
+jbig2_spend(Jbig2Ctx *ctx, uint32_t width, uint32_t height)
+{
+    const uint64_t dots = ctx->dots + (uint64_t) width * height;
+
+    if (dots > (uint64_t) 1 << 32)
+        return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "too many dots in jbig2 image");
+    ctx->dots = dots;
+    return 0;
+}
+
 /* allocate a Jbig2Image structure and its associated bitmap */
 Jbig2Image *
 jbig2_image_new(Jbig2Ctx *ctx, uint32_t width, uint32_t height)
@@ -45,6 +56,11 @@ jbig2_image_new(Jbig2Ctx *ctx, uint32_t width, uint32_t height)
     image = jbig2_new(ctx, Jbig2Image, 1);
     if (image == NULL) {
         jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "failed to allocate image");
+        return NULL;
+    }
+
+    if (jbig2_spend(ctx, width, height) < 0) {
+        jbig2_free(ctx->allocator, image);
         return NULL;
     }
 
@@ -75,8 +91,12 @@ jbig2_image_new(Jbig2Ctx *ctx, uint32_t width, uint32_t height)
 Jbig2Image *
 jbig2_image_reference(Jbig2Ctx *ctx, Jbig2Image *image)
 {
-    if (image)
-        image->refcount++;
+    /* threads share the symbols of a global dictionary */
+    if (image && __atomic_add_fetch(&image->refcount, 1, __ATOMIC_RELAXED) > INT32_MAX / 2) {
+        /* Cove: a symbol used this often is left out, before its count wraps */
+        __atomic_sub_fetch(&image->refcount, 1, __ATOMIC_RELAXED);
+        return NULL;
+    }
     return image;
 }
 
@@ -86,8 +106,7 @@ jbig2_image_release(Jbig2Ctx *ctx, Jbig2Image *image)
 {
     if (image == NULL)
         return;
-    image->refcount--;
-    if (image->refcount == 0)
+    if (__atomic_sub_fetch(&image->refcount, 1, __ATOMIC_ACQ_REL) == 0)
         jbig2_image_free(ctx, image);
 }
 
@@ -109,10 +128,12 @@ jbig2_image_resize(Jbig2Ctx *ctx, Jbig2Image *image, uint32_t width, uint32_t he
         uint8_t *data;
 
         /* check for integer multiplication overflow */
-        if (image->height > (INT32_MAX / image->stride)) {
+        if (height > (INT32_MAX / image->stride)) {
             jbig2_error(ctx, JBIG2_SEVERITY_FATAL, JBIG2_UNKNOWN_SEGMENT_NUMBER, "integer multiplication overflow during resize (stride=%u, height=%u)", image->stride, height);
             return NULL;
         }
+        if (height > image->height && jbig2_spend(ctx, width, height - image->height) < 0)
+            return NULL;
         /* use the same stride, just change the length */
         data = jbig2_renew(ctx, image->data, uint8_t, (size_t) height * image->stride);
         if (data == NULL) {
@@ -413,6 +434,9 @@ jbig2_image_compose(Jbig2Ctx *ctx, Jbig2Image *dst, Jbig2Image *src, int x, int 
 #ifdef JBIG2_DEBUG
     jbig2_error(ctx, JBIG2_SEVERITY_DEBUG, JBIG2_UNKNOWN_SEGMENT_NUMBER, "compositing %dx%d at (%d, %d) after clipping", w, h, x, y);
 #endif
+
+    if (jbig2_spend(ctx, w > 16 ? w : 16, h ? h : 1) < 0)
+        return -1;
 
     /* check for zero clipping region */
     if ((w <= 0) || (h <= 0)) {

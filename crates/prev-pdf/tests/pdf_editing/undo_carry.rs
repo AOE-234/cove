@@ -4,12 +4,12 @@
 
 use crate::common::{assemble_pdf, stream_object};
 use crate::harness::{
-    edit_doc, note, open_handle, page_edit, qpdf_whole_file, save_handle, set_field,
+    edit_doc, export_handle, note, open_handle, page_edit, qpdf_whole_file, save_handle, set_field,
 };
 
 use futures::executor::block_on;
 use prev_pdf::annotation::{Annotation, Kind, Removed, new_id};
-use prev_pdf::engine::Engine;
+use prev_pdf::engine::{Engine, ExportOptions};
 use prev_pdf::geometry::Rect;
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_pdf::worker::{DocumentHandle, Edit, PageEdit, PageOutcome, flatten};
@@ -175,4 +175,83 @@ fn a_saved_deletion_keeps_outline_target_objects_available_for_undo() {
         .flat_map(|line| line.chars.iter().map(|ch| ch.character))
         .collect();
     assert_eq!(words, "Original grade");
+}
+
+/// The tag of a note repeats its words, and leads to the note.
+#[test]
+fn a_deleted_note_takes_the_words_of_its_tag_with_it_and_undo_brings_both_back() {
+    let link = "<< /Type /OBJR /Obj 5 0 R >>";
+    for kids in [link.to_owned(), format!("[0 {link}]"), "[7 0 R]".to_owned()] {
+        let pdf = assemble_pdf(&[
+            b"<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 8 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+/Resources << >> /Annots [6 0 R 5 0 R] /StructParents 0 >>"
+                .to_vec(),
+            stream_object("", b"/Note << /MCID 0 >> BDC 10 10 50 50 re f EMC"),
+            b"<< /Type /Annot /Subtype /Text /Rect [20 20 40 40] /Contents (SECRET-note) \
+/StructParent 41 >>"
+                .to_vec(),
+            b"<< /Type /Annot /Subtype /Text /Rect [80 20 99 40] /Contents (KEEP-note) \
+/StructParent 40 >>"
+                .to_vec(),
+            link.as_bytes().to_vec(),
+            b"<< /Type /StructTreeRoot /K [9 0 R 10 0 R] /ParentTree << /Kids \
+[<< /Limits [0 0] /Nums [0 [9 0 R]] >> << /Limits [40 41] /Nums [40 10 0 R 41 9 0 R] >>] >> >>"
+                .to_vec(),
+            format!(
+                "<< /Type /StructElem /S /Note /P 8 0 R /Pg 3 0 R /Alt (SECRET-alt) \
+/ActualText (SECRET-actual) /E 11 0 R /T <5345435245542D7469746C65> /K {kids} >>"
+            )
+            .into_bytes(),
+            b"<< /Type /StructElem /S /Note /P 8 0 R /Pg 3 0 R /Alt (KEEP-alt) \
+/K << /Type /OBJR /Obj 6 0 R >> >>"
+                .to_vec(),
+            b"(SECRET-long)".to_vec(),
+        ]);
+        let words = |path: &std::path::Path| {
+            let file = qpdf_whole_file(path);
+            let has = |word: &&str| file.contains(*word);
+            let secret = [
+                "SECRET-note",
+                "SECRET-alt",
+                "SECRET-actual",
+                "SECRET-long",
+                "SECRET-title",
+            ];
+            assert!(["KEEP-note", "KEEP-alt"].iter().all(&has));
+            secret.iter().filter(|word| has(word)).count()
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let copy = dir.path().join("copy.pdf");
+        let (handle, _, path) = open_handle(&dir, "tagged.pdf", &pdf);
+        assert_eq!(words(&path), 5);
+        for saved in [false, true] {
+            let marks = flatten(block_on(handle.markup(0))).unwrap().annotations;
+            let secret = marks.iter().find(|mark| mark.contents == "SECRET-note");
+            let removed = remove(&handle, &secret.unwrap().id);
+            export_handle(&handle, ExportOptions::default(), &copy);
+            assert_eq!(words(&copy), 0, "{kids}, saved {saved}");
+            if saved {
+                save_handle(&handle, &path);
+                assert_eq!(words(&path), 0, "{kids}");
+            }
+            edit_doc(&handle, 0, Edit::Restore(removed));
+            assert_eq!(notes(&handle), ["KEEP-note", "SECRET-note"]);
+            save_handle(&handle, &path);
+            assert_eq!(words(&path), 5, "{kids}, saved {saved}");
+            let file = mupdf::pdf::PdfDocument::open(path.to_str().unwrap()).unwrap();
+            let tag = file.new_indirect(9, 0).unwrap();
+            let held = tag.get_dict("K").unwrap().unwrap();
+            let last = if held.is_array().unwrap() {
+                let last = held.len().unwrap() as i32 - 1;
+                held.get_array(last).unwrap().unwrap()
+            } else {
+                held
+            };
+            let mark = last.get_dict("Obj").unwrap().unwrap();
+            let contents = mark.get_dict("Contents").unwrap().unwrap();
+            assert_eq!(contents.as_string().unwrap(), "SECRET-note", "{kids}");
+        }
+    }
 }

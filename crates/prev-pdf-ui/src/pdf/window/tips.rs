@@ -12,7 +12,7 @@ impl PdfWindow {
         self.tips_more = false;
         if open {
             self.close_overflow();
-            self.menu = None;
+            self.close_tool_menu();
             self.cancel_name_popover_if_not_renaming();
             Task::batch([
                 self.search_dropdown(false),

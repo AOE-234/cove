@@ -1,7 +1,10 @@
+use std::io::Cursor;
+
 use super::*;
 use crate::decode::Frame;
 use crate::encode::{SaveFormat, encode};
 use crate::exif_edit::fixture;
+use img_parts::ImageEXIF;
 use std::time::Duration;
 
 fn jpeg() -> Vec<u8> {
@@ -300,5 +303,132 @@ fn an_exported_iphone_photo_keeps_its_camera_and_not_its_place() {
         assert_eq!(camera(&details), camera(&wanted), "{format:?}");
         assert_eq!(details.location, None, "{format:?}");
         assert!(!String::from_utf8_lossy(&exported).contains("GPS"));
+    }
+}
+
+fn with_block(file: Vec<u8>, block: Vec<u8>) -> Vec<u8> {
+    let mut image = crate::xmp::open(file).unwrap();
+    image.set_exif(Some(block.into()));
+    crate::xmp::into_bytes(image)
+}
+
+fn png() -> Vec<u8> {
+    let mut file = Cursor::new(Vec::new());
+    image::RgbaImage::new(4, 4)
+        .write_to(&mut file, image::ImageFormat::Png)
+        .unwrap();
+    file.into_inner()
+}
+
+fn found_by_macos(file: &[u8]) -> Option<bool> {
+    crate::apple::names_a_place(&std::sync::Arc::new(file.to_vec()))
+}
+
+#[test]
+fn a_place_in_notes_with_a_fault_is_shown_and_removed() {
+    let mut fault = fixture::exif(1);
+    let after_the_list = 58 + 2 + 4 * 12;
+    fault[after_the_list..after_the_list + 4].copy_from_slice(&1u32.to_le_bytes());
+    let mut no_seconds = fixture::exif(1);
+    let seconds = no_seconds.len() - 24 - 8;
+    no_seconds[seconds..seconds + 8].fill(0);
+    let mut checksum = with_block(png(), fixture::exif(1));
+    let at = checksum.windows(4).position(|p| p == b"eXIf").unwrap();
+    checksum[at + 4 + fixture::exif(1).len()] ^= 1;
+    for (name, file) in [
+        ("list", with_block(jpeg(), fault)),
+        ("seconds", with_block(jpeg(), no_seconds)),
+        ("checksum", checksum),
+    ] {
+        let details = read(&file);
+        let (north, west) = details.location.expect(name);
+        assert!((north - 52.5).abs() < 1e-6 && (west + 13.4).abs() < 1e-6);
+        assert_eq!(details.unsure, None, "{name}");
+        let cleaned = remove_location(file).unwrap();
+        let details = read(&cleaned);
+        assert_eq!((details.location, details.unsure), (None, None), "{name}");
+        assert_eq!(camera(&details), Some(&Value::Text("prevcam".into())));
+        assert_eq!(found_by_macos(&cleaned), Some(false), "{name}");
+    }
+}
+
+#[test]
+fn notes_that_cannot_be_read_are_never_called_free_of_a_place() {
+    let garbage = with_block(jpeg(), b"no notes at all".to_vec());
+    let mut far = fixture::exif(1);
+    let latitude = 58 + 2 + 12 + 8;
+    far[latitude..latitude + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let far = with_block(jpeg(), far);
+    let packet = crate::xmp::embed(jpeg(), b"<broken GPSLatitude='52,30.0N'");
+    for file in [Vec::new(), garbage, far, packet] {
+        let details = read(&file);
+        assert_eq!(details.location, None);
+        assert!(details.unsure.is_some());
+    }
+}
+
+#[test]
+fn a_photo_without_a_place_says_so() {
+    let mut no_fix = fixture::exif(1);
+    let values = no_fix.len() - 48;
+    no_fix[values..].fill(0);
+    let mut plain = fixture::exif(1);
+    crate::exif_edit::remove_gps(&mut plain).unwrap();
+    let mut gif = Cursor::new(Vec::new());
+    image::RgbaImage::new(4, 4)
+        .write_to(&mut gif, image::ImageFormat::Gif)
+        .unwrap();
+    for (name, file) in [
+        ("JPEG", jpeg()),
+        ("PNG", png()),
+        ("no fix", with_block(jpeg(), no_fix)),
+        ("camera", with_block(jpeg(), plain)),
+        ("empty block", with_block(jpeg(), vec![0; 30])),
+        ("caption", crate::xmp::embed(jpeg(), b"<broken")),
+        ("GIF", gif.into_inner()),
+        (
+            "drawing",
+            b"<svg xmlns='http://www.w3.org/2000/svg'/>".to_vec(),
+        ),
+    ] {
+        let details = read(&file);
+        assert_eq!((details.location, details.unsure), (None, None), "{name}");
+    }
+}
+
+#[test]
+fn a_deleted_caption_does_not_come_back_from_the_camera() {
+    let field = |tag, text: &str| exif::Field {
+        tag,
+        ifd_num: exif::In::PRIMARY,
+        value: exif::Value::Ascii(vec![text.into()]),
+    };
+    let fields = [
+        field(exif::Tag::Make, "prevcam"),
+        field(exif::Tag::ImageDescription, "Name of a student"),
+        field(exif::Tag::DateTimeOriginal, "2024:05:06 07:08:09"),
+    ];
+    let mut writer = exif::experimental::Writer::new();
+    for field in &fields {
+        writer.push_field(field);
+    }
+    let mut block = Cursor::new(Vec::new());
+    writer.write(&mut block, true).unwrap();
+    let block = block.into_inner();
+    for file in [jpeg(), png()] {
+        let file = with_block(file, block.clone());
+        let caption = |file: &[u8]| read(file).description;
+        assert_eq!(caption(&file).as_deref(), Some("Name of a student"));
+        let named = set_description_and_keywords(file.clone(), Some("New"), &[]).unwrap();
+        assert_eq!(caption(&named).as_deref(), Some("New"));
+        let emptied = set_description_and_keywords(named, None, &["lab".into()]).unwrap();
+        let details = read(&emptied);
+        assert_eq!(details.description, None);
+        assert_eq!(details.keywords, ["lab"]);
+        assert_eq!(camera(&details), Some(&Value::Text("prevcam".into())));
+        let dated = |field: &MetaField| field.label == Label::DateTaken;
+        assert!(details.fields.iter().any(dated));
+        assert!(!String::from_utf8_lossy(&emptied).contains("student"));
+        assert_eq!(remove_location(emptied.clone()).unwrap(), emptied);
     }
 }

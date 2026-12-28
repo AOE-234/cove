@@ -4,12 +4,14 @@ use iced::futures::executor::block_on;
 use iced::{Color, Font, Pixels, Point, Rectangle, Size};
 use iced_wgpu::{
     Engine, Renderer,
-    graphics::{Shell, Viewport},
+    graphics::{
+        Shell, Viewport,
+        geometry::{self, Renderer as _},
+    },
     wgpu,
 };
 
-#[test]
-fn text_too_large_for_the_glyph_atlas_leaves_other_text_in_place() {
+fn renderer() -> Renderer {
     let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor {
         backends: wgpu::Backends::METAL,
         ..Default::default()
@@ -25,7 +27,12 @@ fn text_too_large_for_the_glyph_atlas_leaves_other_text_in_place() {
     .unwrap();
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let engine = Engine::new(&adapter, device, queue, format, None, Shell::headless());
-    let mut renderer = Renderer::new(engine, Font::DEFAULT, Pixels(16.));
+    Renderer::new(engine, Font::DEFAULT, Pixels(16.))
+}
+
+#[test]
+fn text_too_large_for_the_glyph_atlas_leaves_other_text_in_place() {
+    let mut renderer = renderer();
     let page = Rectangle::with_size(Size::new(200., 100.));
     let mut draw = |huge: bool| {
         renderer.reset(page);
@@ -61,4 +68,29 @@ fn text_too_large_for_the_glyph_atlas_leaves_other_text_in_place() {
         assert!(draw(true) == expected);
         assert!(draw(false) == expected);
     }
+}
+
+#[test]
+fn canvas_text_too_large_for_the_glyph_atlas_does_not_leave_the_words_before_it() {
+    let mut renderer = renderer();
+    let page = Rectangle::with_size(Size::new(200., 100.));
+    let cache = geometry::Cache::<Renderer>::new();
+    let mut draw = |content: &str, size: f32| {
+        cache.clear();
+        renderer.reset(page);
+        let words = cache.draw(&renderer, page.size(), |frame| {
+            frame.fill_text(geometry::Text {
+                content: content.into(),
+                size: Pixels(size),
+                ..Default::default()
+            });
+        });
+        renderer.draw_geometry(words);
+        let viewport = Viewport::with_physical_size(Size::new(200, 100), 1.);
+        renderer.screenshot(&viewport, Color::WHITE)
+    };
+    let words = draw("Grade 95", 24.);
+    assert!(words.iter().any(|&channel| channel < 100));
+    assert!(draw("W", 6000.).iter().all(|&channel| channel == 255));
+    assert!(draw("Grade 95", 24.) == words);
 }

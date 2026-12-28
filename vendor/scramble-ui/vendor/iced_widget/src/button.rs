@@ -271,6 +271,15 @@ where
             viewport,
         );
 
+        // A release somebody else took ends the press all the same.
+        let was_pressed = matches!(
+            event,
+            Event::Mouse(
+                mouse::Event::ButtonPressed(mouse::Button::Left)
+                    | mouse::Event::ButtonReleased(mouse::Button::Left)
+            )
+        ) && std::mem::take(&mut tree.state.downcast_mut::<State>().is_pressed);
+
         if shell.is_event_captured() {
             return;
         }
@@ -290,20 +299,16 @@ where
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if let Some(on_press) = &self.on_press {
-                    let state = tree.state.downcast_mut::<State>();
+                if let Some(on_press) = &self.on_press
+                    && was_pressed
+                {
+                    let bounds = layout.bounds();
 
-                    if state.is_pressed {
-                        state.is_pressed = false;
-
-                        let bounds = layout.bounds();
-
-                        if cursor.is_over(bounds) {
-                            shell.publish(on_press.clone());
-                        }
-
-                        shell.capture_event();
+                    if cursor.is_over(bounds) {
+                        shell.publish(on_press.clone());
                     }
+
+                    shell.capture_event();
                 }
             }
             _ => {}

@@ -3,6 +3,27 @@
 
 pub use scramble_ui::*;
 
+#[allow(clippy::disallowed_methods, reason = "Cove's standard switch")]
+pub fn toggle<'a, M: 'a>(on: bool) -> iced::widget::Toggler<'a, M> {
+    iced::widget::toggler(on).style(style::switch)
+}
+
+/// A layout built late, once its room is known: names on hover that are off
+/// where it is asked for, as under an open menu, are off in it too.
+pub fn responsive<'a, M: 'a>(
+    build: impl Fn(iced::Size) -> iced::Element<'a, M> + 'a,
+) -> iced::widget::Responsive<'a, M, iced::Theme, iced::Renderer> {
+    let suppressed = component::tooltips_suppressed();
+    iced::widget::responsive(move |size| {
+        component::with_tooltips_suppressed(suppressed, || build(size))
+    })
+}
+
+/// Builds what an open menu holds: the names below it are off, its own stay.
+pub fn in_front<R>(build: impl FnOnce() -> R) -> R {
+    component::with_tooltips_suppressed(false, build)
+}
+
 pub(crate) fn mix(from: f32, to: f32, t: f32) -> f32 {
     from + (to - from) * t
 }
@@ -59,6 +80,33 @@ pub mod component {
     /// cleanly below the 54 pt top bar with generous margins.
     const STACKED_ROOM: f32 = 460.0;
 
+    /// How long a question stands before the answer that leaves something out
+    /// counts, so a key or click meant for the page never gives it.
+    pub const STANDS: std::time::Duration = std::time::Duration::from_millis(700);
+
+    /// Over `base`, whether to `go_on` without what has not arrived. Filled
+    /// is the answer that loses nothing, as when closing a marked photo.
+    pub fn late_question<'a, Message: Clone + 'a>(
+        base: impl Into<Element<'a, Message>>,
+        go_on: String,
+        answer: impl Fn(bool) -> Message,
+    ) -> Element<'a, Message> {
+        dialog(
+            base,
+            None,
+            crate::fl!("arrival-late-title"),
+            crate::fl!("arrival-late-detail"),
+            vec![
+                button::button(button::Kind::Text, go_on)
+                    .on_press(answer(true))
+                    .into(),
+                button::button(button::Kind::Filled, crate::fl!("common-cancel"))
+                    .on_press(answer(false))
+                    .into(),
+            ],
+        )
+    }
+
     /// Over `base`, the question for closing a window whose last save
     /// failed, `supporting` saying what failed: Export a Copy…,
     /// Close Without Saving and Cancel, each on one line. Side by side they
@@ -67,17 +115,19 @@ pub mod component {
     /// title, body and equal full-width pill buttons); in a shorter or
     /// narrower window, Export a Copy… spans the card over Cancel and Close
     /// Without Saving side by side, seated cleanly below Cove's 54 pt top
-    /// bar with real breathing room on all four sides.
+    /// bar with real breathing room on all four sides. Without `export`,
+    /// where a copy would not hold the edits, the other two stay as they are.
     pub fn unsaved_dialog<'a, Message: Clone + 'a>(
         base: impl Into<Element<'a, Message>>,
         supporting: String,
         cancel: Message,
         discard: Message,
-        export: Message,
+        export: impl Into<Option<Message>>,
     ) -> Element<'a, Message> {
         use button::{Kind, Size as ButtonSize};
         use iced::widget::{column, row};
         use iced::{Fill, Padding};
+        let export = export.into();
         let overlay = iced::widget::responsive(move |size| {
             let tall = size.height >= STACKED_ROOM && size.width >= 480.0;
             let top_inset: f32 = if tall { 54.0 + 16.0 } else { 54.0 + 10.0 };
@@ -99,11 +149,9 @@ pub mod component {
                     .on_press(msg)
                     .width(Fill)
             };
-            let export_btn = dialog_btn(
-                Kind::Filled,
-                crate::fl!("pdf-unsaved-export"),
-                export.clone(),
-            );
+            let export_btn = export
+                .clone()
+                .map(|export| dialog_btn(Kind::Filled, crate::fl!("pdf-unsaved-export"), export));
             let discard_btn = dialog_btn(
                 Kind::Tonal,
                 crate::fl!("pdf-unsaved-discard"),
@@ -112,12 +160,15 @@ pub mod component {
             let cancel_btn =
                 dialog_btn(Kind::Outlined, crate::fl!("common-cancel"), cancel.clone());
             let actions: Element<'a, Message> = if tall {
-                column![export_btn, discard_btn, cancel_btn]
+                column(export_btn.map(Element::from))
+                    .push(discard_btn)
+                    .push(cancel_btn)
                     .spacing(8)
                     .width(Fill)
                     .into()
             } else {
-                column![export_btn, row![cancel_btn, discard_btn].spacing(8)]
+                column(export_btn.map(Element::from))
+                    .push(row![cancel_btn, discard_btn].spacing(8))
                     .spacing(8)
                     .width(Fill)
                     .into()

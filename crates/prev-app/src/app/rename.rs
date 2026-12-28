@@ -171,19 +171,13 @@ impl Prev {
                 // if a secondary store fails, showing a passing notice instead.
                 let mut notices = Vec::new();
                 if let Some(store) = prev_store::versions::VersionStore::default_location() {
-                    let pending = pdf.load_version_cleanup(&store, &old_path);
                     if let Err(error) = store.relocate(&old_path, &new_path) {
-                        pdf.note_unrelocated_version_path(old_path.clone());
                         notices.push(prev::fl!(
                             "rename-versions-failed",
                             error = error.to_string()
                         ));
                     }
-                    let recorded = pending.and_then(|()| {
-                        store.set_pending_cleanup(&new_path, pdf.unrelocated_version_paths())?;
-                        store.set_pending_cleanup(&old_path, &[])
-                    });
-                    if let Err(error) = recorded {
+                    if let Err(error) = pdf.load_version_cleanup(&store, &new_path) {
                         notices.push(prev::fl!(
                             "rename-version-cleanup-not-recorded",
                             error = error.to_string()

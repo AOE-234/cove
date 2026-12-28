@@ -61,8 +61,7 @@ fn choose(types: &[&str], fetch: impl Fn(&str) -> Vec<u8>) -> Clip {
 }
 
 pub fn decode(bytes: &[u8], format: ImageFormat) -> Option<Bitmap> {
-    let decoded = prev_image::decode::decode(bytes, format).ok()?;
-    let frame = decoded.frames.into_iter().next()?;
+    let frame = prev_image::decode::first_frame(bytes, format).ok()?;
     Some(Bitmap {
         width: frame.width,
         height: frame.height,
@@ -84,9 +83,10 @@ fn image_file(uris: &str) -> Option<Bitmap> {
     decode(&std::fs::read(&path).ok()?, format)
 }
 
-/// The pixels as a PNG.
-fn png_bytes(bitmap: &Bitmap) -> Result<Vec<u8>, String> {
-    let image = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.pixels.clone())
+/// RGBA pixels as a PNG. A large photo takes seconds, so this belongs on a
+/// worker.
+pub fn png_bytes(width: u32, height: u32, pixels: &[u8]) -> Result<Vec<u8>, String> {
+    let image = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)
         .ok_or_else(|| crate::fl!("app-copy-no-pixels"))?;
     let mut png = Vec::new();
     image
@@ -118,7 +118,7 @@ impl FigureData {
                 pixel[3] = 255;
             }
         }
-        let png = png_bytes(&bitmap)?.into();
+        let png = png_bytes(bitmap.width, bitmap.height, &bitmap.pixels)?.into();
         let expected = usize::try_from(bitmap.width)
             .ok()
             .and_then(|w| {
@@ -155,18 +155,19 @@ impl FigureData {
 }
 
 pub use mac::{
-    can_paste_markup, copy_ask, copy_figure, copy_image, copy_image_file, mark_pages, read,
+    CopiedFiles, CopyTurn, can_paste_markup, copied_files, copy_ask, copy_figure, copy_image,
+    copy_png, mark_pages, read,
 };
 
 #[cfg(test)]
 pub(crate) use mac::pasteboard_turn;
 #[cfg(any(test, feature = "test-support"))]
-pub use mac::test_board;
+pub use mac::{copy_test_files, test_board};
 
 /// The macOS general pasteboard, its types named for `choose`: prev's
 /// page marker, images, a copied file's URL and UTF-8 text.
 mod mac {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
     use objc2::rc::Retained;
     use objc2::runtime::ProtocolObject;
@@ -177,7 +178,7 @@ mod mac {
     use super::{Clip, PAGES_TYPE, TEXT_TYPE, choose, png_bytes};
 
     /// Pasteboard types and the names `choose` knows them by.
-    const TYPES: [(&str, &str); 10] = [
+    const TYPES: [(&str, &str); 11] = [
         ("run.prev.pages", PAGES_TYPE),
         ("public.png", "image/png"),
         ("public.jpeg", "image/jpeg"),
@@ -187,8 +188,11 @@ mod mac {
         ("com.microsoft.bmp", "image/bmp"),
         ("com.compuserve.gif", "image/gif"),
         ("public.file-url", "text/uri-list"),
+        ("com.apple.icns", FILE_ICON),
         ("public.utf8-plain-text", TEXT_TYPE),
     ];
+
+    const FILE_ICON: &str = "a file's icon";
 
     /// The pasteboard to use: the person's general pasteboard in the app,
     /// and a private one in any test build. The app's own interface tests
@@ -313,6 +317,32 @@ mod mac {
         }
     }
 
+    /// Copies files on the test's own pasteboard as Finder does: each by its
+    /// file number, with its name as text and an icon.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn copy_test_files(paths: &[&Path]) {
+        let items: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+                let url = url.fileReferenceURL().unwrap_or(url);
+                let name = path.file_name().unwrap().to_string_lossy();
+                let item = NSPasteboardItem::new();
+                for (kind, text) in [
+                    ("public.file-url", &*url.absoluteString().unwrap()),
+                    ("public.utf8-plain-text", &*NSString::from_str(&name)),
+                    ("com.apple.icns", &*NSString::from_str("icns")),
+                ] {
+                    assert!(item.setString_forType(text, &NSString::from_str(kind)));
+                }
+                ProtocolObject::from_retained(item)
+            })
+            .collect();
+        let board = test_board();
+        board.clearContents();
+        assert!(board.writeObjects(&NSArray::from_retained_slice(&items)));
+    }
+
     fn pasteboard_type(name: &str) -> Option<&'static str> {
         TYPES
             .iter()
@@ -331,20 +361,52 @@ mod mac {
         })
     }
 
-    /// Reads the pasteboard. The general pasteboard may be read from any
-    /// thread.
-    pub fn read() -> Result<Clip, String> {
-        let board = board();
+    /// The types `board` offers, by the names `choose` knows.
+    fn offered(board: &NSPasteboard) -> Vec<&'static str> {
         let offered: Vec<String> = board
             .types()
             .map(|types| types.iter().map(|kind| kind.to_string()).collect())
             .unwrap_or_default();
-        let names: Vec<&str> = TYPES
+        TYPES
             .iter()
             .filter(|(kind, _)| offered.iter().any(|offered| offered == kind))
             .map(|(_, name)| *name)
-            .collect();
-        Ok(choose(&names, |name| {
+            .collect()
+    }
+
+    /// The pasteboard that holds files copied in Finder.
+    #[derive(Debug, Clone)]
+    pub struct CopiedFiles(String);
+
+    /// Whether files are the latest thing copied. A picture that comes with
+    /// its file, as Cove's own Copy Image gives, is a picture; but Finder
+    /// adds the file's icon, which macOS offers as a TIFF as well.
+    pub fn copied_files() -> Option<CopiedFiles> {
+        let board = board();
+        let names = offered(&board);
+        let has = |name| names.contains(&name);
+        let picture = !has(FILE_ICON) && names.iter().any(|name| name.starts_with("image/"));
+        (has("text/uri-list") && !has(PAGES_TYPE) && !picture)
+            .then(|| CopiedFiles(board.name().to_string()))
+    }
+
+    impl CopiedFiles {
+        /// Where the files are now. Away from the UI thread, as `read` is.
+        pub fn paths(&self) -> Vec<PathBuf> {
+            let _turn = prev_store::paths::ISOLATED_FOR_TESTS.then(Turn::take);
+            let board = NSPasteboard::pasteboardWithName(&NSString::from_str(&self.0));
+            crate::dnd_macos::read_file_urls(&board)
+                .iter()
+                .filter_map(|uri| crate::dialog::file_uri_to_path(uri))
+                .collect()
+        }
+    }
+
+    /// Reads the pasteboard. The general pasteboard may be read from any
+    /// thread.
+    pub fn read() -> Result<Clip, String> {
+        let board = board();
+        Ok(choose(&offered(&board), |name| {
             pasteboard_type(name)
                 .and_then(|kind| board.dataForType(&NSString::from_str(kind)))
                 .map(|data| data.to_vec())
@@ -354,11 +416,14 @@ mod mac {
 
     /// Marks pages as the latest thing copied, replacing what the
     /// pasteboard held.
-    pub fn mark_pages() {
+    pub fn mark_pages() -> Result<(), String> {
         let board = board();
         board.clearContents();
         let kind = NSString::from_str(pasteboard_type(PAGES_TYPE).unwrap_or_default());
-        board.setString_forType(&NSString::from_str("pages"), &kind);
+        board
+            .setString_forType(&NSString::from_str("pages"), &kind)
+            .then_some(())
+            .ok_or_else(|| crate::fl!("app-copy-failed"))
     }
 
     pub(super) fn figure_item(
@@ -411,11 +476,10 @@ mod mac {
 
     pub(super) fn image_pasteboard_item(
         path: Option<&Path>,
-        bitmap: &Bitmap,
+        png: &[u8],
     ) -> Result<Retained<NSPasteboardItem>, String> {
-        let png = png_bytes(bitmap)?;
         let item = NSPasteboardItem::new();
-        let data = NSData::with_bytes(&png);
+        let data = NSData::with_bytes(png);
         if !item.setData_forType(&data, &NSString::from_str("public.png")) {
             return Err(crate::fl!("app-copy-failed"));
         }
@@ -432,14 +496,45 @@ mod mac {
 
     /// Copies `bitmap` as a PNG image, replacing what the pasteboard held.
     pub fn copy_image(bitmap: &Bitmap) -> Result<(), String> {
-        copy_image_file(None, bitmap)
+        let png = png_bytes(bitmap.width, bitmap.height, &bitmap.pixels)?;
+        write_item(&board(), image_pasteboard_item(None, &png)?)
     }
 
-    /// Copies `bitmap` as a PNG image and, when `path` exists on disk, also
-    /// includes its `public.file-url` on the same pasteboard item so apps
-    /// expecting pixels paste the PNG while Finder pastes the file itself.
-    pub fn copy_image_file(path: Option<&Path>, bitmap: &Bitmap) -> Result<(), String> {
-        write_item(&board(), image_pasteboard_item(path, bitmap)?)
+    thread_local! {
+        static COPIES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// When a copy that is still being made was asked for. Whatever was
+    /// copied after that, here or in another app, is what Paste should give.
+    #[derive(Debug, Clone, Copy)]
+    pub struct CopyTurn {
+        number: u64,
+        board: isize,
+    }
+
+    impl CopyTurn {
+        pub fn begin() -> Self {
+            COPIES.set(COPIES.get() + 1);
+            Self {
+                number: COPIES.get(),
+                board: board().changeCount(),
+            }
+        }
+
+        fn is_latest(self) -> bool {
+            self.number == COPIES.get() && self.board == board().changeCount()
+        }
+    }
+
+    /// Copies a finished PNG, unless something was copied since `turn` began.
+    /// When `path` exists on disk, the same pasteboard item also has its
+    /// `public.file-url`, so apps expecting pixels paste the PNG while Finder
+    /// pastes the file itself.
+    pub fn copy_png(path: Option<&Path>, png: &[u8], turn: CopyTurn) -> Result<(), String> {
+        if !turn.is_latest() {
+            return Ok(());
+        }
+        write_item(&board(), image_pasteboard_item(path, png)?)
     }
 }
 
@@ -580,12 +675,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.png");
         std::fs::write(&path, png()).unwrap();
-        let bitmap = Bitmap {
-            width: 3,
-            height: 2,
-            pixels: [12, 34, 56, 255].repeat(6),
-        };
-        let item = mac::image_pasteboard_item(Some(&path), &bitmap).unwrap();
+        let item = mac::image_pasteboard_item(Some(&path), &png()).unwrap();
         let types: Vec<String> = item.types().iter().map(|t| t.to_string()).collect();
         assert!(types.iter().any(|t| t == "public.png"), "types: {types:?}");
         assert!(
@@ -598,7 +688,7 @@ mod tests {
             .to_string();
         assert!(url.starts_with("file://") && url.ends_with("photo.png"));
 
-        let pixels_only = mac::image_pasteboard_item(None, &bitmap).unwrap();
+        let pixels_only = mac::image_pasteboard_item(None, &png()).unwrap();
         let only_types: Vec<String> = pixels_only.types().iter().map(|t| t.to_string()).collect();
         assert!(only_types.iter().any(|t| t == "public.png"));
         assert!(!only_types.iter().any(|t| t == "public.file-url"));

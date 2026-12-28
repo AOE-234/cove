@@ -301,6 +301,7 @@ impl Prev {
                     pair.filter(|p| p.docs.contains(&tab.id))
                         .map(|p| p.orientation)
                 };
+                let selects = document.selects_text();
                 let (reading, reference) = if let Some(pdf) = &mut document.pdf {
                     if tab.id == active {
                         pdf.pairing = pairing;
@@ -317,7 +318,14 @@ impl Prev {
                     continue;
                 };
                 reading.comparison = orientation;
-                reading.viewport_hand = (tab.id != active && orientation.is_some()).then_some(hand);
+                // A passive page's scroller takes presses to pan, not to
+                // select text. A pan under way stays one.
+                let pans = hand
+                    || prev_chrome::page_area::pan_command(window.modifiers)
+                    || (reading.viewport_hand.is_some()
+                        && winit::platform::scroll_touch::button_down());
+                let passive = tab.id != active && orientation.is_some();
+                reading.viewport_hand = (passive && (pans || !selects)).then_some(hand);
                 reading.paired = pair.is_some_and(|p| p.docs.contains(&tab.id));
                 if let Some(c) = choosing.filter(|c| c.ticket.owner == tab.id) {
                     reading.linked = c.scroll;
@@ -417,6 +425,20 @@ impl Prev {
         Task::batch([moved, select, open])
     }
 
+    /// Brings the page beside into use, with nothing on it chosen yet.
+    fn use_page(&mut self, id: window::Id, doc: DocId) -> Task<Message> {
+        let select = self.select(id, doc);
+        if let Some(pdf) = self.pdf_mut(doc) {
+            pdf.choose_nothing();
+        } else if let Some(image) = self.images_mut(doc) {
+            image.choose_nothing();
+        }
+        if let Some(window) = self.windows.get(&id) {
+            window.pointed.ignore_held_key();
+        }
+        select
+    }
+
     pub(super) fn pair_action(
         &mut self,
         id: window::Id,
@@ -430,22 +452,13 @@ impl Prev {
         let Some(mut pair) = win.pair() else {
             return Task::none();
         };
-        if win.active_tab().id != active || pair.other(active) != Some(other) {
+        if pair.other(active) != Some(other) {
             return Task::none();
         }
         if let PaneAction::Peer(msg) = action {
-            if matches!(&*msg, pdf_window::Message::ContextMenu { .. }) {
-                if self.window_busy(id) || self.quit_in_progress() {
-                    return Task::none();
-                }
-                let activate = self.select(id, other);
-                return Task::batch([activate, self.on_pdf_context(other, *msg)]);
-            }
-            // The passive canvas receives viewport changes, never a second
-            // keyboard or annotation command stream.
-            if passive_view(&msg) {
-                return self.update_inner(Message::Pdf(other, *msg));
-            }
+            return self.peer_message(id, active, other, *msg);
+        }
+        if win.active_tab().id != active {
             return Task::none();
         }
         if self.window_busy_for_split(id, matches!(action, PaneAction::Swap))
@@ -454,7 +467,7 @@ impl Prev {
             return Task::none();
         }
         match action {
-            PaneAction::Activate => return self.select(id, other),
+            PaneAction::Activate => return self.use_page(id, other),
             PaneAction::Context { at, image } => return self.peer_context(id, other, at, image),
             PaneAction::Done => {
                 let place = self.preserve_view(active);

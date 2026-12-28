@@ -16,6 +16,9 @@ pub enum Error {
     /// A page or operation failed.
     Engine(String),
     PageOutOfRange(usize),
+    /// The document shows some of its pages in two places, so none can be
+    /// added, moved or taken out without changing another.
+    PagesListedTwice,
     /// Pages cannot be inserted from a password protected document.
     PasswordProtected,
     /// Extracting was asked for no pages.
@@ -40,10 +43,10 @@ pub enum Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteStop {
     Repaired,
-    /// A write of it failed, or what it would have written did not open
-    /// as it should. The engine counts a save as made once it has the
-    /// bytes, so a later save would build on bytes the file never got.
+    /// A write failed or would not open. A later one would build on bytes
+    /// the file never got.
     Failed,
+    HalfRedacted,
 }
 
 impl From<mupdf::Error> for Error {
@@ -58,6 +61,9 @@ impl std::fmt::Display for Error {
             Self::Open(message) => write!(formatter, "cannot open document: {message}"),
             Self::Engine(message) => formatter.write_str(message),
             Self::PageOutOfRange(index) => write!(formatter, "page {} does not exist", index + 1),
+            Self::PagesListedTwice => {
+                formatter.write_str("the document lists the same pages twice")
+            }
             Self::PasswordProtected => formatter.write_str(
                 "the document is password protected; open it and copy its pages instead",
             ),
@@ -70,6 +76,7 @@ impl std::fmt::Display for Error {
             Self::WritesStopped(WriteStop::Repaired) => {
                 formatter.write_str("repaired PDF requires a recovery copy")
             }
+            Self::WritesStopped(WriteStop::HalfRedacted) => formatter.write_str("half redacted"),
             Self::WritesStopped(WriteStop::Failed) => {
                 formatter.write_str("an earlier save failed, so the file is not written again")
             }
@@ -95,6 +102,10 @@ pub trait Engine: Send + Sync + 'static {
     fn open_bytes(&self, bytes: &[u8]) -> Result<Box<dyn Document>>;
 }
 
+/// Looks at the bytes that would replace the file after a redaction. Fails if
+/// they still hold what was redacted, or lost anything else.
+pub type RedactionCheck = Box<dyn FnOnce(&[u8]) -> Result<()>>;
+
 /// An open document. Not `Send`: it lives on its document thread.
 pub trait Document {
     fn needs_password(&self) -> bool;
@@ -106,12 +117,13 @@ pub trait Document {
     fn page_count(&self) -> Result<usize>;
     /// Page size in points after the page's own rotation.
     fn page_size(&self, index: usize) -> Result<Size>;
-    /// Every page's size; engines can do this faster than page by page.
     fn page_sizes(&self) -> Result<Vec<Size>> {
         (0..self.page_count()?)
             .map(|index| self.page_size(index))
             .collect()
     }
+    /// Each page's object number and turn.
+    fn page_places(&self) -> Result<Vec<(i32, i32)>>;
     fn page_label(&self, index: usize) -> Option<String>;
     fn title(&self) -> Option<String>;
     /// The document information, as MuPDF reads it: title, author and so
@@ -154,8 +166,13 @@ pub trait Document {
     /// Returns the pages of any widgets sharing the field.
     fn set_field(&mut self, page: usize, id: i32, value: &str) -> Result<Vec<usize>>;
     fn has_changes(&self) -> bool;
+    /// The very bytes the document was read from, while nothing has changed
+    /// since. `None` where the engine cannot tell or give them back.
+    fn unchanged_bytes(&self) -> Option<Vec<u8>> {
+        None
+    }
     /// Whether the engine had to rebuild the file's structure to open it,
-    /// as for a damaged file. Asked of a document just opened.
+    /// as for a damaged file.
     fn was_repaired(&self) -> bool;
     /// The document with its changes, written whole with only what it
     /// still uses, so no earlier copy of a changed or removed value (a
@@ -193,10 +210,14 @@ pub trait Document {
     fn crop_page(&mut self, page: usize, rect: Rect) -> Result<CropBox>;
     /// Gives a page a crop box it had before. Returns the one it replaces.
     fn set_crop_box(&mut self, page: usize, crop: &CropBox) -> Result<CropBox>;
-    /// Applies every redaction mark on every page: text, images and
-    /// drawings under them are removed and the areas filled black. Returns
-    /// how many marks were applied. Cannot be undone.
+    /// Applies every redaction mark: text, images, drawings, marks and form
+    /// values underneath are removed and covered with a solid box. Returns
+    /// the number applied. Cannot be undone.
     fn apply_redactions(&mut self) -> Result<usize>;
+    /// The check for the redactions just applied; taken once.
+    fn redaction_check(&mut self) -> Option<RedactionCheck> {
+        None
+    }
     /// Displays for moving an annotation on screen: the page without it,
     /// and the annotation alone on a transparent page.
     fn lift_annotation(&self, page: usize, id: &str) -> Result<Lifted>;
@@ -266,17 +287,58 @@ pub struct RemovedPage {
     /// The form fields that went with it, in the order they
     /// were taken off the form, to put back where they were.
     pub(crate) fields: Vec<DetachedField>,
-    /// The page's own objects as they were, kept here only: a save leaves
-    /// them out of the file, and undoing the removal after that puts them
-    /// back under their own numbers.
+    /// The page's own objects, kept here only: a save leaves them out of
+    /// the file, and undoing it puts them back under their own numbers.
     pub(crate) kept: KeptObjects,
+    pub(crate) labels: Option<String>,
+    pub(crate) gone: Gone,
+}
+
+/// What a page used when it was deleted, to find what only it used.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Gone {
+    pub(crate) page: i32,
+    /// The fields taken off the form with it, and all under them.
+    pub(crate) fields: Vec<i32>,
+    pub(crate) reached: Vec<i32>,
+    /// Those of `reached` that its content names, such as pictures.
+    pub(crate) named: Vec<i32>,
+    /// The entries its content names that have no number: the name, and the
+    /// entry as text.
+    pub(crate) written: Vec<(Vec<u8>, String)>,
+}
+
+/// A way into an object: to an entry of a dictionary or an array.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Step {
+    Key(Vec<u8>),
+    Index(i32),
+}
+
+/// An entry a save took out of an object that stays, since it led to a deleted
+/// page or held words of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cut {
+    /// The number of the object, 0 for the trailer.
+    pub(crate) holder: i32,
+    pub(crate) path: Vec<Step>,
+    pub(crate) value: String,
+    /// The objects that must be back before the entry is.
+    pub(crate) needs: Vec<i32>,
+    /// If there are any, one of these pages must be back too.
+    pub(crate) pages: Vec<i32>,
 }
 
 /// Objects written out as PDF text with their numbers (and a stream's
 /// bytes as stored), to put back after a save has left them out of the
-/// file: a removed page's, or those a save left out.
+/// file: a removed page's, or those a save left out, with what it
+/// cut from those that stay and the pages deleted before it.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub struct KeptObjects(pub(crate) std::sync::Arc<Vec<KeptObject>>);
+pub struct KeptObjects(
+    pub(crate) std::sync::Arc<Vec<KeptObject>>,
+    pub(crate) std::sync::Arc<Vec<Cut>>,
+    pub(crate) std::sync::Arc<Vec<Gone>>,
+);
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct KeptObject {

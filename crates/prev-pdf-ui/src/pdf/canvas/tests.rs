@@ -1,4 +1,5 @@
 use super::*;
+use crate::pdf::viewer::editing::EditMessage;
 use iced::advanced::widget::operation;
 use iced::widget::{container, scrollable};
 use iced_runtime::user_interface::{Cache, State as UiState, UserInterface};
@@ -373,6 +374,89 @@ fn link_snapshot_force_click_and_middle_click_lookup_behavior() {
     );
 }
 
+fn look_up_key() -> Event {
+    let key = keyboard::Key::Character("d".into());
+    Event::Keyboard(keyboard::Event::KeyPressed {
+        key: key.clone(),
+        modified_key: key,
+        physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyD),
+        location: keyboard::Location::Standard,
+        modifiers: Modifiers::CTRL | Modifiers::LOGO,
+        text: None,
+        repeat: false,
+    })
+}
+
+/// The words looked up with the pointer at `at` over two views of one PDF.
+fn looked_up([first, second]: [&PdfViewer; 2], at: iced::Point) -> Vec<String> {
+    fn view<'a>(viewer: &'a PdfViewer, pointed: &'a Pointed, pane: Pane) -> Element<'a, TestMsg> {
+        scrollable(PageCanvas::new(viewer, TestMsg::Pdf, true).beside(pointed, pane))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+    let pointed = Pointed::default();
+    let panes = crate::ui::reading::split::panes(
+        [
+            view(first, &pointed, Pane::First),
+            view(second, &pointed, Pane::Second),
+        ],
+        prev_store::settings::SplitOrientation::Vertical,
+        0.5,
+        0,
+        None,
+        &pointed,
+        |_| TestMsg::Context(0., 0.),
+    );
+    let mut renderer = test_renderer();
+    let size = Size::new(1400., 600.);
+    let mut ui = UserInterface::build(panes, size, Cache::default(), &mut renderer);
+    let _ = crate::lookup_macos::take_recorded();
+    let _ = ui.update(
+        &[
+            Event::Mouse(mouse::Event::CursorMoved { position: at }),
+            look_up_key(),
+        ],
+        Cursor::Available(at),
+        &mut renderer,
+        &mut iced::advanced::clipboard::Null,
+        &mut Vec::new(),
+    );
+    let words = crate::lookup_macos::take_recorded();
+    words.into_iter().map(|(word, ..)| word).collect()
+}
+
+#[test]
+fn look_up_in_two_views_shows_only_the_word_pointed_at() {
+    let (_first, mut first) = two_page_pdf_with_word();
+    let (_second, mut second) = two_page_pdf_with_word();
+    for viewer in [&mut first, &mut second] {
+        viewer.texts.insert(0, viewer.texts[&1].clone());
+    }
+    let place = |x| first.layout.to_document(0, Point::new(x, 127.)).unwrap();
+    let (chosen, other, blank) = (place(110.), place(212.), place(400.));
+
+    first.select_word_at(chosen.0, chosen.1).unwrap();
+    let right = |(x, y): (f32, f32)| iced::Point::new(700. + x, y);
+    assert_eq!(looked_up([&first, &second], right(other)), ["regulates"]);
+    assert!(looked_up([&first, &second], right(blank)).is_empty());
+    let left = |(x, y): (f32, f32)| iced::Point::new(x, y);
+    assert_eq!(looked_up([&first, &second], left(blank)), ["Aldosterone"]);
+
+    first.replace_selection(None);
+    second.select_word_at(chosen.0, chosen.1).unwrap();
+    assert_eq!(looked_up([&first, &second], left(other)), ["regulates"]);
+
+    // While a text box is typed in, the key is not for the page under it.
+    let _ = first.update(PdfMessage::Editing(EditMessage::CreateContextText {
+        page: 0,
+        point: Point::new(100., 300.),
+        note: false,
+    }));
+    assert!(first.edit.text.is_some());
+    assert!(looked_up([&first, &second], left(other)).is_empty());
+}
+
 #[test]
 fn middle_click_press_position_peek_ctrl_cmd_d_and_rotated_word_anchors() {
     let (_d1, mut viewer) = two_page_pdf_with_word();
@@ -495,15 +579,7 @@ fn middle_click_press_position_peek_ctrl_cmd_d_and_rotated_word_anchors() {
         &[
             Event::Mouse(mouse::Event::CursorMoved { position: win_pt }),
             Event::Keyboard(keyboard::Event::ModifiersChanged(ctrl_cmd)),
-            Event::Keyboard(keyboard::Event::KeyPressed {
-                key: keyboard::Key::Character("d".into()),
-                modified_key: keyboard::Key::Character("d".into()),
-                physical_key: keyboard::key::Physical::Code(keyboard::key::Code::KeyD),
-                location: keyboard::Location::Standard,
-                modifiers: ctrl_cmd,
-                text: None,
-                repeat: false,
-            }),
+            look_up_key(),
         ],
     );
     assert!(
@@ -684,53 +760,42 @@ fn eraser_redraw_coalescing_scroll_cooldown_and_unfocused_guard() {
 
     // 3. unfocused canvas ignores Force Click and Middle Click.
     {
-        let (_d2, viewer) = two_page_pdf_with_word();
-        let mut input = canvas_input(&viewer, Cache::new());
-        let over = iced::Point::new(140.0, 140.0);
-        let _ = input(
-            over,
-            &[
-                Event::Mouse(mouse::Event::CursorMoved { position: over }),
-                Event::Window(window::Event::Unfocused),
-            ],
-        );
-        let _ = crate::lookup_macos::take_recorded();
+        let (_dir, mut viewer) = two_page_pdf_with_word();
+        viewer.texts.insert(0, viewer.texts[&1].clone());
+        let (x, y) = viewer
+            .layout
+            .to_document(0, Point::new(110., 127.))
+            .unwrap();
+        let over = iced::Point::new(x, y);
         let force = mouse::Button::Other(winit::platform::force_click::BUTTON);
-        let (_, msgs) = input(
-            over,
-            &[
-                Event::Mouse(mouse::Event::ButtonPressed(force)),
-                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Middle)),
-            ],
-        );
-        assert!(
-            crate::lookup_macos::take_recorded().is_empty()
-                && !msgs.iter().any(|m| matches!(m, PdfMessage::Peek { .. }))
-        );
+        for button in [force, mouse::Button::Middle] {
+            let mut input = canvas_input(&viewer, Cache::new());
+            let _ = crate::lookup_macos::take_recorded();
+            input(
+                over,
+                &[
+                    Event::Mouse(mouse::Event::CursorMoved { position: over }),
+                    Event::Mouse(mouse::Event::ButtonPressed(button)),
+                ],
+            );
+            let calls = crate::lookup_macos::take_recorded();
+            assert_eq!(calls.len(), 1, "{button:?}");
+            assert_eq!(calls[0].0, "Aldosterone");
+            let (_, msgs) = input(
+                over,
+                &[
+                    Event::Mouse(mouse::Event::ButtonReleased(button)),
+                    Event::Window(window::Event::Unfocused),
+                    Event::Mouse(mouse::Event::ButtonPressed(button)),
+                ],
+            );
+            assert!(
+                crate::lookup_macos::take_recorded().is_empty()
+                    && !msgs.iter().any(|m| matches!(m, PdfMessage::Peek { .. }))
+            );
+        }
     }
 }
 
-#[test]
-fn focus_loss_releases_command_hand() {
-    let (_dir, viewer) = two_page_pdf_with_word();
-    let mut input = canvas_input(&viewer, Cache::new());
-    let at = iced::Point::new(140., 140.);
-    let interaction = |state| match state {
-        UiState::Updated {
-            mouse_interaction, ..
-        } => mouse_interaction,
-        _ => panic!("no cursor"),
-    };
-    let normal = interaction(input(at, &[]).0);
-    let held = Event::Keyboard(keyboard::Event::ModifiersChanged(keyboard::Modifiers::LOGO));
-    assert_eq!(interaction(input(at, &[held]).0), mouse::Interaction::Grab);
-    let (returned, _) = input(
-        at,
-        &[
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
-            Event::Window(window::Event::Unfocused),
-            Event::Window(window::Event::Focused),
-        ],
-    );
-    assert_eq!(interaction(returned), normal);
-}
+#[path = "focus_tests.rs"]
+mod focus_tests;

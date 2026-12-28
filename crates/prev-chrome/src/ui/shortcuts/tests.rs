@@ -202,3 +202,20 @@ fn redo_supports_both_shift_z_and_y() {
     );
     assert_eq!(lookup(&Key::Character("y".into()), cmd), Some(Action::Redo));
 }
+
+#[test]
+fn the_list_calls_the_markup_tools_and_crop_what_their_buttons_do() {
+    for (tool, name) in [
+        (ToolKey::Pen, crate::fl!("reading-pen")),
+        (ToolKey::Text, crate::fl!("reading-text")),
+        (ToolKey::Note, crate::fl!("markup-tool-note")),
+        (ToolKey::Signature, crate::fl!("markup-tool-sign")),
+        (ToolKey::Redact, crate::fl!("markup-tool-redact")),
+        (ToolKey::Area, crate::fl!("markup-tool-area")),
+    ] {
+        assert_eq!(title(Action::Tool(tool)), name);
+    }
+    for name in [crate::fl!("menu-crop"), crate::fl!("reading-crop")] {
+        assert_eq!(title(Action::Crop), name);
+    }
+}

@@ -901,22 +901,22 @@ static const char *find_meta_encoding(char *s)
 	while (meta && !table)
 	{
 		end = strchr(meta, '>');
-		if (end)
+		if (!end)
+			break;
+		*end = 0;
+		if (fast_strcasestr(meta, "http-equiv") && fast_strcasestr(meta, "content-type"))
 		{
-			*end = 0;
-			if (fast_strcasestr(meta, "http-equiv") && fast_strcasestr(meta, "content-type"))
+			charset = fast_strcasestr(meta, "charset=");
+			if (charset)
 			{
-				charset = fast_strcasestr(meta, "charset=");
-				if (charset)
-				{
-					enc = match_encoding_name(charset + 8);
-					if (enc)
-						table = enc;
-				}
+				enc = match_encoding_name(charset + 8);
+				if (enc)
+					table = enc;
 			}
-			*end = '>';
 		}
-		meta = fast_strcasestr(meta + 5, "<meta");
+		*end = '>';
+		/* Cove: all up to end was searched, any other <meta in it too. */
+		meta = fast_strcasestr(end + 1, "<meta");
 	}
 
 	return table;
@@ -1139,14 +1139,48 @@ fz_parse_xml(fz_context *ctx, fz_buffer *buf, int preserve_white)
 	pool used for Gumbo's parse tree all at once.
 */
 
+/* Cove: some of the parser's steps cost the text times how deep it nests, and it
+ * copies open tags into every block. Bold words, lists and tables need a few KB. */
+#define HTML5_MOST_TEXT (1 << 20)
+#define HTML5_MOST_MEMORY (128 << 20)
+/* Laying out takes 2.7 KB of stack for each level, and the main thread, which
+ * draws what is printed, has 8 MB. */
+#define HTML5_MOST_LEVELS 512
+
 struct mem_gumbo {
 	fz_context *ctx;
 	fz_pool *pool;
+	size_t left;
 };
+
+/* The length without the pictures that stand in its tags. */
+static size_t html5_text_length(const char *s)
+{
+	size_t n = 0;
+	int in_tag = 0;
+
+	for (; *s; ++s, ++n)
+	{
+		if (*s == '<')
+			in_tag = isname(s[1]);
+		else if (*s == '>')
+			in_tag = 0;
+		else if (in_tag && (*s == '"' || *s == '\'') && !strncmp(s + 1, "data:image/", 11))
+		{
+			s = strchr(s + 1, *s);
+			if (!s)
+				break;
+		}
+	}
+	return n;
+}
 
 static void *alloc_gumbo(void *ctx, size_t size)
 {
 	struct mem_gumbo *mem = ctx;
+	if (size > mem->left)
+		fz_throw(mem->ctx, FZ_ERROR_LIMIT, "styled text needs too much memory");
+	mem->left -= size;
 	return fz_pool_alloc(mem->ctx, mem->pool, size);
 }
 
@@ -1163,6 +1197,8 @@ static void xml_from_gumbo(fz_context *ctx, struct parser *parser, GumboNode *no
 	switch (node->type)
 	{
 	case GUMBO_NODE_ELEMENT:
+		if (parser->depth >= HTML5_MOST_LEVELS)
+			break;
 		if (node->v.element.tag != GUMBO_TAG_UNKNOWN)
 		{
 			tag = gumbo_normalized_tagname(node->v.element.tag);
@@ -1183,7 +1219,8 @@ static void xml_from_gumbo(fz_context *ctx, struct parser *parser, GumboNode *no
 		{
 			GumboAttribute *att = node->v.element.attributes.data[i];
 			xml_emit_att_name(ctx, parser, att->name, att->name+strlen(att->name));
-			xml_emit_att_value(ctx, parser, att->value, att->value+strlen(att->value));
+			/* Cove: Gumbo has decoded the entities, here and in text. */
+			parser->head->u.node.u.d.atts->value = fz_pool_strdup(ctx, parser->pool, att->value);
 		}
 		for (i = 0; i < node->v.element.children.length; ++i)
 		{
@@ -1196,7 +1233,7 @@ static void xml_from_gumbo(fz_context *ctx, struct parser *parser, GumboNode *no
 	case GUMBO_NODE_TEXT:
 	case GUMBO_NODE_CDATA:
 	case GUMBO_NODE_WHITESPACE:
-		xml_emit_text(ctx, parser, node->v.text.text, node->v.text.text+strlen(node->v.text.text));
+		xml_emit_cdata(ctx, parser, node->v.text.text, node->v.text.text+strlen(node->v.text.text));
 		break;
 
 	case GUMBO_NODE_DOCUMENT:
@@ -1218,13 +1255,12 @@ fz_parse_xml_from_html5(fz_context *ctx, fz_buffer *buf)
 	int dofree = 0;
 	unsigned char *s;
 	size_t n;
-	GumboOutput *soup = NULL;
+	GumboOutput *soup;
 	GumboOptions opts;
 	struct mem_gumbo mem;
 	static unsigned char empty_string[] = "";
 
 	fz_var(mem.pool);
-	fz_var(soup);
 	fz_var(dofree);
 	fz_var(p);
 
@@ -1242,6 +1278,7 @@ fz_parse_xml_from_html5(fz_context *ctx, fz_buffer *buf)
 
 	mem.ctx = ctx;
 	mem.pool = NULL;
+	mem.left = HTML5_MOST_MEMORY;
 
 	memset(&root, 0, sizeof(root));
 	parser.pool = fz_new_pool(ctx);
@@ -1255,6 +1292,8 @@ fz_parse_xml_from_html5(fz_context *ctx, fz_buffer *buf)
 	fz_try(ctx)
 	{
 		p = convert_to_utf8(ctx, s, n, &dofree);
+		if (html5_text_length(p) > HTML5_MOST_TEXT)
+			fz_throw(ctx, FZ_ERROR_LIMIT, "styled text too long");
 
 		mem.pool = fz_new_pool(ctx);
 		memset(&opts, 0, sizeof opts);
@@ -1263,7 +1302,7 @@ fz_parse_xml_from_html5(fz_context *ctx, fz_buffer *buf)
 		opts.userdata = &mem;
 		opts.tab_stop = 8;
 		opts.stop_on_first_error = 0;
-		opts.max_errors = -1;
+		opts.max_errors = 0; /* Cove: each one kept a copy of all open tags. */
 		opts.fragment_context = GUMBO_TAG_LAST;
 		opts.fragment_namespace = GUMBO_NAMESPACE_HTML;
 
@@ -1285,8 +1324,6 @@ fz_parse_xml_from_html5(fz_context *ctx, fz_buffer *buf)
 	}
 	fz_always(ctx)
 	{
-		if (soup)
-			gumbo_destroy_output(&opts, soup);
 		fz_drop_pool(ctx, mem.pool);
 		if (dofree)
 			fz_free(ctx, p);

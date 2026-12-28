@@ -7,6 +7,7 @@ pub(super) struct State {
     pub(super) pages: glide::Pages,
     pub(super) ink: std::cell::RefCell<Option<ink::InkCache>>,
     pub(super) last_ink: Option<(f32, f32)>,
+    pub(super) raising_tap: Option<(f32, f32)>,
     pub(super) pressed: bool,
     /// Where the press under way was last dragged, for a release that comes
     /// without a place once the pointer has left the window.

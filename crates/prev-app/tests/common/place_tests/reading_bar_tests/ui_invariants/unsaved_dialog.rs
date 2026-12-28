@@ -117,6 +117,31 @@ fn ui_invariant_unsaved_dialog_buttons_each_fit_one_line_evenly_at_every_size() 
     }
 }
 
+#[test]
+fn ui_invariant_a_description_that_cannot_be_saved_offers_no_export() {
+    use image_window::Message as I;
+    ui::motion::set_reduced(true);
+    for (width, height) in [(1000., 800.), (600., 459.)] {
+        let mut app = photo_app(width);
+        app.frame(TITLE_BAR, Size::new(width, height), false);
+        for (writable, typed) in [(true, Some("Late")), (false, None)] {
+            app.send_image(I::InspectorLoaded(0, Default::default(), writable, vec![]));
+            if let Some(typed) = typed {
+                app.send_image(I::DescriptionChanged(typed.into()));
+            }
+        }
+        let doc = app.doc();
+        app.prev.images_mut(doc).unwrap().ask_unsaved();
+        app.settle(vec![]);
+        assert!(label_bounds(&mut app, "Export a Copy…").is_none());
+        for label in ["Close Without Saving", "Cancel"] {
+            let button = label_bounds(&mut app, label).unwrap();
+            assert!(button.x > 12. && button.x + button.width < width - 12.);
+            assert!(button.y > 62. && button.y + button.height < height - 8.);
+        }
+    }
+}
+
 /// Choosing Export a Copy… from the save-failure dialog opens
 /// Export options, which at Cove's minimum 420×320 window used to place its
 /// "Export" title under the macOS traffic lights and squash the "Export…"

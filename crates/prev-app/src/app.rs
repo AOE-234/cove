@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use iced::keyboard::{self, Key, Modifiers};
-use iced::widget::{container, space, stack, text, toggler};
+use iced::widget::{container, space, stack, text};
 use iced::window::{self, settings::PlatformSpecific};
 use iced::{Center, Color, Element, Event, Fill, Size, Subscription, Task, Theme, event};
 use prev::default_app;
@@ -15,7 +15,7 @@ use prev::filetype::{self, FileKind};
 use prev::image::window::{self as image_window, ImageWindow, Source};
 use prev::markdown::{self, MarkdownWindow};
 use prev::pdf::window::{self as pdf_window, Effect, PdfWindow};
-use prev::saving::SaveState;
+use prev::saving::{SaveState, pdf_file_identity};
 use prev::shortcuts::{self, Action};
 use prev::ui::button::{self, Kind as ButtonKind};
 use prev::ui::component::Backdrop;
@@ -58,6 +58,8 @@ mod dispatch;
 mod documents;
 mod folder;
 mod menu_state;
+mod own_fields;
+mod paste_files;
 mod preferences;
 mod recents;
 mod rename;
@@ -79,6 +81,7 @@ use state::KeyboardLayer;
 use state::WindowMenuTarget;
 pub use state::{CloseWait, Content, Document, Kind, Message, Scope, Tab, Window};
 pub use state::{WindowMenu, WindowPick};
+use surface_drag::DropPlace;
 
 // Iced's render-result filter runs before update, without access to Prev.
 // Only a document drawn in a live window can scope a paced redraw.
@@ -114,16 +117,6 @@ fn start_list_key(key: &Key, modifiers: Modifiers) -> bool {
             Key::Character(character) => character.eq_ignore_ascii_case("a"),
             _ => false,
         }
-}
-
-fn pdf_file_identity(stamp: prev_pdf::worker::FileStamp) -> prev_store::atomic::FileIdentity {
-    prev_store::atomic::FileIdentity {
-        len: stamp.len,
-        dev: stamp.dev,
-        ino: stamp.ino,
-        mtime_sec: stamp.mtime_sec,
-        mtime_nsec: stamp.mtime_nsec,
-    }
 }
 
 /// The tab in `windows` showing the file at `path`, if any:
@@ -231,6 +224,8 @@ pub struct Prev {
     pub pending_pdf_views: Vec<(DocId, window::Id, PathBuf)>,
     has_linked_views: bool,
     open_batch_id: u64,
+    /// Files found while Cove was leaving: shown if it stays after all.
+    held_probes: Vec<(u64, Vec<tab_open::Probed>, bool)>,
     /// How far tabs moved into a window that has yet to open were
     /// scrolled, put back once it has.
     pub carried: BTreeMap<DocId, tab_move::Carry>,
@@ -273,9 +268,6 @@ pub struct Prev {
     /// window's sidebar: among a document's pages, or with an image
     /// window's images.
     pub control: bool,
-    /// The modifier keys held, for ⌘-click and ⇧-click on the Start
-    /// screen's files.
-    modifiers: Modifiers,
     pub windows: BTreeMap<window::Id, Window>,
     next_doc: u64,
     /// The recent files the start window lists, newest first.
@@ -326,6 +318,8 @@ pub struct Prev {
     /// The assistant's models, as the file the apps share has them.
     assistant_models: Vec<assistant::AssistantModel>,
     models_path: Option<PathBuf>,
+    /// The models' file as it was when it was last read.
+    models_stamp: Option<ui::assistant::Stamp>,
     /// macOS's accent color, when it has one.
     pub system_accent: Option<Color>,
     system_mode: iced::theme::Mode,
@@ -513,8 +507,10 @@ fn shown_path(path: &std::path::Path) -> String {
         .into_owned()
 }
 
-/// Ends the app.
+/// Ends the app, once all is saved.
 fn quit<T>() -> Task<T> {
+    #[cfg(not(headless))]
+    prev::pdf::ocr::finish_before_exit();
     iced::exit()
 }
 

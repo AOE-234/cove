@@ -284,10 +284,12 @@ impl Prev {
             OpenFrom::Strip(id) | OpenFrom::NewTab(id) => Some(id),
             _ => None,
         };
-        if self.quit_in_progress() || paths.is_empty() {
+        if paths.is_empty() {
             return Task::none();
         }
-        self.session.cancel_launch();
+        if !self.quit_in_progress() {
+            self.session.cancel_launch();
+        }
         let prefer_tabs = match several {
             Some(how) => how == settings::OpenSeveral::Tabs,
             None => match from {
@@ -360,12 +362,13 @@ impl Prev {
         ready: Vec<Probed>,
         done: bool,
     ) -> Task<Message> {
+        if self.quit_in_progress() || !self.held_probes.is_empty() {
+            self.held_probes.push((id, ready, done));
+            return Task::none();
+        }
         let Some(mut batch) = self.open_batches.remove(&id) else {
             return Task::none();
         };
-        if self.quit_in_progress() {
-            return Task::none();
-        }
         let opened = self.open_probed(&mut batch, ready);
         let discover = if done
             && batch.requested_count == 1
@@ -380,6 +383,19 @@ impl Prev {
             self.open_batches.insert(id, batch);
         }
         Task::batch([opened, discover, self.exit_if_done()])
+    }
+
+    /// Cove stays open after all: shows what was asked for meanwhile.
+    pub(super) fn open_held_probes(&mut self) -> Task<Message> {
+        if self.held_probes.is_empty() || self.quit_wanted() {
+            return Task::none();
+        }
+        self.session.cancel_launch();
+        let held = std::mem::take(&mut self.held_probes);
+        Task::batch(
+            held.into_iter()
+                .map(|(id, ready, done)| self.opened_probes(id, ready, done)),
+        )
     }
 
     fn open_probed(&mut self, batch: &mut Batch, ready: Vec<Probed>) -> Task<Message> {
@@ -733,12 +749,19 @@ impl Prev {
         }
         self.next_frame = None;
         if first.is_some() && !batch.closed_start {
-            if let Some(id) = batch.start {
+            let start = batch.start;
+            if start.is_some() || matches!(batch.from, OpenFrom::External) && opened_window {
                 batch.closed_start = true;
-                tasks.push(window::close(id));
-            } else if matches!(batch.from, OpenFrom::External) && opened_window {
-                batch.closed_start = true;
-                tasks.extend(self.start_windows().into_iter().map(window::close));
+                // While the file was read, a tab may have been dropped on
+                // Start, or a list of files to combine begun over it.
+                let combining = self.combine_dialog.as_ref().and_then(|d| d.window);
+                tasks.extend(
+                    self.start_windows()
+                        .into_iter()
+                        .filter(|&id| start.is_none_or(|start| start == id))
+                        .filter(|&id| combining != Some(id))
+                        .map(window::close),
+                );
             }
         }
         batch.first_doc = batch.first_doc.or(first.map(|(doc, _)| doc));

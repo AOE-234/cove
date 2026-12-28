@@ -1,7 +1,8 @@
 //! The assistant's models, shared by the Scramble Tools apps: set up in
-//! one, they are there in the others, and a change one makes reaches the
-//! others while they run. Each model's API key is in the system keychain
-//! under [`keychain_service`], the same for every app.
+//! one, they are there in the others. An app that runs finds a change made
+//! elsewhere by comparing [`stamp`] when one of its windows comes to the
+//! front. Each model's API key is in the system keychain under
+//! [`keychain_service`], the same for every app.
 //!
 //! The file is `scramble/assistant.toml` in `~/Library/Application Support`.
 //! Development builds use `assistant-dev.toml` beside it, so they never
@@ -9,18 +10,18 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
-
-/// How often [`changes`] looks at the file.
-const POLL: Duration = Duration::from_secs(1);
 
 const HEADER: &str = "\
 # The assistant's models, shared by the Scramble Tools apps, such as plaa
 # and prev. Their API keys are in the system keychain, not here.
 
 ";
+
+/// The time of the file's last change, and its size.
+pub type Stamp = (SystemTime, u64);
 
 /// A model the assistant can use.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -170,41 +171,8 @@ pub fn unused_id(models: &[Model], base: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The models each time `path` changes, for `Subscription::run_with`;
-/// an error where it cannot be read.
-pub fn changes(path: PathBuf) -> impl iced::futures::Stream<Item = Result<Vec<Model>, String>> {
-    let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
-    watch(path, sender);
-    receiver
-}
-
-fn watch(
-    path: PathBuf,
-    mut sender: iced::futures::channel::mpsc::Sender<Result<Vec<Model>, String>>,
-) -> std::thread::JoinHandle<()> {
-    let mut last = stamp(&path);
-    std::thread::Builder::new()
-        .name("assistant models".into())
-        .spawn(move || {
-            while !sender.is_closed() {
-                std::thread::sleep(POLL);
-                let now = stamp(&path);
-                if now == last {
-                    continue;
-                }
-                match sender.try_send(load(&path)) {
-                    Ok(()) => last = now,
-                    Err(error) if error.is_disconnected() => return,
-                    // Full: sent again next time.
-                    Err(_) => {}
-                }
-            }
-        })
-        .expect("start the assistant models thread")
-}
-
 /// When the file last changed, and its size; `None` while there is none.
-fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+pub fn stamp(path: &Path) -> Option<Stamp> {
     let metadata = std::fs::metadata(path).ok()?;
     Some((metadata.modified().ok()?, metadata.len()))
 }
@@ -212,20 +180,6 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unchanged_file_watcher_stops_when_unsubscribed() {
-        let dir = tempfile::tempdir().unwrap();
-        let (sender, receiver) = iced::futures::channel::mpsc::channel(1);
-        drop(receiver);
-        let watcher = watch(dir.path().join("assistant.toml"), sender);
-        let deadline = std::time::Instant::now() + POLL * 2;
-        while !watcher.is_finished() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(watcher.is_finished());
-        watcher.join().unwrap();
-    }
 
     fn model(id: &str, model: &str) -> Model {
         Model {
@@ -312,13 +266,17 @@ mod tests {
     }
 
     #[test]
-    fn changes_are_heard() {
-        use iced::futures::StreamExt;
+    fn a_change_by_another_app_shows_in_the_stamp() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("assistant.toml");
-        let mut heard = Box::pin(changes(path.clone()));
+        let none = stamp(&path);
+        assert!(none.is_none());
         change(&path, |models| models.push(model("ollama-a", "a"))).unwrap();
-        let models = iced::futures::executor::block_on(heard.next()).unwrap();
-        assert_eq!(models.unwrap()[0].id, "ollama-a");
+        let first = stamp(&path);
+        assert!(first.is_some());
+        assert_eq!(load(&path).unwrap().len(), 1);
+        assert_eq!(stamp(&path), first);
+        change(&path, |models| models.push(model("ollama-b", "b"))).unwrap();
+        assert_ne!(stamp(&path), first);
     }
 }

@@ -214,23 +214,28 @@ fn move_exclusive(
     let Some(parent) = old_path.parent() else {
         return Err(RenameMove::Refused(crate::fl!("rename-failed")));
     };
-    let mut temp_c = None;
+    let mut moved = None;
     for _ in 0..64 {
+        // Finder hides a name that starts with a dot. If the Mac stops between
+        // the two moves, this is the name the reader has to find.
         let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".prev-rename-{}-{seq}.tmp", std::process::id()));
-        let Some(candidate_c) = path_cstring(&candidate) else {
+        let mut temp = parent.join(format!("Recovered file {}-{seq}", std::process::id()));
+        if let Some(extension) = old_path.extension() {
+            temp.add_extension(extension);
+        }
+        let Some(temp_c) = path_cstring(&temp) else {
             return Err(RenameMove::Refused(crate::fl!("rename-failed")));
         };
-        match rename_excl(old_c, &candidate_c) {
+        match rename_excl(old_c, &temp_c) {
             Ok(()) => {
-                temp_c = Some(candidate_c);
+                moved = Some((temp, temp_c));
                 break;
             }
             Err(libc::EEXIST) => continue,
             Err(err) => return Err(RenameMove::Refused(map_move_errno(err, old_flags))),
         }
     }
-    let Some(temp_c) = temp_c else {
+    let Some((temp, temp_c)) = moved else {
         return Err(RenameMove::Refused(crate::fl!("rename-failed")));
     };
 
@@ -249,21 +254,7 @@ fn move_exclusive(
             return Err(RenameMove::Refused(map_move_errno(err, old_flags)));
         }
         if intact() {
-            // Finder hides a name that starts with a dot, and this is the file
-            // the reader is told to look for.
-            let temp = Path::new(std::ffi::OsStr::from_bytes(temp_c.as_bytes()));
-            let stem = temp.file_stem().unwrap_or_default().to_string_lossy();
-            let mut shown = parent.join(stem.replacen(".prev-rename-", "Recovered file ", 1));
-            if let Some(extension) = old_path.extension() {
-                shown.add_extension(extension);
-            }
-            let moved =
-                path_cstring(&shown).is_some_and(|shown_c| rename_excl(&temp_c, &shown_c).is_ok());
-            return Err(RenameMove::Recovery(if moved {
-                shown
-            } else {
-                temp.to_owned()
-            }));
+            return Err(RenameMove::Recovery(temp));
         }
     }
     Err(RenameMove::Stopped(crate::fl!("rename-unsafe")))

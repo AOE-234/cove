@@ -20,16 +20,9 @@ pub(super) fn prepare(source: &str) -> Cow<'_, str> {
     if !source.contains('$') || !source.contains('^') {
         return Cow::Borrowed(source);
     }
-    use pulldown_cmark::{Event, Options, Parser};
-    let options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
-        | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS
-        | Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_MATH;
     let mut edits = Vec::new();
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
-        let Event::InlineMath(_) = event else {
+    for (event, range) in super::format::read(source) {
+        let pulldown_cmark::Event::InlineMath(_) = event else {
             continue;
         };
         let Some(inner) = source

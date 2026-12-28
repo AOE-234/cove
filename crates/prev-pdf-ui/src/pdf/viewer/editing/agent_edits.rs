@@ -8,7 +8,7 @@ impl PdfViewer {
         subject: String,
         contents: String,
         width: f32,
-        at: Option<(f32, f32)>,
+        at: Option<Point>,
     ) -> Task<PdfMessage> {
         let size = self.info.page_sizes[page];
         let ratio = image.height as f32 / image.width.max(1) as f32;
@@ -52,7 +52,6 @@ impl PdfViewer {
                 | EditMessage::PasteImage(..)
                 | EditMessage::PasteText(..)
                 | EditMessage::PasteOnPage { .. }
-                | EditMessage::LoupeRendered(_)
         );
         if names_a_page && self.marks_wait() {
             return Task::none();
@@ -118,7 +117,7 @@ impl PdfViewer {
                         _ => None,
                     };
                     if let Some(setting) = setting {
-                        return self.set_tool_setting(setting, false);
+                        return self.set_tool_setting(setting, false, false);
                     }
                 }
                 if change.is_text() {
@@ -128,7 +127,16 @@ impl PdfViewer {
                 }
                 self.restyle_selected(change)
             }
-            EditMessage::ToolSetting(setting, activate) => self.set_tool_setting(setting, activate),
+            EditMessage::ToolSetting(setting, activate) => {
+                self.set_tool_setting(setting, activate, false)
+            }
+            EditMessage::PreviewToolSetting(setting, activate) => {
+                self.set_tool_setting(setting, activate, true)
+            }
+            EditMessage::ApplyPreview => match self.edit.previewed.take() {
+                Some(setting) => self.set_tool_setting(setting, false, false),
+                None => Task::none(),
+            },
             EditMessage::Delete => {
                 if self.edit.text.as_ref().is_some_and(|edit| edit.fresh) {
                     self.edit.text = None;
@@ -312,8 +320,8 @@ impl PdfViewer {
                 let page = self.current.min(self.page_count().saturating_sub(1));
                 self.place_stamp(page, image, subject, String::new(), SIGNATURE_WIDTH, None)
             }
-            EditMessage::PasteImage(image, at) => self.paste_image(image, at, None),
-            EditMessage::PasteText(text, at) => self.paste_text(text, at, None),
+            EditMessage::PasteImage(image, at) => self.paste_image(image, at),
+            EditMessage::PasteText(text, at) => self.paste_text(text, at),
             EditMessage::CreateContextText { page, point, note } => {
                 self.open_context_text(page, point, note);
                 Task::none()
@@ -324,24 +332,27 @@ impl PdfViewer {
                 }
                 match *clip {
                     crate::paste::Clip::Image(image) => {
-                        self.paste_image(Arc::new(image), None, Some((page, point)))
+                        self.paste_image(Arc::new(image), Some((page, point)))
                     }
-                    crate::paste::Clip::Text(text) => {
-                        self.paste_text(text, None, Some((page, point)))
-                    }
+                    crate::paste::Clip::Text(text) => self.paste_text(text, Some((page, point))),
                     _ => Task::none(),
                 }
             }
-            EditMessage::LoupeRendered(render) => {
+            EditMessage::LoupeRendered(mut render) => {
+                let Some(image) = (render.image.take()).filter(|_| !self.page_change_pending())
+                else {
+                    self.loupe_missed(*render);
+                    return Task::none();
+                };
+                if !self.loupe_due(&render) {
+                    return Task::none();
+                }
                 let LoupeRender {
                     page,
                     annotation,
                     before,
-                    image,
+                    ..
                 } = *render;
-                let Some(image) = image else {
-                    return Task::none();
-                };
                 let content = StampContent::Image {
                     image,
                     round: true,
@@ -352,9 +363,9 @@ impl PdfViewer {
                     Some(before) => self.change(page, before, annotation, None, Some(content)),
                 }
             }
-            EditMessage::Lifted(id, images) => {
+            EditMessage::Lifted(id, scale, images) => {
                 let Some((without, alone, source)) = images else {
-                    return self.editing(EditMessage::LiftUploaded(id, None));
+                    return self.editing(EditMessage::LiftUploaded(id, scale, None));
                 };
                 for lift in [&mut self.edit.lift, &mut self.edit.lift_kept]
                     .into_iter()
@@ -372,23 +383,27 @@ impl PdfViewer {
                         let id = id.clone();
                         upload(alone.clone()).map(move |alone| {
                             let pair = without.clone().zip(alone).map(|(w, a)| (w, Some(a)));
-                            PdfMessage::Editing(EditMessage::LiftUploaded(id.clone(), pair))
+                            PdfMessage::Editing(EditMessage::LiftUploaded(id.clone(), scale, pair))
                         })
                     }),
                     None => upload(without).map(move |without| {
                         PdfMessage::Editing(EditMessage::LiftUploaded(
                             id.clone(),
+                            scale,
                             without.map(|w| (w, None)),
                         ))
                     }),
                 }
             }
-            EditMessage::LiftUploaded(id, uploaded) => {
+            EditMessage::LiftUploaded(id, scale, uploaded) => {
                 // They may arrive after the click that asked for them.
                 for slot in [&mut self.edit.lift, &mut self.edit.lift_kept] {
                     match slot.as_mut() {
-                        Some(lift) if lift.id == id && lift.images.is_none() => match uploaded {
+                        Some(lift) if lift.id == id && lift.awaits(scale) => match uploaded {
                             Some((without, alone)) => {
+                                if let Some(sharper) = lift.take_sharper(scale) {
+                                    (lift.scale, lift.area) = sharper;
+                                }
                                 lift.images = Some((
                                     without.handle().clone(),
                                     alone.as_ref().map(|a| a.handle().clone()),
@@ -396,6 +411,7 @@ impl PdfViewer {
                                 lift.uploaded = Some((without, alone));
                                 break;
                             }
+                            None if lift.take_sharper(scale).is_some() => break,
                             None => *slot = None,
                         },
                         _ => {}

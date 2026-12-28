@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::macos::listed_models;
-use crate::{ModelChoice, Problem, Provider, example_model};
+use crate::{Problem, Provider, example_model};
 
 /// How long a local server has to answer before prev takes it as not
 /// running.
@@ -256,19 +256,6 @@ pub fn friendly_name(provider: Provider, id: &str) -> String {
             }
         }
         _ => id.to_owned(),
-    }
-}
-
-/// A model's choice, from what the provider listed.
-impl ModelInfo {
-    pub fn choice(&self, provider: Provider, address: Option<String>) -> ModelChoice {
-        ModelChoice {
-            provider,
-            model: self.id.clone(),
-            address,
-            context: None,
-            vision: self.vision,
-        }
     }
 }
 

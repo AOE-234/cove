@@ -421,7 +421,7 @@ fn markup_circle_eraser_split_full_erase_close_quit_and_focus_loss() {
 }
 
 #[test]
-fn share_customizer_opens_inline_and_persists_order_and_hidden() {
+fn share_customizer_opens_inline_and_restores_defaults() {
     let (_dir, path) = fixture(&[NOTE]);
     let mut driver = Driver::new();
     let id = setup(&mut driver, &path, "note");

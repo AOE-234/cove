@@ -668,9 +668,9 @@ pam_binary_read_header(fz_context *ctx, struct info *pnm, const unsigned char *p
 	return p;
 }
 
-/* Cove: the bytes the loop for packed bits reads. */
+/* The bytes that a bitmap takes with eight pixels in each. */
 static size_t
-packed_size(int w, int h, int n)
+packed_bitmap_size(int w, int h, int n)
 {
 	return h * ((size_t)(w / 8) * n + (w % 8 != 0));
 }
@@ -759,7 +759,7 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 	{
 		int packed;
 		int w, h, n;
-		size_t size;
+		size_t size, packed_size;
 
 		w = pnm->width;
 		h = pnm->height;
@@ -768,15 +768,16 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 		/* some encoders incorrectly pack bits into bytes and invert the image */
 		packed = 0;
 		size = (size_t)w * h * n;
+		packed_size = packed_bitmap_size(w, h, n);
 		if (pnm->maxval == 1)
 		{
 			const unsigned char *e_packed = p + size / 8;
 			if (e_packed < e - 1 && e_packed[0] == 'P' && e_packed[1] >= '0' && e_packed[1] <= '7')
 				e = e_packed;
 			if (e < p || (size_t)(e - p) < size)
-				packed = 1;
+				packed = bitmap;
 		}
-		if (packed && (e < p || (size_t)(e - p) < packed_size(w, h, n)))
+		if (packed && (e < p || (size_t)(e - p) < packed_size))
 			fz_throw(ctx, FZ_ERROR_FORMAT, "truncated packed image");
 		if (!packed && (e < p || (size_t)(e - p) < size * (pnm->maxval < 256 ? 1 : 2)))
 			fz_throw(ctx, FZ_ERROR_FORMAT, "truncated image");
@@ -784,7 +785,7 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 		if (pnm->maxval == 255)
 			p += size;
 		else if (bitmap && packed)
-			p += packed_size(w, h, n);
+			p += packed_size;
 		else if (bitmap)
 			p += size;
 		else if (pnm->maxval < 255)
@@ -817,9 +818,9 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 				if (e_packed < e - 1 && e_packed[0] == 'P' && e_packed[1] >= '0' && e_packed[1] <= '7')
 					e = e_packed;
 				if (e < p || (size_t)(e - p) < size)
-					packed = 1;
+					packed = bitmap;
 			}
-			if (packed && (e < p || (size_t)(e - p) < packed_size(w, h, n)))
+			if (packed && (e < p || (size_t)(e - p) < packed_bitmap_size(w, h, n)))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "truncated packed image");
 			if (!packed && (e < p || (size_t)(e - p) < size * (pnm->maxval < 256 ? 1 : 2)))
 				fz_throw(ctx, FZ_ERROR_FORMAT, "truncated image");
@@ -831,14 +832,12 @@ pam_binary_read_image(fz_context *ctx, struct info *pnm, const unsigned char *p,
 				for (y = 0; y < h; y++)
 				{
 					for (x = 0; x < w; x++)
-					{
 						for (k = 0; k < n; k++)
 						{
 							*dp++ = (*p & (1 << (7 - (x & 0x7)))) ? 0x00 : 0xff;
 							if ((x & 0x7) == 7)
 								p++;
 						}
-					}
 					if (w & 0x7)
 						p++;
 				}

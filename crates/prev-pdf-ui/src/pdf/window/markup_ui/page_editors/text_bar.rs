@@ -320,9 +320,7 @@ impl<'a> Bar<'a> {
                         EditMessage::BoxStyle(StyleChange::FontSize(size)),
                     ));
                 }
-                let size = value
-                    .parse::<f32>()
-                    .ok()
+                let size = typed_size(value)
                     // Four inches. A slipped digit must not stall the drawing.
                     .filter(|s| (1. ..=288.).contains(s));
                 let field = text_input(&crate::fl!("markup-text-other-size"), value)

@@ -795,7 +795,7 @@ fn early_preview_queues_only_turns_and_flips_and_shows_preparing_cue() {
     let path = dir.path().join("cue.jpg");
     photo(&path, 2400, 1600, 40);
     let (mut window, decoded) = opened_early(&path);
-    let preparing = crate::fl!("image-preparing");
+    let preparing = crate::fl!("reading-preparing");
     assert!(window.is_early_preview() && !window.can_edit_current());
     let (labels, clicks) = inspect_bar(&window);
     assert!(labels.iter().any(|t| t == &preparing));
@@ -952,7 +952,6 @@ fn review_321_refused_upload_never_shows_an_older_picture() {
         handle_pixels(&shown.image.frames[0].0),
         profile.convert(&f2).unwrap().pixels
     );
-    println!("REVIEW refused-upload path: correct picture each time, late older result ignored");
 }
 
 #[test]

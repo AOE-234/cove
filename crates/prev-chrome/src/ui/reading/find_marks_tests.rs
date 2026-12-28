@@ -1,7 +1,7 @@
 //! Pins Find's modern amber/coral highlight look.
 
 use super::find_marks::{self, CURRENT, FOCUS_REACH, FOCUS_TIME, GLOW, GLOW_BLUR, MATCH, RING};
-use super::{search_match, search_match_ink, search_match_ring, tone};
+use super::{search_match, search_match_ring, tone};
 use crate::ui::scheme::contrast_ratio;
 use iced::{Color, Rectangle};
 use std::time::{Duration, Instant};
@@ -84,7 +84,8 @@ fn markdown_find_marks_colours_and_contrast() {
         assert_eq!(search_match(&theme, false), tone(&theme, m_hex.0, m_hex.1));
         assert_eq!(search_match(&theme, true), tone(&theme, c_hex.0, c_hex.1));
         assert_eq!(search_match_ring(&theme), tone(&theme, r_hex.0, r_hex.1));
-        assert!(contrast_ratio(search_match_ink(&theme), search_match(&theme, true)) >= 4.5);
+        let body = tone(&theme, 0x2e3238, 0xe1e3e8);
+        assert!(contrast_ratio(body, search_match(&theme, true)) >= 4.5);
         for page in [scheme.surface, scheme.surface_container_low] {
             assert!(contrast_ratio(search_match_ring(&theme), page) >= 3.0);
         }

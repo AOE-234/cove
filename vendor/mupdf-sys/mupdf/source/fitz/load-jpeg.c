@@ -247,26 +247,7 @@ static uint8_t exif_orientation_to_mupdf[9] = { 0, 1, 5, 3, 7, 6, 4, 8, 2 };
 /* A profile's own type can disagree with how many samples each pixel has. */
 static void check_components(fz_context *ctx, fz_colorspace *colorspace, int components)
 {
-	int expected = components;
-
-	switch (fz_colorspace_type(ctx, colorspace))
-	{
-	case FZ_COLORSPACE_NONE:
-	case FZ_COLORSPACE_GRAY:
-		expected = 1;
-		break;
-	case FZ_COLORSPACE_RGB:
-	case FZ_COLORSPACE_BGR:
-	case FZ_COLORSPACE_LAB:
-		expected = 3;
-		break;
-	case FZ_COLORSPACE_CMYK:
-		expected = 4;
-		break;
-	default:
-		break;
-	}
-	if (components != expected)
+	if (fz_colorspace_n(ctx, colorspace) != components)
 		fz_throw(ctx, FZ_ERROR_FORMAT, "jpeg colorspace does not match its components");
 }
 

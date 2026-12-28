@@ -248,6 +248,31 @@ fz_buffer *mupdf_pdf_read_stream(fz_context *ctx, pdf_obj *obj, mupdf_error_t **
     TRY_CATCH(fz_buffer*, NULL, pdf_load_stream(ctx, obj));
 }
 
+/* As mupdf_pdf_read_stream, but data that breaks off is an error, not an end. */
+fz_buffer *mupdf_pdf_read_sound_stream(fz_context *ctx, pdf_obj *obj, mupdf_error_t **errptr)
+{
+    fz_stream *stm = NULL;
+    fz_buffer *buf = NULL;
+    fz_var(stm);
+    fz_var(buf);
+    fz_try(ctx)
+    {
+        stm = pdf_open_stream(ctx, obj);
+        buf = fz_read_all(ctx, stm, 1024);
+        if (stm->error)
+            fz_throw(ctx, FZ_ERROR_FORMAT, "the data of a stream breaks off");
+    }
+    fz_always(ctx)
+        fz_drop_stream(ctx, stm);
+    fz_catch(ctx)
+    {
+        fz_drop_buffer(ctx, buf);
+        buf = NULL;
+        mupdf_save_error(ctx, errptr);
+    }
+    return buf;
+}
+
 fz_buffer *mupdf_pdf_read_raw_stream(fz_context *ctx, pdf_obj *obj, mupdf_error_t **errptr)
 {
     TRY_CATCH(fz_buffer*, NULL, pdf_load_raw_stream(ctx, obj));

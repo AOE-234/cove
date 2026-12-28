@@ -1,11 +1,15 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 //! Photo open latency (Early ImageIO copy + full decode + first draw)
-//! and Two Photos in Split View (both PhotoEngine markup 32-tile cache contention
+//! and Two Photos in Split View (both PhotoEngine markup tile cache contention
 //! and ImageWindow Split View 120 Hz redraw).
 
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use iced::advanced::renderer::Headless;
 use iced::futures::{StreamExt, executor::block_on};
@@ -104,8 +108,8 @@ pub fn photo_open(dir: &Path, rounds: usize) {
 pub fn split_photo(dir: &Path, rounds: usize) {
     println!("=== Two photos in Split View ===");
 
-    // Part A: Two 12 MP PhotoEngine markup documents alternating 20 half-screen 512×512 tiles
-    // each (40 tiles total vs OWNERS global cap of 32 tiles in mupdf_engine/photo.rs:82).
+    // Part A: two 12 MP PhotoEngine markup documents taking turns, within and
+    // beyond the 48 tiles that `mupdf_engine/photo.rs` keeps for all of them.
     let path = dir.join("photo-12mp.jpg");
     let bytes = std::fs::read(&path).expect("read 12mp jpg");
     let decoded = prev_image::decode::decode(&bytes, ImageFormat::Jpeg).expect("decode 12mp");
@@ -121,11 +125,11 @@ pub fn split_photo(dir: &Path, rounds: usize) {
     std::fs::write(&p_left, &pdf_bytes).expect("write left");
     std::fs::write(&p_right, &pdf_bytes).expect("write right");
 
-    // 4×5 grid = 20 tiles of 512×512 per photo (realistic 2× half-screen Split View)
-    let mut tiles_20 = Vec::new();
+    // Half a screen at 2× shows 20 tiles of 512×512.
+    let mut tiles_28 = Vec::new();
     for row in 0..4 {
-        for col in 0..5 {
-            tiles_20.push(PixelRect {
+        for col in 0..7 {
+            tiles_28.push(PixelRect {
                 x: col * 512,
                 y: row * 512,
                 width: 512,
@@ -133,12 +137,9 @@ pub fn split_photo(dir: &Path, rounds: usize) {
             });
         }
     }
-    // Also test 3×4 = 12 tiles per photo (24 total <= 32 cap) for comparison!
-    let tiles_12 = &tiles_20[..12];
-
     for (label, tiles) in [
-        ("12-tiles-each (24 <= 32 cap)", tiles_12),
-        ("20-tiles-each (40 > 32 cap)", &tiles_20[..]),
+        ("20-tiles-each (40 <= 48 cap)", &tiles_28[..20]),
+        ("28-tiles-each (56 > 48 cap)", &tiles_28[..]),
     ] {
         let misses = Arc::new(AtomicUsize::new(0));
         let make_doc = |p: &Path, misses: Arc<AtomicUsize>| {
@@ -245,5 +246,4 @@ pub fn split_photo(dir: &Path, rounds: usize) {
         stats::format_ms(&split)
     );
     let _ = std::fs::remove_dir_all(&tmp_dir);
-    let _ = Duration::ZERO;
 }

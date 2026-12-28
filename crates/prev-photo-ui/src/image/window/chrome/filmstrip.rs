@@ -1,7 +1,26 @@
+use super::super::types::Copying;
 use super::{column, *};
 use crate::ui::reading::reading_scroll::{self, Kind};
+use std::sync::Arc;
 
 impl ImageWindow {
+    pub(in super::super) fn filmstrip_over<'a>(
+        &'a self,
+        canvas: Element<'a, Message>,
+    ) -> Element<'a, Message> {
+        stack![
+            canvas,
+            mouse_area(bar::frame::full_layer()).on_press(Message::ToggleSidebar),
+            iced::widget::opaque(
+                container(self.sidebar_view())
+                    .width(132)
+                    .height(Fill)
+                    .style(bar::menu_surface),
+            ),
+        ]
+        .into()
+    }
+
     pub(in super::super) fn sidebar_view(&self) -> Element<'_, Message> {
         let entries = self.order.iter().map(|&index| {
             let item = &self.items[index];
@@ -159,7 +178,10 @@ impl ImageWindow {
     pub(super) fn copy_image_at(&mut self, index: usize) -> Task<Message> {
         self.chrome.context = None;
         self.chrome.filmstrip_context = None;
-        if index >= self.items.len() || self.item_is_early_preview(index) {
+        if index >= self.items.len()
+            || self.item_is_early_preview(index)
+            || self.refuses_picture(index)
+        {
             return Task::none();
         }
         let commit = if index == self.current {
@@ -168,9 +190,17 @@ impl ImageWindow {
         } else {
             Task::none()
         };
-        let file_path = self
-            .item_matches_clean_disk_file(index)
-            .then(|| self.items[index].path.clone());
+        let copying = Copying {
+            path: self
+                .item_matches_clean_disk_file(index)
+                .then(|| self.items[index].path.clone()),
+            turn: crate::paste::CopyTurn::begin(),
+            _under_way: self.copies.begin(),
+        };
+        let png = |frame: prev_image::decode::Frame| {
+            crate::paste::png_bytes(frame.width, frame.height, &frame.pixels).map(Arc::from)
+        };
+        let stopped = || Err(crate::fl!("image-loading-stopped"));
         let drawn = if let Some(svg) = self
             .item_shown(index)
             .and_then(|shown| shown.image.svg.clone())
@@ -183,18 +213,20 @@ impl ImageWindow {
                     let scale = 2.0f32.min(4096.0 / max_side);
                     svg.render(scale)
                         .map_err(|error| crate::i18n::Describe::describe(&error))
+                        .and_then(png)
                 }),
-                move |result| {
-                    Message::Copied(
-                        file_path,
-                        result.unwrap_or_else(|_| Err(crate::fl!("image-loading-stopped"))),
-                    )
-                },
+                move |result| Message::Copied(copying, result.unwrap_or_else(|_| stopped())),
             )
         } else if let Some(frame) = self.printed_frame_at(index) {
+            let drawn = self.marked_frame(index, frame, crate::fl!("image-loading-stopped"));
             Task::perform(
-                self.marked_frame(index, frame, crate::fl!("image-loading-stopped")),
-                move |result| Message::Copied(file_path, result),
+                async move {
+                    let frame = drawn.await?;
+                    spawn(move || png(frame))
+                        .await
+                        .unwrap_or_else(|_| stopped())
+                },
+                move |result| Message::Copied(copying, result),
             )
         } else {
             Task::none()

@@ -1,14 +1,16 @@
 //! SVG documents, parsed once and rendered at whatever scale the view needs.
 //! Scripts and animation are not supported.
 
-use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use crate::decode::{DecodeError, Frame};
 
+mod door;
 mod labels;
+mod xml;
 pub use labels::{DiagramLine, DiagramText};
+use xml::svg_xml;
 
 /// Renders are capped at this many pixels; larger zooms are scaled up.
 const MAX_RENDER_PIXELS: f64 = 64.0 * 1024.0 * 1024.0;
@@ -39,6 +41,15 @@ fn fonts() -> Arc<usvg::fontdb::Database> {
     Arc::clone(FONTS.get_or_init(|| {
         let mut database = usvg::fontdb::Database::new();
         database.load_system_fonts();
+        // Apple's emergency font claims every letter and draws each as a box.
+        // An emoji led to it, and it then took the whole line.
+        let boxes = database
+            .faces()
+            .find(|face| face.post_script_name == "LastResort")
+            .map(|face| face.id);
+        if let Some(id) = boxes {
+            database.remove_face(id);
+        }
         Arc::new(database)
     }))
 }
@@ -65,25 +76,6 @@ fn declares_size(root: usvg::roxmltree::Node<'_, '_>) -> bool {
     })
 }
 
-fn svg_xml(bytes: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, DecodeError> {
-    use std::io::Read;
-    if !bytes.starts_with(&[0x1f, 0x8b]) {
-        return Ok(bytes.into());
-    }
-    const MAX_XML: u64 = 32 * 1024 * 1024;
-    let mut xml = Vec::new();
-    flate2::read::GzDecoder::new(bytes)
-        .take(MAX_XML + 1)
-        .read_to_end(&mut xml)
-        .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-    if xml.len() as u64 > MAX_XML {
-        return Err(DecodeError::TooLarge(Some(
-            "This compressed SVG expands to more than 32 MB.".into(),
-        )));
-    }
-    Ok(xml.into())
-}
-
 /// An embedded image can itself be a drawing containing text, even when
 /// compressed. Generated diagrams cannot reference embedded images.
 fn drawing_fonts(
@@ -104,34 +96,15 @@ impl Svg {
     /// File drawings and previews only resolve images embedded as data.
     pub fn parse(bytes: &[u8]) -> Result<Self, DecodeError> {
         let xml = svg_xml(bytes)?;
-        let xml =
-            std::str::from_utf8(&xml).map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let document = usvg::roxmltree::Document::parse(xml)
-            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
-        let embedded = usvg::ImageHrefResolver::default_data_resolver();
+        let document = xml::document(std::str::from_utf8(&xml).map_err(door::invalid)?)?;
         let options = usvg::Options {
             fontdb: drawing_fonts(&document, true),
-            image_href_resolver: usvg::ImageHrefResolver {
-                resolve_data: Box::new(move |mime, data, options| {
-                    // Nested SVGZ must go through the same bounded inflater.
-                    if data.starts_with(&[0x1f, 0x8b]) {
-                        let xml = svg_xml(&data).ok()?;
-                        let xml = std::str::from_utf8(&xml).ok()?;
-                        let doc = usvg::roxmltree::Document::parse(xml).ok()?;
-                        return usvg::Tree::from_xmltree(&doc, options)
-                            .ok()
-                            .map(usvg::ImageKind::SVG);
-                    }
-                    embedded(mime, data, options)
-                }),
-                resolve_string: Box::new(|_, _| None),
-            },
+            image_href_resolver: door::embedded_only(),
             ..usvg::Options::default()
         };
         let root = document.root_element();
         let declares_size = declares_size(root);
-        let tree = usvg::Tree::from_xmltree(&document, &options)
-            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let tree = door::read(&document, &options)?;
         Ok(Self {
             tree: Arc::new(tree),
             turns: 0,
@@ -143,19 +116,13 @@ impl Svg {
     /// equation) with DTDs, external image resolution, and `<foreignObject>`
     /// strictly disabled so untrusted Markdown never touches local files.
     pub fn parse_generated(bytes: &[u8]) -> Result<Self, DecodeError> {
-        let xml =
-            std::str::from_utf8(bytes).map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let xml = std::str::from_utf8(bytes).map_err(door::invalid)?;
         if xml.to_ascii_lowercase().contains("<foreignobject") {
             return Err(DecodeError::Invalid(
                 "SVG contains unsupported foreignObject".into(),
             ));
         }
-        let parsing = usvg::roxmltree::ParsingOptions {
-            allow_dtd: false,
-            ..Default::default()
-        };
-        let document = usvg::roxmltree::Document::parse_with_options(xml, parsing)
-            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let document = xml::read(xml, false)?;
         let options = usvg::Options {
             resources_dir: None,
             fontdb: drawing_fonts(&document, false),
@@ -167,8 +134,7 @@ impl Svg {
         };
         let root = document.root_element();
         let declares_size = declares_size(root);
-        let tree = usvg::Tree::from_xmltree(&document, &options)
-            .map_err(|error| DecodeError::Invalid(error.to_string()))?;
+        let tree = door::read(&document, &options)?;
         let size = tree.size();
         if !size.width().is_finite()
             || !size.height().is_finite()
@@ -186,11 +152,6 @@ impl Svg {
 
     pub fn declares_size(&self) -> bool {
         self.declares_size
-    }
-
-    pub fn parse_file(path: &Path) -> Result<Self, DecodeError> {
-        let bytes = std::fs::read(path).map_err(|error| DecodeError::Io(error.to_string()))?;
-        Self::parse(&bytes)
     }
 
     /// Intrinsic size in CSS pixels.
@@ -230,11 +191,13 @@ impl Svg {
     pub fn effective_scale(&self, scale: f32) -> f32 {
         let (width, height) = self.size();
         let pixels = f64::from(width * scale) * f64::from(height * scale);
-        if pixels > MAX_RENDER_PIXELS {
+        let scale = if pixels > MAX_RENDER_PIXELS {
             scale * (MAX_RENDER_PIXELS / pixels).sqrt() as f32
         } else {
             scale
-        }
+        };
+        // The short side of a very thin drawing still takes a whole pixel.
+        scale.min((MAX_RENDER_PIXELS / f64::from(width.max(height))) as f32)
     }
 
     /// Renders the whole drawing at `scale` pixels per CSS pixel.
@@ -244,9 +207,10 @@ impl Svg {
         let pixel_width = (width * scale).ceil().max(1.0) as u32;
         let pixel_height = (height * scale).ceil().max(1.0) as u32;
         let mut pixmap = tiny_skia::Pixmap::new(pixel_width, pixel_height).ok_or_else(|| {
-            DecodeError::TooLarge(Some("this drawing is too large to render".into()))
+            DecodeError::TooLarge(Some("this drawing is too large to draw".into()))
         })?;
-        resvg::render(&self.tree, self.transform(scale), &mut pixmap.as_mut());
+        let transform = self.transform(scale);
+        door::draw(&self.tree, transform, &mut pixmap, door::ALONE, &|| true)?;
         Ok(Frame {
             width: pixel_width,
             height: pixel_height,
@@ -266,6 +230,17 @@ impl Svg {
         origin_y: i32,
         width: u32,
         height: u32,
+    ) -> Result<Frame, DecodeError> {
+        let area = (origin_x, origin_y, width, height);
+        self.region(scale, area, door::ALONE, &|| true)
+    }
+
+    fn region(
+        &self,
+        scale: f32,
+        (origin_x, origin_y, width, height): (i32, i32, u32, u32),
+        bytes: u64,
+        live: &dyn Fn() -> bool,
     ) -> Result<Frame, DecodeError> {
         if !scale.is_finite() || scale <= 0.0 || width == 0 || height == 0 {
             return Err(DecodeError::Invalid("invalid region dimensions".into()));
@@ -294,7 +269,7 @@ impl Svg {
         let transform = self
             .transform(scale)
             .post_translate(-(origin_x as f32), -(origin_y as f32));
-        resvg::render(&self.tree, transform, &mut pixmap.as_mut());
+        door::draw(&self.tree, transform, &mut pixmap, bytes, live)?;
         Ok(Frame {
             width,
             height,
@@ -337,7 +312,8 @@ impl Svg {
         let area = u64::from(width) * u64::from(height);
         const STRIP: u64 = 3 * 1024 * 1024;
         if area <= STRIP || (area <= MAX_REGION_PIXELS && u64::from(width) * 256 > STRIP) {
-            return self.render_region(scale, origin_x, origin_y, width, height);
+            let area = (origin_x, origin_y, width, height);
+            return self.region(scale, area, door::ALONE, &live);
         }
         const BLEED: u32 = 64;
         let too_large = || DecodeError::Invalid("viewport exceeds pixel budget".into());
@@ -355,31 +331,42 @@ impl Svg {
         pixels
             .try_reserve_exact(area as usize * 4)
             .map_err(|_| too_large())?;
-        let strip = |first: u32| -> Result<_, DecodeError> {
+        let strip = |first: u32, bytes: u64| -> Result<_, DecodeError> {
             check()?;
             let top = first.saturating_sub(BLEED);
             let end = (first + rows).min(height);
             let bottom = (end + BLEED).min(height);
             let y = origin_y.checked_add(top as i32).ok_or_else(too_large)?;
-            let strip = self.render_region(scale, origin_x, y, width, bottom - top)?;
+            let strip = self.region(scale, (origin_x, y, width, bottom - top), bytes, &live)?;
             let wanted = (first - top) as usize * stride..(end - top) as usize * stride;
             Ok((strip, wanted))
         };
         // Four at a time, so the strips in the making stay under 50 MB.
         const TOGETHER: usize = 4;
+        let together = door::together();
         let firsts: Vec<u32> = (0..height).step_by(rows as usize).collect();
         for firsts in firsts.chunks(TOGETHER) {
+            let strip = &strip;
             let strips = std::thread::scope(|scope| {
                 let drawing: Vec<_> = firsts
                     .iter()
-                    .map(|&first| scope.spawn(move || strip(first)))
+                    .map(|&first| {
+                        let thread = std::thread::Builder::new().stack_size(door::STACK);
+                        thread.spawn_scoped(scope, move || strip(first, together))
+                    })
                     .collect();
+                let stopped = |_| door::invalid("part of the drawing could not be drawn");
                 drawing
                     .into_iter()
-                    .map(|strip| strip.join().expect("a strip was not drawn"))
-                    .collect::<Result<Vec<_>, DecodeError>>()
-            })?;
-            for (strip, wanted) in strips {
+                    .map(|strip| strip.map_err(door::invalid)?.join().map_err(stopped)?)
+                    .collect::<Vec<Result<_, DecodeError>>>()
+            });
+            for (drawn, &first) in strips.into_iter().zip(firsts) {
+                let (strip, wanted) = match drawn {
+                    // Too much for a share of the memory. Now it is alone.
+                    Err(DecodeError::TooLarge(_)) => strip(first, door::ALONE)?,
+                    drawn => drawn?,
+                };
                 pixels.extend_from_slice(&strip.pixels[wanted]);
             }
         }
@@ -423,7 +410,7 @@ impl Svg {
         let dx = (target_width as f32 - src_w * scale) * 0.5;
         let dy = (target_height as f32 - src_h * scale) * 0.5;
         let transform = self.transform(scale).post_translate(dx, dy);
-        resvg::render(&self.tree, transform, &mut pixmap.as_mut());
+        door::draw(&self.tree, transform, &mut pixmap, door::ALONE, &|| true)?;
         Ok(Frame {
             width: target_width,
             height: target_height,

@@ -223,7 +223,6 @@ pages-paste = { $count ->
     [few] Lipește { $count } pagini
    *[other] Lipește { $count } de pagini
 }
-pages-crop = Decupează la selecție
 pages-select-all = Selectează toate paginile
 pages-delete = { $count ->
     [one] Șterge pagina
@@ -251,9 +250,9 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Versiunile anterioare nu au putut fi șterse: { $error }
 pages-redact-title = Aplici înnegririle?
 pages-redact-body = { $count ->
-    [one] Textul, imaginile și desenele de sub marcaj sunt eliminate definitiv din document, iar marcajul devine o casetă neagră. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
-    [few] Textul, imaginile și desenele de sub cele { $count } marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
-   *[other] Textul, imaginile și desenele de sub cele { $count } de marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
+    [one] Textul, imaginile, desenele, adnotările și câmpurile de formular de sub marcaj sunt eliminate definitiv din document, iar marcajul devine o casetă neagră. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
+    [few] Textul, imaginile, desenele, adnotările și câmpurile de formular de sub cele { $count } marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
+   *[other] Textul, imaginile, desenele, adnotările și câmpurile de formular de sub cele { $count } de marcaje sunt eliminate definitiv din document, iar marcajele devin casete negre. Acțiunea nu poate fi anulată, iar versiunile anterioare ale acestui fișier păstrate de Cove sunt șterse.
 }
 pages-redact-apply = Aplică
 
@@ -635,6 +634,7 @@ menu-zoom-to-fit = Potrivește în fereastră
 menu-inspector = Afișează inspectorul
 menu-slideshow = Prezentare
 menu-full-screen = Intră în modul ecran complet
+menu-exit-full-screen = Ieși din modul ecran complet
 menu-go = Mergi
 menu-next-page = Pagina următoare
 menu-previous-page = Pagina anterioară

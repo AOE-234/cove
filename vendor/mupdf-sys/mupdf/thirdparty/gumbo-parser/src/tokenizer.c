@@ -760,6 +760,7 @@ static void add_duplicate_attr_error(GumboParser* parser, const char* attr_name,
     int original_index, int new_index) {
   GumboError* error = gumbo_add_error(parser);
   if (!error) {
+    reinitialize_tag_buffer(parser);
     return;
   }
   GumboTagState* tag_state = &parser->_tokenizer_state->_tag_state;
@@ -787,6 +788,12 @@ static bool finish_attribute_name(GumboParser* parser) {
   assert(tag_state->_attributes.capacity);
 
   GumboVector* /* GumboAttribute* */ attributes = &tag_state->_attributes;
+  // Cove: each new name is compared with all before it. The rest are dropped.
+  if (attributes->length >= 256) {
+    reinitialize_tag_buffer(parser);
+    tag_state->_drop_next_attr_value = true;
+    return false;
+  }
   for (unsigned int i = 0; i < attributes->length; ++i) {
     GumboAttribute* attr = attributes->data[i];
     if (strlen(attr->name) == tag_state->_buffer.length &&

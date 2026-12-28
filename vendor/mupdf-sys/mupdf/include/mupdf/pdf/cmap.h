@@ -80,6 +80,8 @@ typedef struct pdf_cmap
 
 	int tlen, tcap, ttop;
 	cmap_splay *tree;
+
+	int dict_full; /* Cove: dict takes no more, and that was said */
 } pdf_cmap;
 
 pdf_cmap *pdf_new_cmap(fz_context *ctx);

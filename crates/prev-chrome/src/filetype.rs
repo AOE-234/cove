@@ -33,6 +33,18 @@ pub const EXTENSIONS: &[&str] = &[
     "nrw", "orf", "pef", "raf", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
 ];
 
+/// The symbol that stands for a file in a list, by its name alone.
+pub fn symbol(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|ext| ext.to_str());
+    match ext.unwrap_or_default().to_ascii_lowercase().as_str() {
+        "pdf" => "doc.richtext",
+        "txt" => "doc.text",
+        ext if MARKDOWN_EXTENSIONS.contains(&ext) => "doc.text",
+        ext if EXTENSIONS.contains(&ext) => "photo",
+        _ => "doc",
+    }
+}
+
 pub fn detect_path(path: &Path) -> io::Result<Option<FileKind>> {
     let mut header = Vec::with_capacity(SNIFF_LEN);
     File::open(path)?
@@ -48,6 +60,11 @@ pub fn detect(header: &[u8], extension: Option<&str>) -> Option<FileKind> {
     let has_raw_extension = extension.is_some_and(|ext| RAW_EXTENSIONS.contains(&ext));
 
     if let Some(format) = sniff_image(header) {
+        if format == ImageFormat::Bmp
+            && extension.is_some_and(|ext| MARKDOWN_EXTENSIONS.contains(&ext))
+        {
+            return Some(FileKind::Markdown);
+        }
         // Most camera RAW formats are TIFF containers, so trust the extension.
         if format == ImageFormat::Tiff && has_raw_extension {
             return Some(FileKind::Image(ImageFormat::Raw));
@@ -145,7 +162,10 @@ fn is_svg(header: &[u8]) -> bool {
         } else if rest.starts_with(b"<?") {
             b"?>"
         } else if rest.starts_with(b"<!") {
-            b">"
+            match rest.iter().find(|byte| matches!(byte, b'[' | b'>')) {
+                Some(b'[') => b"]>",
+                _ => b">",
+            }
         } else {
             return false;
         };
@@ -215,6 +235,9 @@ mod tests {
         let svg = b"\xef\xbb\xbf<?xml version=\"1.0\"?>\n<!-- drawn by hand -->\n\
 <!DOCTYPE svg PUBLIC \"-//W3C//DTD SVG 1.1//EN\" \"x\">\n<svg width=\"10\">";
         assert_eq!(detect(svg, None), Some(Svg));
+        let listed = b"<!DOCTYPE svg PUBLIC \"a\" \"b\" [\n<!ENTITY c \"d\">\n]>\n<svg>";
+        assert_eq!(detect(listed, None), Some(Svg));
+        assert_eq!(detect(&listed[..40], None), None);
         assert_eq!(detect(b"<?xml version=\"1.0\"?><html>", Some("svg")), None);
         assert_eq!(detect(b"<svgfoo>", None), None);
         assert_eq!(detect(&[0x1f, 0x8b, 8, 0], Some("svgz")), Some(Svg));
@@ -222,6 +245,9 @@ mod tests {
 
     #[test]
     fn extension_only_formats() {
+        for note in [b"BMI\n".as_slice(), b"BMR and BMI notes\n"] {
+            assert_eq!(detect(note, Some("md")), Some(FileKind::Markdown));
+        }
         assert_eq!(detect(b"# Title\n", Some("md")), Some(Markdown));
         assert_eq!(detect(b"# Title\n", Some("MARKDOWN")), Some(Markdown));
         for quoted in ["Starts with %PDF-1.7", "<svg width=\"10\">"] {
@@ -233,6 +259,24 @@ mod tests {
             assert!(EXTENSIONS.contains(ext), "{ext}");
         }
         assert_eq!(detect(b"", None), None);
+    }
+
+    #[test]
+    fn every_file_cove_opens_has_a_symbol_of_its_own_kind() {
+        for ext in EXTENSIONS {
+            let wanted = match *ext {
+                "pdf" => "doc.richtext",
+                ext if MARKDOWN_EXTENSIONS.contains(&ext) => "doc.text",
+                _ => "photo",
+            };
+            assert_eq!(symbol(Path::new(&format!("a.{ext}"))), wanted, "{ext}");
+        }
+        assert_eq!(symbol(Path::new("Scan.TIF")), "photo");
+        assert_eq!(symbol(Path::new("list.txt")), "doc.text");
+        assert_eq!(symbol(Path::new("README")), "doc");
+        for ext in RAW_EXTENSIONS {
+            assert!(EXTENSIONS.contains(ext), "{ext}");
+        }
     }
 
     #[test]

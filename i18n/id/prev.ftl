@@ -219,7 +219,6 @@ pages-copy = { $count ->
 pages-paste = { $count ->
    *[other] Tempel { $count } Halaman
 }
-pages-crop = Pangkas ke Seleksi
 pages-select-all = Pilih Semua Halaman
 pages-delete = { $count ->
    *[other] Hapus Halaman
@@ -242,7 +241,7 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Tidak dapat menghapus versi sebelumnya: { $error }
 pages-redact-title = Terapkan sensor?
 pages-redact-body = { $count ->
-   *[other] Teks, gambar, dan coretan di bawah { $count } tanda sensor akan dihapus dari dokumen secara permanen, dan tanda tersebut menjadi kotak hitam. Tindakan ini tidak dapat diurungkan, dan versi sebelumnya dari berkas ini yang disimpan Cove akan dihapus.
+   *[other] Teks, gambar, coretan, anotasi, dan kolom formulir di bawah { $count } tanda sensor akan dihapus dari dokumen secara permanen, dan tanda tersebut menjadi kotak hitam. Tindakan ini tidak dapat diurungkan, dan versi sebelumnya dari berkas ini yang disimpan Cove akan dihapus.
 }
 pages-redact-apply = Terapkan
 
@@ -613,6 +612,7 @@ menu-zoom-to-fit = Perbesar agar Pas
 menu-inspector = Tampilkan Inspektur
 menu-slideshow = Peragaan Slide
 menu-full-screen = Masuk Layar Penuh
+menu-exit-full-screen = Keluar dari Layar Penuh
 menu-go = Pergi
 menu-next-page = Halaman Berikutnya
 menu-previous-page = Halaman Sebelumnya

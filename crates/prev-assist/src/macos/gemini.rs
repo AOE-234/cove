@@ -124,10 +124,9 @@ pub(super) fn read(v: &Value, r: &mut Reply, emit: &dyn Fn(Event)) -> Result<(),
     }
     if let Some(reason) = candidate["finishReason"].as_str() {
         match reason {
-            "SAFETY" | "PROHIBITED_CONTENT" | "RECITATION" | "BLOCKLIST" | "SPII"
-                if r.text().is_empty() =>
-            {
-                return Err(Problem::Refused);
+            "SAFETY" | "PROHIBITED_CONTENT" | "RECITATION" | "BLOCKLIST" | "SPII" => {
+                r.cut = Some(Cut::Filter);
+                r.done = true;
             }
             "MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL" => return Err(invalid()),
             _ => {

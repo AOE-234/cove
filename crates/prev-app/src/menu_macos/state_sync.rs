@@ -12,6 +12,7 @@ pub struct FolderSwitches {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MenuState {
     pub has_window: bool,
+    pub fullscreen: bool,
     pub folder_bar: Option<FolderMode>,
     pub folder_edge: Option<FolderEdge>,
     /// Folder Options' switches while a folder is open.
@@ -68,6 +69,8 @@ pub struct MenuState {
     pub linked: bool,
     pub markdown_linkable: bool,
     pub delete_pages: bool,
+    /// How many pages Copy and Delete act on, for their names.
+    pub target_pages: usize,
     pub paste_pages: bool,
     pub redact: bool,
     pub customize_toolbar: bool,
@@ -111,6 +114,15 @@ impl MenuState {
             crate::fl!("reading-export-image")
         } else {
             crate::fl!("menu-export")
+        }
+    }
+
+    /// View's name for entering or leaving full screen.
+    pub fn full_screen_title(self) -> String {
+        if self.fullscreen {
+            crate::fl!("menu-exit-full-screen")
+        } else {
+            crate::fl!("menu-full-screen")
         }
     }
 
@@ -298,6 +310,14 @@ pub fn sync_menu_state(state: MenuState) {
     }
     crate::recents_macos::set_open_enabled(state.enabled_for("open"));
     set_close_tab_label(state.multiple_tabs);
+    FULL_SCREEN.with_borrow(|slot| {
+        let title = state.full_screen_title();
+        if let Some(item) = slot
+            && item.text() != title
+        {
+            item.set_text(title);
+        }
+    });
     TOOL_KEYS.with_borrow(|items| {
         for (tool, item) in items {
             let enabled = state.tool_enabled(*tool);
@@ -364,6 +384,8 @@ pub fn sync_menu_state(state: MenuState) {
                 "undo" | "redo" => Some(state.edits.title(id == "redo")),
                 "bookmark" if state.bookmarked => Some(crate::fl!("menu-remove-bookmark")),
                 "bookmark" => Some(crate::fl!("menu-bookmark")),
+                "copy-pages" => Some(crate::fl!("pages-copy", count = state.target_pages)),
+                "delete-pages" => Some(crate::fl!("pages-delete", count = state.target_pages)),
                 "export" => Some(state.export_title()),
                 "thumbnails" => Some(state.thumbnails_title()),
                 _ => None,

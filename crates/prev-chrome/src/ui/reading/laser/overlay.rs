@@ -82,9 +82,11 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
                 return;
             }
         }
-        if !self.paused && !self.bars.is_empty() {
-            let in_strip = |p: Point| bounds.contains(p) && over_bar(&self.bars, p);
-            let on_grab = |p: Point| in_strip(p) && self.bars.iter().any(|z| z.grab.contains(p));
+        if !self.paused {
+            let in_strip = |p: Point| bounds.contains(p) && self.state.over_bar(&self.bars, p);
+            let on_grab = |p: Point| {
+                self.bars.iter().any(|zone| zone.grab.contains(p)) || self.state.over_inside(p)
+            };
             match event {
                 Mouse(mouse::Event::CursorMoved { position }) if in_strip(*position) => {
                     if local.over_controls() {
@@ -121,8 +123,10 @@ impl Widget<Event, Theme, Renderer> for LaserOverlay<'_> {
         }
         // A popover can dismiss itself and pass the same press down the stack.
         // Pausing hides the laser, but the document still belongs to it.
+        // The page hears every release: a mark begun before the Laser was
+        // switched on by its key ends there.
         let page_gesture = match event {
-            Mouse(mouse::Event::ButtonPressed(_) | mouse::Event::ButtonReleased(_)) => {
+            Mouse(mouse::Event::ButtonPressed(_)) => {
                 cursor.land().position().is_none_or(|p| bounds.contains(p))
             }
             Mouse(mouse::Event::CursorMoved { position }) => bounds.contains(*position),
@@ -373,8 +377,30 @@ struct CursorVeil<'a, M> {
 impl<M> Widget<M, Theme, Renderer> for CursorVeil<'_, M> {
     crate::delegate_widget!(
         self.content,
-        M => size, size_hint, children, diff, layout, operate, update, draw, overlay
+        M => size, size_hint, children, diff, layout, operate, update, overlay
     );
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.laser.inside.borrow_mut().clear();
+        self.content.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
 
     fn mouse_interaction(
         &self,
@@ -384,7 +410,11 @@ impl<M> Widget<M, Theme, Renderer> for CursorVeil<'_, M> {
         viewport: &Rectangle,
         renderer: &Renderer,
     ) -> mouse::Interaction {
-        if cursor.position().is_some_and(|p| over_bar(&self.bars, p))
+        let on_bar = |p| {
+            self.bars.iter().any(|zone| zone.over.contains(p))
+                || (self.enabled && self.laser.over_inside(p))
+        };
+        if cursor.position().is_some_and(on_bar)
             || (self.laser.active
                 && self.laser.bar_hold.get().is_some()
                 && cursor.is_over(layout.bounds()))

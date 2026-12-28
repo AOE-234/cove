@@ -222,7 +222,6 @@ pages-paste = { $count ->
     [one] Colar página
    *[other] Colar { $count } páginas
 }
-pages-crop = Recortar à seleção
 pages-select-all = Selecionar todas as páginas
 pages-delete = { $count ->
     [one] Eliminar página
@@ -248,8 +247,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Não foi possível eliminar as versões anteriores: { $error }
 pages-redact-title = Aplicar as rasuras?
 pages-redact-body = { $count ->
-    [one] O texto, as imagens e os desenhos sob a marca são removidos definitivamente do documento, e a marca passa a ser uma caixa preta. Esta ação não pode ser anulada, e as versões anteriores deste ficheiro que o Cove guarda são eliminadas.
-   *[other] O texto, as imagens e os desenhos sob as { $count } marcas são removidos definitivamente do documento, e as marcas passam a ser caixas pretas. Esta ação não pode ser anulada, e as versões anteriores deste ficheiro que o Cove guarda são eliminadas.
+    [one] O texto, as imagens, os desenhos, as anotações e os campos de formulário sob a marca são removidos definitivamente do documento, e a marca passa a ser uma caixa preta. Esta ação não pode ser anulada, e as versões anteriores deste ficheiro que o Cove guarda são eliminadas.
+   *[other] O texto, as imagens, os desenhos, as anotações e os campos de formulário sob as { $count } marcas são removidos definitivamente do documento, e as marcas passam a ser caixas pretas. Esta ação não pode ser anulada, e as versões anteriores deste ficheiro que o Cove guarda são eliminadas.
 }
 pages-redact-apply = Aplicar
 
@@ -628,6 +627,7 @@ menu-zoom-to-fit = Ajustar à janela
 menu-inspector = Mostrar inspetor
 menu-slideshow = Apresentação de diapositivos
 menu-full-screen = Entrar em ecrã completo
+menu-exit-full-screen = Sair do ecrã completo
 menu-go = Ir
 menu-next-page = Página seguinte
 menu-previous-page = Página anterior

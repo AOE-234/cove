@@ -8,6 +8,9 @@ use mermaid_rs_renderer::{LayoutConfig, RenderOptions, Theme as MermaidTheme, re
 
 use super::Picture;
 
+mod faithful;
+pub(super) use faithful::title;
+
 /// Guardrails against runaway inputs locking up rendering or memory.
 const MAX_MERMAID_BYTES: usize = 20_000;
 const MAX_MATH_BYTES: usize = 8_000;
@@ -142,11 +145,16 @@ pub(super) fn render_all(
 
 /// Renders one Mermaid diagram or display LaTeX equation into a Retina `Picture`.
 pub fn render_rich(key: &RichKey) -> RichOutput {
-    match key.kind {
+    // A source one of the packages cannot take is one picture less, not all
+    // that wait behind it.
+    std::panic::catch_unwind(|| match key.kind {
         RichKind::Mermaid => render_mermaid(&key.source, key.dark),
         RichKind::Math => render_math(&key.source, key.dark, key.font_size),
-    }
+    })
+    .unwrap_or_else(|_| RichOutput::Failed(NOT_DRAWN.to_owned()))
 }
+
+pub(super) const NOT_DRAWN: &str = "stopped before it could finish";
 
 fn render_mermaid(source: &str, dark: bool) -> RichOutput {
     let trimmed = source.trim();
@@ -156,11 +164,15 @@ fn render_mermaid(source: &str, dark: bool) -> RichOutput {
     if trimmed.len() > MAX_MERMAID_BYTES {
         return RichOutput::Failed("Diagram is too large to render automatically".to_owned());
     }
+    let source = match faithful::diagram(trimmed) {
+        Ok(source) => source,
+        Err(why) => return RichOutput::Failed(why.to_owned()),
+    };
     let options = RenderOptions {
         theme: cove_mermaid_theme(dark),
         layout: LayoutConfig::default(),
     };
-    let svg_text = match render_strict(trimmed, options) {
+    let svg_text = match render_strict(&source, options) {
         Ok(svg) => svg,
         Err(err) => return RichOutput::Failed(friendly_mermaid_error(&err.to_string())),
     };
@@ -175,6 +187,10 @@ fn render_math(source: &str, dark: bool, font_size: u8) -> RichOutput {
     if trimmed.len() > MAX_MATH_BYTES {
         return RichOutput::Failed("Equation is too large to render".to_owned());
     }
+    let source = match faithful::formula(trimmed) {
+        Ok(source) => source,
+        Err(why) => return RichOutput::Failed(why.to_owned()),
+    };
     let font = match stix_math_font() {
         Ok(font) => font,
         Err(err) => return RichOutput::Failed(err.clone()),
@@ -192,7 +208,7 @@ fn render_math(source: &str, dark: bool, font_size: u8) -> RichOutput {
         },
         display: true,
     };
-    let svg_text = match latex_to_svg(trimmed, font, &options) {
+    let svg_text = match latex_to_svg(&source, font, &options) {
         Ok(svg) => svg,
         Err(err) => return RichOutput::Failed(concise_error(&err.to_string())),
     };
@@ -391,6 +407,58 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_messages_between_named_participants_are_drawn() {
+        let drawn = |lines: &str| {
+            let source = format!("sequenceDiagram\nparticipant A\nparticipant B\n{lines}");
+            match render_rich(&RichKey::mermaid(&source, false)) {
+                RichOutput::Ready { labels, .. } => Ok(labels.unwrap().text.clone()),
+                RichOutput::Failed(why) => Err(why),
+            }
+        };
+        let words =
+            drawn("A->>+B: ask\nalt pH -> low\nB-->>-A: acid\nelse pre-xylem\nB->>A: base\nend")
+                .unwrap();
+        for word in ["ask", "pH -> low", "acid", "pre-xylem", "base"] {
+            assert!(words.contains(word), "{word} is not in {words:?}");
+        }
+        for wrong in [
+            "A->>+C: ask",
+            "alt pH -> low\nA->>C: ask\nend",
+            "alt pH -> low\nA->>B: ask",
+        ] {
+            assert!(drawn(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_label_with_an_emoji_keeps_its_letters() {
+        let steps = |label: &str| -> Vec<f32> {
+            let source = format!("flowchart LR\n A[{label}] --> B[Next]");
+            let RichOutput::Ready {
+                labels: Some(labels),
+                picture,
+                ..
+            } = render_rich(&RichKey::mermaid(&source, false))
+            else {
+                panic!("not drawn: {label}");
+            };
+            let at = labels.text.find("Done").expect("the word");
+            (labels.lines.iter().flat_map(|line| &line.stops))
+                .filter(|(_, letter)| (at..at + 4).contains(letter))
+                .map(|(x, _)| x * picture.width)
+                .collect::<Vec<_>>()
+                .windows(2)
+                .map(|pair| pair[1] - pair[0])
+                .collect()
+        };
+        let (with, alone) = (steps("✅ Done"), steps("Done"));
+        assert_eq!((with.len(), alone.len()), (3, 3));
+        for (with, alone) in with.iter().zip(&alone) {
+            assert!((with - alone).abs() < 0.2, "{with} {alone}");
+        }
+    }
+
+    #[test]
     fn renders_display_latex_equations_and_matrices() {
         let cases = [
             r"E = mc^2",
@@ -414,6 +482,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn words_and_line_spacing_in_a_formula_are_drawn_as_written() {
+        let size = |source: &str| match render_rich(&RichKey::math(source, false, 16)) {
+            RichOutput::Ready {
+                picture, height, ..
+            } => (picture.width, height),
+            RichOutput::Failed(why) => panic!("{source}: {why}"),
+        };
+        assert!(size(r"\textbf{Total energy}").0 > size(r"\textbf{Totalenergy}").0 + 2.);
+        let rows = |space: &str| format!(r"\begin{{aligned}}a&=1\\{space}b&=2\end{{aligned}}");
+        assert_eq!(size(&rows("[6pt]")), size(&rows("")));
+        assert!(size(r"x=1 \tag{Eq 1}").0 > size(r"x=1 \tag{Eq1}").0);
     }
 
     #[test]

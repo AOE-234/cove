@@ -122,6 +122,36 @@ fn check_ink(file: &Path, rect: Rect, image: &Bitmap) {
 }
 
 #[test]
+fn a_typed_name_with_letters_the_handwriting_lacks_is_not_saved() {
+    isolate_stores();
+    let dir = tempfile::tempdir().unwrap();
+    let mut pdf = open_form(&dir.path().join("form.pdf"), 0);
+    let mut send = |message| {
+        let mut task = pdf.update(message);
+        while let Some(message) = all_outputs(task).pop() {
+            task = pdf.update(message);
+        }
+        let error = pdf.signature_dialog.as_ref().map(|d| d.error.clone());
+        let known = pdf
+            .signatures
+            .iter()
+            .filter(|s| s.signature.description == "Letters")
+            .count();
+        (error, known)
+    };
+    send(Message::NewSignature);
+    send(Message::SignatureTab(SignatureTab::Type));
+    send(Message::SignatureDescription("Letters".into()));
+    send(Message::SignatureText("Ada Иванна".into()));
+    let (error, known) = send(Message::SaveSignature);
+    let error = error.expect("the window stays").expect("a reason");
+    assert!(error.contains("Иван"), "{error}");
+    assert_eq!(known, 0);
+    send(Message::SignatureText("Zoë Nguyễn".into()));
+    assert_eq!(send(Message::SaveSignature), (None, 1));
+}
+
+#[test]
 fn signatures_on_a_locked_rotated_form_survive_close_share_print_and_export() {
     isolate_stores();
     let dir = tempfile::tempdir().unwrap();
@@ -204,7 +234,7 @@ fn signatures_on_a_locked_rotated_form_survive_close_share_print_and_export() {
                 .iter()
                 .all(|s| s.signature.description != name)
         );
-        let Message::PrintReady(Ok(print)) = test_output(pdf.print()) else {
+        let Message::PrintReady(Ok(print), _) = test_output(pdf.print()) else {
             panic!("print copy")
         };
         let mut files = vec![path, print.to_path_buf()];

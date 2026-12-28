@@ -42,7 +42,7 @@ fn a_marked_photo_shares_the_same_pixels_as_export_and_never_its_neighbour() {
     let out = app._dir.path().join("marked-export.png");
     send_image(&mut app, I::Export);
     send_image(&mut app, I::ExportFormat("png"));
-    send_image(&mut app, I::ExportTarget(Ok(Some((out.clone(), vec![])))));
+    send_image(&mut app, I::ExportTarget(Ok(Some(out.clone()))));
     finish(&mut app);
     let exported = ::image::open(&out).unwrap().to_rgba8();
     assert!(rendered == exported, "Share and PNG export differ");

@@ -4,7 +4,8 @@ use std::ptr::NonNull;
 use mupdf_sys::*;
 
 use crate::color::AnnotationColor;
-use crate::{context, from_enum, pdf::PdfObject, Error, Matrix, Point, Quad, Rect};
+use crate::pdf::{object::readable_text, PdfObject};
+use crate::{context, from_enum, Error, Matrix, Point, Quad, Rect};
 
 from_enum! { pdf_annot_type => c_uint,
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -303,6 +304,12 @@ impl PdfAnnotation {
         }
     }
 
+    /// The box it is drawn in. An icon that stays upright and the same size
+    /// leaves its rect when the page is turned.
+    pub fn bounds(&self) -> Result<Rect, Error> {
+        with_annot!(self, mupdf_pdf_bound_annot).map(Into::into)
+    }
+
     pub fn set_rect(&mut self, rect: Rect) -> Result<(), Error> {
         with_annot!(self, mupdf_pdf_set_annot_rect, rect.into())
     }
@@ -333,6 +340,13 @@ impl PdfAnnotation {
         self.text(with_annot!(self, mupdf_pdf_annot_author)?)
     }
 
+    /// The author as far as it can be read.
+    pub fn readable_author(&self) -> Result<Option<String>, Error> {
+        let text = with_annot!(self, mupdf_pdf_annot_author)?;
+        // SAFETY: null, or a text MuPDF keeps with this mark's object.
+        Ok(unsafe { readable_text(text) })
+    }
+
     pub fn set_author(&mut self, author: &str) -> Result<(), Error> {
         let author = CString::new(author)?;
         with_annot!(self, mupdf_pdf_set_annot_author, author.as_ptr())
@@ -340,6 +354,13 @@ impl PdfAnnotation {
 
     pub fn contents(&self) -> Result<Option<&str>, Error> {
         self.text(with_annot!(self, mupdf_pdf_annot_contents)?)
+    }
+
+    /// The words as far as they can be read.
+    pub fn readable_contents(&self) -> Result<Option<String>, Error> {
+        let text = with_annot!(self, mupdf_pdf_annot_contents)?;
+        // SAFETY: null, or a text MuPDF keeps with this mark's object.
+        Ok(unsafe { readable_text(text) })
     }
 
     pub fn set_contents(&mut self, contents: &str) -> Result<(), Error> {

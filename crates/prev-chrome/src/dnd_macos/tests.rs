@@ -334,3 +334,14 @@ fn finder_entry_and_updates_use_visible_cards_before_queued_events() {
     assert!(!surface_badge_at(surface, target));
     clear_file_badge(surface);
 }
+
+#[test]
+fn a_dragged_photo_is_known_by_every_ending_cove_opens() {
+    for ext in crate::dialog::photos().into_iter().chain(["JPG", "TIF"]) {
+        assert!(is_raster_image_uri(&format!("file:///a.{ext}")), "{ext}");
+    }
+    // only: files that are no photo; the photos are above.
+    for name in ["a.jxl", "a.pdf", "a.svg", "a.md", "a"] {
+        assert!(!is_raster_image_uri(&format!("file:///{name}")), "{name}");
+    }
+}

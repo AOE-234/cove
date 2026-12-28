@@ -740,7 +740,7 @@ cmsBool OptimizeByResampling(cmsContext ContextID, cmsPipeline** Lut, cmsUInt32N
 
     // Now its time to do the sampling. We have to ignore pre/post linearization
     // The source LUT without pre/post curves is passed as parameter.
-    if (!cmsStageSampleCLut16bit(ContextID, CLUT, XFormSampler16, (void*) Src, 0)) {
+    if (!cmsStageSampleCLut16bit(ContextID, CLUT, XFormSampler16, (void*) Src, SAMPLER_PARALLEL)) {
 Error:
         // Ops, something went wrong, Restore stages
         if (KeepPreLin != NULL) {

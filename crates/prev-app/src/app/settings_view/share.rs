@@ -18,9 +18,7 @@ impl Prev {
         ]
         .spacing(12)
         .align_y(Center);
-        container(row_body)
-            .width(Fill)
-            .into()
+        container(row_body).width(Fill).into()
     }
 
     pub(super) fn share_customizer_dialog(&self, id: window::Id) -> Element<'_, Message> {
@@ -49,6 +47,8 @@ impl Prev {
                         .style(style::on_surface_variant)
                         .into()
                 }
+            } else if let Some(handle) = prev::share_macos::service_icon_handle(&entry.id) {
+                iced::widget::image(handle).width(20).height(20).into()
             } else {
                 let sf = entry.sf_symbol.unwrap_or("square.and.arrow.up");
                 container(bar::sf_symbol(
@@ -95,21 +95,20 @@ impl Prev {
                     bar::SymbolTint::Disabled
                 };
                 bar::hover(
-                    button(container(bar::sf_symbol(symbol, icon, 12.0, 16, true, tint)).center(28))
-                        .padding(0)
-                        .style(|theme, status| bar::choice_style(theme, status, false))
-                        .on_press_maybe(target.map(|to| {
-                            // Fallback rows are rebuilt on receipt. Find them by ID
-                            // instead of assuming their positions stayed the same.
-                            if self.share_customizer_entries.is_empty() {
-                                Message::MoveShareEntry(
-                                    entry.id.clone(),
-                                    if to < idx { -1 } else { 1 },
-                                )
-                            } else {
-                                Message::ReorderShare(idx, to)
-                            }
-                        })),
+                    button(
+                        container(bar::sf_symbol(symbol, icon, 12.0, 16, true, tint)).center(28),
+                    )
+                    .padding(0)
+                    .style(|theme, status| bar::choice_style(theme, status, false))
+                    .on_press_maybe(target.map(|to| {
+                        // Fallback rows are rebuilt on receipt. Find them by ID
+                        // instead of assuming their positions stayed the same.
+                        if self.share_customizer_entries.is_empty() {
+                            Message::MoveShareEntry(entry.id.clone(), if to < idx { -1 } else { 1 })
+                        } else {
+                            Message::ReorderShare(idx, to)
+                        }
+                    })),
                     tip.to_owned(),
                 )
             };
@@ -150,7 +149,7 @@ impl Prev {
                 ctrl_row = ctrl_row.push(space().width(24));
             }
             let entry_id_for_toggle = entry.id.clone();
-            let switch = toggler(enabled)
+            let switch = crate::ui::toggle(enabled)
                 .size(20)
                 .on_toggle(move |on| Message::ToggleShareEntry(entry_id_for_toggle.clone(), on))
                 .style(|theme, status| {
@@ -266,8 +265,7 @@ impl Prev {
 
         let sheet_height = 560.0;
         let around_list = 134.0;
-        let list_body =
-            container(share_drag::list(rows)).max_height(sheet_height - around_list);
+        let list_body = container(share_drag::list(rows)).max_height(sheet_height - around_list);
         let sheet = container(
             column![
                 container(header).padding([18, 20]),

@@ -38,8 +38,8 @@ fn assemble_like_ipad(objects: &[Option<Vec<u8>>]) -> Vec<u8> {
     }
     out.extend_from_slice(
         format!(
-            "trailer\n<< /Size {} /Root 1 0 R /ID [<b71328a989d2e49aea66f2c4cc0afb5e> \
-<b71328a989d2e49aea66f2c4cc0afb5e>] >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            "trailer\n<< /Size {} /Root 1 0 R /ID [<00112233445566778899aabbccddeeff> \
+<00112233445566778899aabbccddeeff>] >>\nstartxref\n{xref_offset}\n%%EOF\n",
             objects.len() + 1
         )
         .as_bytes(),
@@ -72,7 +72,7 @@ fn homework(null_already: bool) -> Vec<u8> {
         ),
         Some(stream_object(
             "",
-            b"BT /F1 20 Tf 72 720 Td (Homework 2 - page 1) Tj ET\n",
+            b"BT /F1 20 Tf 72 720 Td (Field notes 2 - page 1) Tj ET\n",
         )),
         Some(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec()),
         Some(
@@ -85,7 +85,7 @@ fn homework(null_already: bool) -> Vec<u8> {
         Some(b"[3 0 R /XYZ 0 792 0]".to_vec()),
         Some(stream_object(
             "",
-            b"BT /F1 20 Tf 72 720 Td (Homework 2 - page 2) Tj ET\n",
+            b"BT /F1 20 Tf 72 720 Td (Field notes 2 - page 2) Tj ET\n",
         )),
         None,
         None,
@@ -111,7 +111,7 @@ fn turn(handle: &DocumentHandle, page: usize, quarter_turns: i32) {
 fn an_ipad_homework_saves_after_every_change_in_a_row() {
     for null_already in [false, true] {
         let dir = tempfile::tempdir().unwrap();
-        let (handle, _, path) = open_handle(&dir, "Homework 2 (W24).pdf", &homework(null_already));
+        let (handle, _, path) = open_handle(&dir, "Field notes 2.pdf", &homework(null_already));
 
         turn(&handle, 0, 1);
         save_checked(&handle, &path);
@@ -123,7 +123,7 @@ fn an_ipad_homework_saves_after_every_change_in_a_row() {
         save_checked(&handle, &path);
 
         let mut note = Annotation::new(new_id(), Kind::Note, Rect::new(560., 72., 580., 92.));
-        note.contents = "See me about question 3".into();
+        note.contents = "Look at part 3".into();
         edit_doc(&handle, 1, Edit::Add(note.clone(), None));
         save_checked(&handle, &path);
 
@@ -172,7 +172,7 @@ fn an_ipad_homework_saves_after_every_change_in_a_row() {
 #[test]
 fn an_ipad_homework_saved_once_loses_and_gains_pages_and_saves() {
     let dir = tempfile::tempdir().unwrap();
-    let (handle, _, path) = open_handle(&dir, "Homework 2 (W24).pdf", &homework(true));
+    let (handle, _, path) = open_handle(&dir, "Field notes 2.pdf", &homework(true));
     page_edit(&handle, PageEdit::Remove(vec![1]));
     save_checked(&handle, &path);
     page_edit(

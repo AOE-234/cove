@@ -80,6 +80,40 @@ fn glycogen_pdf() -> (tempfile::TempDir, PdfViewer) {
     glycogen_with_background(b"BT /F1 12 Tf 72 700 Td (A page about something else.) Tj ET")
 }
 
+#[test]
+fn the_menu_of_a_long_selection_stands_by_the_lines_in_view() {
+    let (_dir, mut v) = glycogen_pdf();
+    for page in 0..3 {
+        let display = block_on(v.handle.display(page)).unwrap().unwrap();
+        v.texts.insert(page, Arc::new(display.text().unwrap()));
+    }
+    let _ = v.update(PdfMessage::ViewChanged(Area {
+        x: 0.,
+        y: 0.,
+        width: 800.,
+        height: 600.,
+    }));
+    let _ = v.update(PdfMessage::GoTo {
+        page: 1,
+        point: None,
+    });
+    v.replace_selection(Some(TextSelection {
+        anchor: (0, Point::new(0., 0.)),
+        focus: (2, Point::new(600., 790.)),
+        granularity: Granularity::Character,
+    }));
+    v.selection_by_mouse = true;
+    let place = |v: &PdfViewer| {
+        let menu = v.selection_pill_geometry().unwrap();
+        (menu.page, menu.first_line, menu.last_line)
+    };
+    let long = place(&v);
+    assert_eq!(long.0, 1);
+    assert!(long.1.y >= 0. && long.1.y < long.2.y && long.2.y < 600.);
+    v.texts.retain(|page, _| *page == 1);
+    assert_eq!(place(&v), long);
+}
+
 fn unnamed_letters_pdf_after(
     readable: &str,
     before: Option<&str>,
@@ -499,6 +533,45 @@ fn return_in_find_reads_a_failed_page_again() {
     assert_eq!(status(&v), "Searching…");
     deliver_search(&mut v, again);
     assert_eq!(status(&v), "1 of 1");
+}
+
+#[test]
+fn typing_on_in_find_keeps_the_page_already_being_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let scan = crate::pdf::ocr::tests::make_scanned_pdf("Photosynthesis Exam", 0);
+    let mut v = open_search_pdf(dir.path().join("scan.pdf"), scan);
+    let _ = v.set_live_text_enabled(true);
+    let task = v.update(PdfMessage::SearchChanged("photo".into()));
+    deliver_search(&mut v, task);
+    let read = |v: &PdfViewer| {
+        let last = v.last_read.lock().unwrap();
+        last.as_ref().map(|(_, text)| Arc::clone(text)).unwrap()
+    };
+    let first = read(&v);
+    v.ocr_pages.clear();
+    let task = v.update(PdfMessage::SearchChanged("photosynthesis".into()));
+    deliver_search(&mut v, task);
+    assert!(v.search.matches.len() == 1 && Arc::ptr_eq(&first, &read(&v)));
+}
+
+#[test]
+fn a_page_without_words_is_read_once_for_all_searches() {
+    let (_dir, mut v) = navigation_pdf();
+    let _ = v.set_live_text_enabled(true);
+    let first = v.update(PdfMessage::SearchChanged("protein".into()));
+    deliver_search(&mut v, first);
+    assert!(v.search.finished && v.search.unread.is_empty());
+    let to_read = |v: &mut PdfViewer, query: &str| {
+        let task = v.update(PdfMessage::SearchChanged(query.into()));
+        for message in messages(task) {
+            let _ = v.update(message);
+        }
+        assert!(v.search.finished && v.search.to_read.len() == 3);
+        v.search.ocr_scanning.map_or(0, |(_, pages)| pages)
+    };
+    assert_eq!(to_read(&mut v, "proteins"), 0);
+    let _ = rotate_for_find(&mut v, 1, 1);
+    assert_eq!(to_read(&mut v, "protein"), 1);
 }
 
 #[test]

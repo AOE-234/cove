@@ -1,14 +1,5 @@
 use super::*;
 
-fn below_or_above(anchor: Rectangle, height: f32, max_y: f32) -> f32 {
-    let below = anchor.y + anchor.height + POPOVER_BAR_GAP;
-    if below <= max_y {
-        below
-    } else {
-        (anchor.y - height - POPOVER_BAR_GAP).max(0.)
-    }
-}
-
 impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
     fn layout(&mut self, renderer: &iced::Renderer, bounds: Size) -> layout::Node {
         let placement = match self.layer {
@@ -112,7 +103,7 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
                 } else {
                     self.anchor.x.clamp(inset, right_limit)
                 };
-                Point::new(x, below_or_above(self.anchor, size.height, max_y))
+                Point::new(x, below_or_above(self.anchor, &mut height, bounds.height))
             }
             Placement::MarkupMore => Point::new(
                 (max_x - 8.).max(0.),
@@ -166,7 +157,7 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
                 let right_limit = (max_x - 8.).max(0.);
                 Point::new(
                     x.clamp(8_f32.min(right_limit), right_limit),
-                    below_or_above(self.anchor, size.height, max_y),
+                    below_or_above(self.anchor, &mut height, bounds.height),
                 )
             }
             Placement::AnchoredCenter { .. } => {
@@ -179,7 +170,7 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
                 let right_limit = (max_x - inset).max(inset);
                 Point::new(
                     centered.clamp(inset, right_limit),
-                    below_or_above(self.anchor, size.height, max_y),
+                    below_or_above(self.anchor, &mut height, bounds.height),
                 )
             }
         };
@@ -435,6 +426,10 @@ impl<M> iced_overlay::Overlay<M, Theme, iced::Renderer> for Surface<'_, '_, M> {
                 Event::Keyboard(keyboard::Event::KeyPressed { key, .. })
                     if *key != Key::Named(Named::Escape) =>
                 {
+                    // For the arrows and Return of a `choice_menu`.
+                    self.content.as_widget_mut().update(
+                        self.tree, event, layout, cursor, renderer, clipboard, shell, &bounds,
+                    );
                     shell.capture_event();
                     return;
                 }

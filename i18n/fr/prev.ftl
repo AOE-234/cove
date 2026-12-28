@@ -270,7 +270,6 @@ pages-paste = { $count ->
     [one] Coller la page
    *[other] Coller { $count } pages
 }
-pages-crop = Rogner selon la sélection
 pages-select-all = Sélectionner toutes les pages
 pages-delete = { $count ->
     [one] Supprimer la page
@@ -297,8 +296,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Impossible de supprimer les versions précédentes : { $error }
 pages-redact-title = Appliquer les caviardages ?
 pages-redact-body = { $count ->
-    [one] Le texte, les images et les dessins situés sous la marque sont définitivement supprimés du document, et la marque devient un rectangle noir. Cette action est irréversible, et les versions précédentes de ce fichier conservées par Cove sont supprimées.
-   *[other] Le texte, les images et les dessins situés sous les { $count } marques sont définitivement supprimés du document, et les marques deviennent des rectangles noirs. Cette action est irréversible, et les versions précédentes de ce fichier conservées par Cove sont supprimées.
+    [one] Le texte, les images, les dessins, les annotations et les champs de formulaire situés sous la marque sont définitivement supprimés du document, et la marque devient un rectangle noir. Cette action est irréversible, et les versions précédentes de ce fichier conservées par Cove sont supprimées.
+   *[other] Le texte, les images, les dessins, les annotations et les champs de formulaire situés sous les { $count } marques sont définitivement supprimés du document, et les marques deviennent des rectangles noirs. Cette action est irréversible, et les versions précédentes de ce fichier conservées par Cove sont supprimées.
 }
 # Button that applies redactions.
 pages-redact-apply = Appliquer
@@ -748,6 +747,7 @@ menu-zoom-to-fit = Zoom ajusté
 menu-inspector = Afficher l’inspecteur
 menu-slideshow = Diaporama
 menu-full-screen = Passer en mode plein écran
+menu-exit-full-screen = Quitter le mode plein écran
 menu-go = Aller
 menu-next-page = Page suivante
 menu-previous-page = Page précédente

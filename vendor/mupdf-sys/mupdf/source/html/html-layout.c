@@ -549,7 +549,15 @@ typedef struct
 
 	hb_buffer_t *hb_buf;
 	fz_html_restarter *restart;
+
+	/* Cove: the places in the grids of all tables so far. */
+	int table_places;
+	/* Cove: how many table rows are around what is laid out now. */
+	int in_rows;
 } layout_data;
+
+/* Cove: tables inside tables keep their grids, of 24 bytes a place, at the same time. */
+#define MOST_TABLE_PLACES 250000
 
 /* "are we in a restarting context, and still skipping?" */
 #define WE_ARE_SKIPPING(restart) ((restart) && (restart)->start != NULL)
@@ -1170,8 +1178,9 @@ shift_box_contents(fz_html_box *box, float x, float y)
 	}
 	for (child = box->down; child; child = child->next)
 	{
+		/* Cove: only this one stays, not those after it too. */
 		if (child->style->position == POS_FIXED || child->style->position == POS_ABSOLUTE)
-			return;
+			continue;
 		shift_box_contents(child, x, y);
 	}
 }
@@ -1699,14 +1708,17 @@ typedef struct
 
 	float *row_b;
 	float *row_max_bottom_border;
+
+	int *places;
 } table_grid;
 
 static table_grid *
-new_table_grid(fz_context *ctx, float spacing)
+new_table_grid(fz_context *ctx, float spacing, int *places)
 {
 	table_grid *grid = fz_malloc_struct(ctx, table_grid);
 
 	grid->spacing = spacing;
+	grid->places = places;
 
 	return grid;
 }
@@ -1758,6 +1770,9 @@ static table_cell *cell_at(fz_context *ctx, table_grid *grid, int x, int y)
 			new_w *= 2;
 		while (y >= new_h)
 			new_h *= 2;
+		if ((size_t)new_w * new_h > (size_t)grid->max_w * grid->max_h + MOST_TABLE_PLACES - *grid->places)
+			fz_throw(ctx, FZ_ERROR_LIMIT, "too many places in tables");
+		*grid->places += new_w * new_h - grid->max_w * grid->max_h;
 		resize_grid(ctx, grid, new_w, new_h);
 	}
 
@@ -2121,6 +2136,7 @@ static void layout_table_row(fz_context *ctx, layout_data *ld, table_grid *grid,
 	 */
 	fz_html_restarter *save_restart = ld->restart;
 	ld->restart = NULL;
+	ld->in_rows++;
 
 	/* Note: margin is ignored for table cells and rows */
 
@@ -2265,6 +2281,7 @@ static void layout_table_row(fz_context *ctx, layout_data *ld, table_grid *grid,
 	row->s.layout.b = grid->row_b[celly];
 
 	ld->restart = save_restart;
+	ld->in_rows--;
 
 	TRBLCPY(ld->bounds, saved_bounds);
 }
@@ -2502,7 +2519,7 @@ static int layout_table(fz_context *ctx, layout_data *ld, fz_html_box *box)
 	ld->used[B] += spacing;
 	box->s.layout.b += spacing;
 
-	table = new_table_grid(ctx, spacing);
+	table = new_table_grid(ctx, spacing, &ld->table_places);
 
 	fz_var(colw);
 
@@ -2682,7 +2699,9 @@ static int layout_table(fz_context *ctx, layout_data *ld, fz_html_box *box)
 						restart->end = row;
 						goto exit;
 					}
-					else
+					/* Cove: not inside another row. Each table inside
+					 * another would double the work. */
+					else if (ld->in_rows == 0)
 					{
 						row->s.layout.y += avail;
 						layout_table_row(ctx, ld, table, y, row, ncol, colw, spacing, border_collapse ? &bci : NULL);

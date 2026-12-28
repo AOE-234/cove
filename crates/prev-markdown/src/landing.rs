@@ -7,7 +7,7 @@ use super::*;
 use std::ops::Range;
 
 use iced::widget::text_editor::{Cursor, Position};
-use pulldown_cmark::{Event, Parser, Tag};
+use pulldown_cmark::{Event, Tag};
 
 const LEAD: f32 = 24.;
 const SAME: usize = 240;
@@ -27,7 +27,10 @@ impl MarkdownWindow {
         geometry.y += LEAD;
         let (block, fraction) = geometry.anchor().block?;
         let text = self.edit.text();
-        let range = block_source(text, block)?;
+        let range = match block.checked_sub(self.front.blocks()) {
+            Some(block) => block_source(text, block)?,
+            None => 0..markdown::front_matter(text),
+        };
         let column = match self.measured {
             Some(layout) if self.full_width => layout.page.width,
             _ => MAX_WIDTH * self.zoom(),
@@ -80,7 +83,7 @@ impl MarkdownWindow {
 
 fn block_source(text: &str, index: usize) -> Option<Range<usize>> {
     let (mut depth, mut before) = (0_usize, 0);
-    for (event, range) in Parser::new_ext(text, format::options()).into_offset_iter() {
+    for (event, range) in format::read(text) {
         let top = depth == 0;
         let one = matches!(
             event,
@@ -98,7 +101,8 @@ fn block_source(text: &str, index: usize) -> Option<Range<usize>> {
             before += if one {
                 1
             } else {
-                markdown::parse(&text[range.clone()]).count()
+                // Never read as the start of the document.
+                markdown::parse(&format!("\n{}", &text[range.clone()])).count()
             };
             if before > index {
                 return Some(range);

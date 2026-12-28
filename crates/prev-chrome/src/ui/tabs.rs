@@ -214,19 +214,10 @@ pub struct TabDrag {
 /// release can be lost on its way (AppKit hands it to the view the press
 /// went to); this tells a press or drag still waiting for one that it is
 /// over. Tests set [`BUTTON_DOWN`] instead.
-fn left_button_down() -> bool {
-    #[cfg(any(test, feature = "test-support"))]
-    if let Some(down) = BUTTON_DOWN.get() {
-        return down;
-    }
-    bar::left_mouse_button_down()
-}
+use bar::left_mouse_button_down as left_button_down;
 
 #[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    /// The left button's state for this test's window, when set.
-    pub static BUTTON_DOWN: Cell<Option<bool>> = const { Cell::new(None) };
-}
+pub use bar::BUTTON_DOWN;
 
 /// Where a tab sliding from `current` towards `target` is `elapsed`
 /// seconds on: most of the way there in about 150 ms, there within half a

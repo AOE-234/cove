@@ -1,4 +1,5 @@
 use super::{column, *};
+use iced::widget::Column;
 
 fn styled_note(text: String, ty: Type, error: bool) -> Element<'static, Message> {
     ui::aligned(ui::styled(text, ty).style(if error {
@@ -44,7 +45,7 @@ fn action_row<'a>(
 }
 
 impl Prev {
-    pub(super) fn agent_settings(&self) -> iced::widget::Column<'_, Message> {
+    pub(super) fn agent_settings(&self) -> Column<'_, Message> {
         column![
             switch_row(
                 prev::fl!("settings-allow-outside-control"),
@@ -58,7 +59,7 @@ impl Prev {
         .spacing(12)
     }
 
-    pub(super) fn assistant_settings(&self, id: window::Id) -> iced::widget::Column<'_, Message> {
+    pub(super) fn assistant_settings(&self, id: window::Id) -> Column<'_, Message> {
         let choice = |label, detail, mode| {
             assistant_choice(label, detail, self.settings.assistant_mode == mode, mode)
         };
@@ -81,7 +82,7 @@ impl Prev {
         ]
         .spacing(8);
         let section = if self.settings.uses_assistant_panel() {
-            self.assistant_models_settings()
+            self.model_form_view()
         } else {
             let app = self.settings.reading_assistant_app.as_ref();
             let chosen = app
@@ -107,7 +108,7 @@ impl Prev {
         column![modes, section].spacing(12)
     }
 
-    fn assistant_models_settings(&self) -> iced::widget::Column<'_, Message> {
+    fn model_form_view(&self) -> Column<'_, Message> {
         use super::super::assistant::{
             ContextSize, Found, ModelMessage, ProviderChoice, choice_of, context_sizes,
             provider_label, shown_name,
@@ -115,9 +116,10 @@ impl Prev {
         let send = Message::ModelSettings;
         let note = |t| styled_note(t, Type::BodyMedium, false);
         let small = |t| styled_note(t, Type::BodySmall, false);
-        let context_menu = |size: u32, on_pick: Box<dyn Fn(ContextSize) -> Message>| {
+        let contexts = |size: u32, on_pick: Box<dyn Fn(ContextSize) -> Message>| {
             ui::dropdown::pick(context_sizes(), Some(ContextSize(size)), on_pick)
                 .size(ui::button::Size::ExtraSmall)
+                .top_room(MENU_ROOM)
         };
         let mut models = column![].spacing(8);
         if self.assistant_models.is_empty() {
@@ -137,7 +139,7 @@ impl Prev {
                 Some(c) if c.provider.sets_context() => {
                     let id = model.id.clone();
                     component::tip(
-                        context_menu(
+                        contexts(
                             model.context.unwrap_or(prev_assist::DEFAULT_CONTEXT),
                             Box::new(move |size| send(ModelMessage::Context(id.clone(), size))),
                         ),
@@ -182,15 +184,16 @@ impl Prev {
         let form = &self.model_form;
         let provider = form.provider;
         let label = provider_label(provider);
-        let provider_menu = ui::dropdown::pick(
+        let providers = ui::dropdown::pick(
             prev_assist::Provider::ALL.map(ProviderChoice),
             Some(ProviderChoice(provider)),
-            |choice| Message::ModelSettings(ModelMessage::Provider(choice)),
+            |choice| send(ModelMessage::Provider(choice)),
         )
-        .width(Fill);
+        .width(Fill)
+        .top_room(MENU_ROOM);
         let mut add = column![
             component::section(prev::fl!("settings-assistant-add")),
-            provider_menu,
+            providers,
         ]
         .spacing(12);
 
@@ -317,7 +320,7 @@ impl Prev {
                             Type::BodyLarge
                         )))
                         .width(Fill),
-                        context_menu(
+                        contexts(
                             form.context,
                             Box::new(move |size| send(ModelMessage::FormContext(size))),
                         ),

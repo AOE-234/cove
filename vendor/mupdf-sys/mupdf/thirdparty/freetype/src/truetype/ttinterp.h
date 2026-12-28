@@ -365,6 +365,9 @@ FT_BEGIN_HEADER
     FT_ULong           neg_jump_counter;
     FT_ULong           neg_jump_counter_max;
 
+    /* Cove: all steps for one letter, those within an instruction too. */
+    FT_ULong           work;
+
   } TT_ExecContextRec;
 
 

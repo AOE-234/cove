@@ -20,12 +20,12 @@ pub(super) struct Open {
     images: Vec<ImageId>,
     whole_page: bool,
     state: panel::State,
-    /// Chosen while the last choice was still being checked.
-    next: Option<Settings>,
 }
 
 /// Every scanned page, one after another. They become one change at the end.
 pub(super) struct Scans {
+    /// Tells the answers of this run from those of one stopped before it.
+    run: Ticket,
     epoch: u64,
     settings: Settings,
     page: usize,
@@ -41,11 +41,27 @@ pub enum Step {
     StopScans,
     Restore,
     SaveCopy,
-    Scanned(Ticket, u64, usize, Result<Vec<Enhancement>, String>),
+    Open(usize, Option<ImageId>, bool),
+    /// A step that waited for its page to be read.
+    Read(Box<Waiting>),
+    Scanned(Ticket, Result<Vec<Enhancement>, String>),
+}
+
+#[derive(Debug, Clone)]
+pub struct Waiting {
+    ticket: Ticket,
+    epoch: u64,
+    page: usize,
+    split: bool,
+    display: Option<crate::pdf::viewer::SharedDisplay>,
+    step: Step,
+    _arrival: crate::pdf::arrivals::Arrival,
 }
 
 pub(super) const SHARPENED_NOTICE: &str = "Image sharpened. Press ⌘Z to undo.";
 pub(super) const RESTORED_NOTICE: &str = "Original image restored.";
+const SCANS_STOPPED_NOTICE: &str =
+    "Cove stopped sharpening because the document was changing. No scanned pages were sharpened.";
 
 /// The menu must be resolved for the page and view the user actually clicked,
 /// even when that page's tiles have outlived the 48-page display cache.
@@ -345,6 +361,65 @@ impl PdfWindow {
             .unwrap_or_default()
     }
 
+    /// Reads `page` and then takes `step`, or nothing if the page is here.
+    /// Until then nobody can tell whether it has pictures.
+    fn read_first(&self, page: usize, split: bool, step: Step) -> Option<Task<Message>> {
+        let viewer = self.pane_viewer(split)?;
+        if viewer.image_display(page).is_some() {
+            return None;
+        }
+        let handle = viewer.handle.clone();
+        let mut waiting = Box::new(Waiting {
+            ticket: viewer.alive.clone(),
+            epoch: viewer.page_map(),
+            page,
+            split,
+            display: None,
+            step,
+            _arrival: self.viewer()?.edit.history.arrival(),
+        });
+        Some(Task::perform(
+            async move {
+                let display = flatten(handle.display(page).await).ok();
+                waiting.display = display.map(crate::pdf::viewer::SharedDisplay);
+                waiting
+            },
+            |waiting| Message::Sharpen(Step::Read(waiting)),
+        ))
+    }
+
+    fn page_read(&mut self, waiting: Waiting) -> Task<Message> {
+        let (page, split) = (waiting.page, waiting.split);
+        let viewer = if split {
+            self.split_viewer.as_deref_mut()
+        } else {
+            self.viewer_mut()
+        };
+        let Some(viewer) =
+            viewer.filter(|v| waiting.ticket.is(&v.alive) && v.page_map() == waiting.epoch)
+        else {
+            return Task::none();
+        };
+        if waiting.display.is_none() {
+            self.notice = Some("Couldn’t read this page. Try again.".into());
+            return Task::none();
+        }
+        let read = viewer
+            .update(PdfMessage::DisplayReady(page, waiting.display))
+            .map(if split {
+                Message::SplitViewer
+            } else {
+                Message::Viewer
+            });
+        let about_it = |open: &Open| (open.page, open.split) == (page, split);
+        let wanted =
+            matches!(waiting.step, Step::Open(..)) || self.open_panel().is_some_and(about_it);
+        if !wanted {
+            return read;
+        }
+        Task::batch([read, self.sharpen_step(waiting.step)])
+    }
+
     /// ⋯, the menu bar and the shortcut mean the page in view.
     pub(super) fn sharpen_page(&mut self) -> Task<Message> {
         let page = self.viewer().map_or(0, |viewer| viewer.current);
@@ -363,13 +438,16 @@ impl PdfWindow {
             return self.refuse_figures();
         }
         let epoch = viewer.page_map();
+        if let Some(read) = self.read_first(page, split, Step::Open(page, figure, split)) {
+            return read;
+        }
         let images = self.whole_figure(page, figure, split);
         if images.is_empty() {
             self.notice = Some("There is no picture on this page to sharpen.".into());
             return Task::none();
         }
         let close = self.update(Message::Overflow(Some(Bar::Main)));
-        self.menu = None;
+        self.close_tool_menu();
         let fresh = self.sharpening_of(page, &images).is_none();
         self.sharpen = Some(Open {
             page,
@@ -378,7 +456,6 @@ impl PdfWindow {
             images,
             whole_page: figure.is_none(),
             state: panel::State::default(),
-            next: None,
         });
         if fresh {
             Task::batch([close, self.choose_sharpening(Settings::default())])
@@ -399,6 +476,14 @@ impl PdfWindow {
             .map(|e| e.settings)
     }
 
+    /// The strength the panel shows: the one still waiting, or the one in use.
+    fn shown_sharpening(&self, open: &Open) -> Option<Settings> {
+        (self.next_sharpening.as_ref())
+            .filter(|(page, images, ..)| (page, images) == (&open.page, &open.images))
+            .map(|(.., next)| *next)
+            .or_else(|| self.sharpening_of(open.page, &open.images))
+    }
+
     fn choose_sharpening(&mut self, settings: Settings) -> Task<Message> {
         let busy = self.viewer().is_some_and(|v| v.sharpening.is_some());
         let Some(open) = &mut self.sharpen else {
@@ -407,7 +492,7 @@ impl PdfWindow {
         // Show what was chosen, not the picture as it was.
         open.state.before = false;
         if busy {
-            open.next = Some(settings);
+            self.next_sharpening = Some((open.page, open.images.clone(), open.split, settings));
             return Task::none();
         }
         let (page, images, split) = (open.page, open.images.clone(), open.split);
@@ -435,6 +520,15 @@ impl PdfWindow {
             if edits.is_empty() {
                 changes.remove(&page);
             }
+            // A strength still waiting would sharpen them again.
+            if let Some((on, waiting, ..)) = &mut self.next_sharpening
+                && *on == page
+            {
+                waiting.retain(|image| !images.contains(image));
+                if waiting.is_empty() {
+                    self.next_sharpening = None;
+                }
+            }
             return self.apply_figures(changes, None, RESTORED_NOTICE.into());
         };
         let Some(source) = self.pane_viewer(split).and_then(|v| v.image_display(page)) else {
@@ -451,7 +545,11 @@ impl PdfWindow {
 
     pub(super) fn sharpen_step(&mut self, step: Step) -> Task<Message> {
         let busy = self.viewer().is_none_or(PdfViewer::page_change_pending);
-        if busy && !matches!(step, Step::StopScans | Step::Panel(panel::Event::Close)) {
+        let always = matches!(
+            step,
+            Step::StopScans | Step::Scanned(..) | Step::Panel(panel::Event::Close)
+        );
+        if busy && !always {
             return Task::none();
         }
         match step {
@@ -474,7 +572,10 @@ impl PdfWindow {
                     return Task::none();
                 };
                 let (page, split) = (open.page, open.split);
-                let settings = self.sharpening_of(page, &open.images).unwrap_or_default();
+                let settings = self.shown_sharpening(open).unwrap_or_default();
+                if let Some(read) = self.read_first(page, split, Step::WholePage) {
+                    return read;
+                }
                 let images = self.whole_figure(page, None, split);
                 if let Some(open) = &mut self.sharpen {
                     (open.images, open.whole_page) = (images, true);
@@ -489,14 +590,17 @@ impl PdfWindow {
                 self.settle_images(page, &images, split, None)
             }
             Step::SaveCopy => self.save_enhanced_copy(),
+            Step::Open(page, figure, split) => self.open_sharpen(page, figure, split),
+            Step::Read(waiting) => self.page_read(*waiting),
             Step::AllScans => {
                 let settings = (self.open_panel())
-                    .and_then(|open| self.sharpening_of(open.page, &open.images))
+                    .and_then(|open| self.shown_sharpening(open))
                     .unwrap_or_default();
                 let Some(viewer) = self.viewer() else {
                     return Task::none();
                 };
                 self.scans = Some(Scans {
+                    run: Ticket::new(),
                     epoch: viewer.page_map(),
                     settings,
                     page: 0,
@@ -509,22 +613,39 @@ impl PdfWindow {
                 self.scans = None;
                 Task::none()
             }
-            Step::Scanned(ticket, epoch, page, result) => {
-                let current =
-                    (self.viewer()).is_some_and(|v| ticket.is(&v.alive) && v.page_map() == epoch);
-                let Some(scans) =
-                    (self.scans.as_mut()).filter(|s| current && s.epoch == epoch && s.page == page)
-                else {
+            Step::Scanned(run, result) => {
+                let pages = self.viewer().map(PdfViewer::page_map);
+                let Some(scans) = self.scans.as_mut().filter(|s| run.is(&s.run)) else {
                     return Task::none();
                 };
+                if busy || pages != Some(scans.epoch) {
+                    self.stop_scans();
+                    return Task::none();
+                }
                 match result {
                     Ok(edits) if edits.is_empty() => {}
-                    Ok(edits) => drop(scans.done.insert(page, edits)),
+                    Ok(edits) => drop(scans.done.insert(scans.page, edits)),
                     Err(_) => scans.failed += 1,
                 }
                 scans.page += 1;
                 self.next_scan()
             }
+        }
+    }
+
+    /// The pages are no longer the ones this run began with.
+    fn stop_scans(&mut self) {
+        if self.scans.take().is_some() {
+            self.notice = Some(SCANS_STOPPED_NOTICE.into());
+        }
+    }
+
+    /// Another file or version takes the place of the one the panel is about.
+    pub(super) fn forget_sharpening(&mut self) {
+        self.next_sharpening = None;
+        self.stop_scans();
+        if self.sharpen.is_some() {
+            self.close_overflow();
         }
     }
 
@@ -534,16 +655,12 @@ impl PdfWindow {
         let (Some(scans), State::Ready(viewer)) = (&mut self.scans, &self.state) else {
             return Task::none();
         };
-        if scans.epoch != viewer.page_map() {
-            self.scans = None;
-            return Task::none();
-        }
         while viewer.enhancements.contains_key(&scans.page) {
             scans.page += 1;
         }
-        let (page, epoch, settings) = (scans.page, scans.epoch, scans.settings);
+        let (page, settings) = (scans.page, scans.settings);
         if page < viewer.page_count() {
-            let (ticket, handle) = (viewer.alive.clone(), viewer.handle.clone());
+            let (run, handle) = (scans.run.clone(), viewer.handle.clone());
             return Task::perform(
                 async move {
                     let display = flatten(handle.display(page).await).map_err(|e| e.describe())?;
@@ -551,19 +668,11 @@ impl PdfWindow {
                         .await
                         .unwrap_or_else(|_| Err("The image could not be processed.".into()))
                 },
-                move |result| Message::Sharpen(Step::Scanned(ticket, epoch, page, result)),
+                move |result| Message::Sharpen(Step::Scanned(run, result)),
             );
         }
         let scans = self.scans.take().expect("checked above");
         let count = scans.done.len();
-        if count == 0 {
-            self.notice = Some("There are no other scanned pages to sharpen.".into());
-            return Task::none();
-        }
-        let mut changes = viewer.enhancements.clone();
-        for (page, edits) in scans.done {
-            changes.entry(page).or_insert(edits);
-        }
         let pages = |n: usize| {
             if n == 1 {
                 "1 page".into()
@@ -573,9 +682,22 @@ impl PdfWindow {
         };
         let failed = match scans.failed {
             0 => String::new(),
-            n => format!(" Cove couldn’t sharpen {}.", pages(n)),
+            n => format!("Cove couldn’t sharpen {}.", pages(n)),
         };
-        let notice = format!("Sharpened {}. Press ⌘Z to undo.{failed}", pages(count));
+        if count == 0 {
+            self.notice = Some(if failed.is_empty() {
+                "There are no other scanned pages to sharpen.".into()
+            } else {
+                failed
+            });
+            return Task::none();
+        }
+        let mut changes = viewer.enhancements.clone();
+        for (page, edits) in scans.done {
+            changes.entry(page).or_insert(edits);
+        }
+        let notice = format!("Sharpened {}. Press ⌘Z to undo. {failed}", pages(count));
+        let notice = notice.trim_end().to_owned();
         self.apply_figures(changes, None, notice)
     }
 
@@ -651,7 +773,7 @@ impl PdfWindow {
             (!viewer.enhancements.is_empty()).then_some(Step::SaveCopy),
         ));
         let view = panel::Panel {
-            settings: open.next.or(settings),
+            settings: self.shown_sharpening(open),
             state: open.state,
             busy,
             commands,
@@ -666,12 +788,12 @@ impl PdfWindow {
         changes: Enhancements,
         result: Result<(), String>,
     ) -> Task<Message> {
-        let Some(viewer) = self.viewer_mut() else {
-            return Task::none();
-        };
-        if !ticket.is(&viewer.alive) {
+        if !self.viewer().is_some_and(|v| ticket.is(&v.alive)) {
             return Task::none();
         }
+        // Used now or never: later it could meet other pages.
+        let next = self.next_sharpening.take();
+        let viewer = self.viewer_mut().unwrap();
         let Some(entry) = viewer.checked_figure() else {
             return Task::none();
         };
@@ -682,15 +804,16 @@ impl PdfWindow {
             let active = viewer.edit.history.is_done(entry);
             viewer.edit.history.discard(entry);
             self.notice = Some(format!("Couldn’t sharpen this image. {error}"));
-            if let Some(open) = &mut self.sharpen {
-                open.next = None;
-            }
-            if active {
-                return self.show_figures(changes);
-            }
+            return if active {
+                self.show_figures(changes)
+            } else {
+                Task::none()
+            };
         }
-        match self.sharpen.as_mut().and_then(|open| open.next.take()) {
-            Some(settings) => self.choose_sharpening(settings),
+        match next {
+            Some((page, images, split, settings)) => {
+                self.settle_images(page, &images, split, Some(settings))
+            }
             None => Task::none(),
         }
     }
@@ -766,7 +889,7 @@ impl PdfWindow {
             || self.rename_in_progress()
             || viewer.sharpening.is_some()
             || viewer.enhancements.is_empty()
-            || self.pending_note_colors > 0
+            || self.arriving()
         {
             self.notice =
                 Some("The document changed. Please choose Save Enhanced Copy again.".into());
@@ -791,7 +914,7 @@ impl PdfWindow {
         // Commit active typing into the FIFO ahead of the snapshot. Never
         // call save_everything here: that would also write the original.
         let commit = self.commit_typing();
-        let guard = self.start_export();
+        self.exports_running += 1;
         let receiver = handle.enhanced_copy(
             edits,
             Box::new(move |bytes, validate| {
@@ -803,20 +926,13 @@ impl PdfWindow {
             }),
         );
         self.notice = Some("Saving enhanced copy…".into());
-        let done = Task::perform(
-            async move {
-                let result = flatten(receiver.await);
-                drop(guard);
-                result
-            },
-            move |result| {
-                Message::Export(ExportMessage::Done(
-                    result
-                        .map(|()| format!("Saved {name}"))
-                        .map_err(|e| e.describe()),
-                ))
-            },
-        );
+        let done = Task::perform(receiver, move |result| {
+            Message::Export(ExportMessage::Done(
+                flatten(result)
+                    .map(|()| format!("Saved {name}"))
+                    .map_err(|e| e.describe()),
+            ))
+        });
         Task::batch([commit, done])
     }
 }

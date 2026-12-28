@@ -34,7 +34,10 @@
 
 #include FT_FREETYPE_H
 #include FT_ADVANCES_H
+#include FT_GLYPH_H
 #include FT_MODULE_H
+#include FT_OUTLINE_H
+#include FT_RENDER_H
 #include FT_STROKER_H
 #include FT_SYSTEM_H
 #include FT_TRUETYPE_TABLES_H
@@ -60,9 +63,83 @@ int ft_char_index(void *face, int cid)
 	return gid;
 }
 
-int ft_name_index(void *face, const char *name)
+/* Cove: finds the letters of a font by name. FreeType goes through all of
+ * them for each name, and an encoding has up to 256 names. */
+struct fz_glyph_names
 {
-	int code = FT_Get_Name_Index(face, (char*)name);
+	unsigned int mask;
+	struct { uint32_t hash, gid; } slot[]; /* gid counts from 1, and 0 is an empty slot */
+};
+
+/* Longer names are not told apart. */
+#define GLYPH_NAME_SIZE 128
+
+static uint32_t
+hash_name(const char *name)
+{
+	uint32_t hash = 2166136261u;
+	while (*name)
+		hash = (hash ^ (unsigned char)*name++) * 16777619u;
+	return hash;
+}
+
+fz_glyph_names *
+fz_new_glyph_names(fz_context *ctx, void *face_)
+{
+	FT_Face face = face_;
+	fz_glyph_names *names;
+	unsigned int size = 64, at;
+	FT_Long gid;
+
+	if (!FT_HAS_GLYPH_NAMES(face) || face->num_glyphs <= 0 || face->num_glyphs > 0xffff)
+		return NULL;
+	while (size < 2 * face->num_glyphs)
+		size *= 2;
+	names = fz_calloc_no_throw(ctx, 1, sizeof *names + size * sizeof names->slot[0]);
+	if (!names)
+		return NULL;
+	names->mask = size - 1;
+	/* In order, because the first letter with a name has it. */
+	for (gid = 0; gid < face->num_glyphs; gid++)
+	{
+		char name[GLYPH_NAME_SIZE];
+		if (FT_Get_Glyph_Name(face, gid, name, sizeof name) || !name[0])
+			continue;
+		if (strlen(name) >= sizeof name - 1)
+		{
+			fz_free(ctx, names);
+			return NULL;
+		}
+		at = hash_name(name);
+		while (names->slot[at & names->mask].gid)
+			at++;
+		names->slot[at & names->mask].hash = hash_name(name);
+		names->slot[at & names->mask].gid = gid + 1;
+	}
+	return names;
+}
+
+static int
+find_name(FT_Face face, const fz_glyph_names *names, const char *name)
+{
+	uint32_t hash, at, gid;
+
+	if (!names || !name[0])
+		return FT_Get_Name_Index(face, (char*)name);
+	hash = hash_name(name);
+	for (at = hash; (gid = names->slot[at & names->mask].gid) != 0; at++)
+	{
+		char found[GLYPH_NAME_SIZE];
+		if (names->slot[at & names->mask].hash == hash &&
+			!FT_Get_Glyph_Name(face, gid - 1, found, sizeof found) && !strcmp(name, found))
+			return gid - 1;
+	}
+	return 0;
+}
+
+int ft_name_index(void *face, const fz_glyph_names *names, const char *name)
+{
+	int code = find_name(face, names, name);
 	if (code == 0)
 	{
 		int unicode = fz_unicode_from_glyph_name(name);
@@ -71,7 +148,7 @@ int ft_name_index(void *face, const char *name)
 			const char **dupnames = fz_duplicate_glyph_names_from_unicode(unicode);
 			while (*dupnames)
 			{
-				code = FT_Get_Name_Index(face, (char*)*dupnames);
+				code = find_name(face, names, *dupnames);
 				if (code)
 					break;
 				dupnames++;
@@ -80,7 +157,7 @@ int ft_name_index(void *face, const char *name)
 			{
 				char buf[12];
 				sprintf(buf, "uni%04X", unicode);
-				code = FT_Get_Name_Index(face, buf);
+				code = find_name(face, names, buf);
 			}
 		}
 	}
@@ -88,6 +165,7 @@ int ft_name_index(void *face, const char *name)
 }
 
 static void fz_drop_freetype(fz_context *ctx);
+static void drop_letters(fz_context *ctx, fz_font *font);
 
 static fz_font *
 fz_new_font(fz_context *ctx, const char *name, int use_glyph_bbox, int glyph_count)
@@ -236,6 +314,7 @@ fz_drop_font(fz_context *ctx, fz_font *font)
 			fz_free(ctx, font->bbox_table[i]);
 		fz_free(ctx, font->bbox_table);
 	}
+	drop_letters(ctx, font);
 	fz_free(ctx, font->width_table);
 	if (font->advance_cache)
 	{
@@ -498,20 +577,16 @@ fz_font *fz_load_system_fallback_font(fz_context *ctx, int script, int language,
 	return font;
 }
 
-/* Cove: several threads may load the same font at once. The first to finish
- * shares its own with the rest, once it is ready to use. */
-static fz_font *shared_font(fz_font **slot)
+/* Cove: threads share these fonts. The first that has loaded one puts it there,
+ * finished; the others use it and drop theirs. */
+static fz_font *
+share_font(fz_context *ctx, fz_font **place, fz_font *font)
 {
-	return __atomic_load_n(slot, __ATOMIC_ACQUIRE);
-}
-
-static fz_font *share_font(fz_context *ctx, fz_font **slot, fz_font *font)
-{
-	fz_font *first = NULL;
-	if (!font || __atomic_compare_exchange_n(slot, &first, font, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+	fz_font *there = NULL;
+	if (!font || __atomic_compare_exchange_n(place, &there, font, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
 		return font;
 	fz_drop_font(ctx, font);
-	return first;
+	return there;
 }
 
 fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int serif, int bold, int italic)
@@ -552,7 +627,7 @@ fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int se
 	else
 		fontp = &ctx->font->fallback[index].sans;
 
-	font = shared_font(fontp);
+	font = __atomic_load_n(fontp, __ATOMIC_ACQUIRE);
 	if (font)
 		return font;
 
@@ -592,104 +667,60 @@ fz_font *fz_load_fallback_font(fz_context *ctx, int script, int language, int se
 	return share_font(ctx, fontp, font);
 }
 
+/* A font for symbols, from the bytes that come with MuPDF or else from macOS. */
+static fz_font *
+load_symbol_font(fz_context *ctx, fz_font **place, const unsigned char *data, int size, const char *name)
+{
+	fz_font *font = __atomic_load_n(place, __ATOMIC_ACQUIRE);
+	if (font)
+		return font;
+	if (data)
+		font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
+	else if (name)
+		font = fz_load_system_font(ctx, name, 0, 0, 0);
+	return share_font(ctx, place, font);
+}
+
 static fz_font *fz_load_fallback_math_font(fz_context *ctx)
 {
-	const unsigned char *data;
 	int size;
-	fz_font *font = shared_font(&ctx->font->math);
-	if (!font)
-	{
-		data = fz_lookup_noto_math_font(ctx, &size);
-		if (data)
-			font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
-		else
-			font = fz_load_system_font(ctx, "Noto Sans Math", 0, 0, 0);
-		font = share_font(ctx, &ctx->font->math, font);
-	}
-	return font;
+	const unsigned char *data = fz_lookup_noto_math_font(ctx, &size);
+	return load_symbol_font(ctx, &ctx->font->math, data, size, "Noto Sans Math");
 }
 
 static fz_font *fz_load_fallback_music_font(fz_context *ctx)
 {
-	const unsigned char *data;
 	int size;
-	fz_font *font = shared_font(&ctx->font->music);
-	if (!font)
-	{
-		data = fz_lookup_noto_music_font(ctx, &size);
-		if (data)
-			font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
-		else
-			font = fz_load_system_font(ctx, "Noto Music", 0, 0, 0);
-		font = share_font(ctx, &ctx->font->music, font);
-	}
-	return font;
+	const unsigned char *data = fz_lookup_noto_music_font(ctx, &size);
+	return load_symbol_font(ctx, &ctx->font->music, data, size, "Noto Music");
 }
 
 static fz_font *fz_load_fallback_symbol1_font(fz_context *ctx)
 {
-	const unsigned char *data;
 	int size;
-	fz_font *font = shared_font(&ctx->font->symbol1);
-	if (!font)
-	{
-		data = fz_lookup_noto_symbol1_font(ctx, &size);
-		if (data)
-			font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
-		else
-			font = fz_load_system_font(ctx, "Noto Sans Symbols", 0, 0, 0);
-		font = share_font(ctx, &ctx->font->symbol1, font);
-	}
-	return font;
+	const unsigned char *data = fz_lookup_noto_symbol1_font(ctx, &size);
+	return load_symbol_font(ctx, &ctx->font->symbol1, data, size, "Noto Sans Symbols");
 }
 
 static fz_font *fz_load_fallback_symbol2_font(fz_context *ctx)
 {
-	const unsigned char *data;
 	int size;
-	fz_font *font = shared_font(&ctx->font->symbol2);
-	if (!font)
-	{
-		data = fz_lookup_noto_symbol2_font(ctx, &size);
-		if (data)
-			font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
-		else
-			font = fz_load_system_font(ctx, "Noto Sans Symbols 2", 0, 0, 0);
-		font = share_font(ctx, &ctx->font->symbol2, font);
-	}
-	return font;
+	const unsigned char *data = fz_lookup_noto_symbol2_font(ctx, &size);
+	return load_symbol_font(ctx, &ctx->font->symbol2, data, size, "Noto Sans Symbols 2");
 }
 
 static fz_font *fz_load_fallback_emoji_font(fz_context *ctx)
 {
-	const unsigned char *data;
 	int size;
-	fz_font *font = shared_font(&ctx->font->emoji);
-	if (!font)
-	{
-		data = fz_lookup_noto_emoji_font(ctx, &size);
-		if (data)
-			font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
-		else
-			font = fz_load_system_font(ctx, "Noto Emoji", 0, 0, 0);
-		font = share_font(ctx, &ctx->font->emoji, font);
-	}
-	return font;
+	const unsigned char *data = fz_lookup_noto_emoji_font(ctx, &size);
+	return load_symbol_font(ctx, &ctx->font->emoji, data, size, "Noto Emoji");
 }
 
 static fz_font *fz_load_fallback_boxes_font(fz_context *ctx)
 {
-	const unsigned char *data;
 	int size;
-	fz_font *font = shared_font(&ctx->font->boxes);
-	if (!font)
-	{
-		data = fz_lookup_noto_boxes_font(ctx, &size);
-		if (data)
-			font = fz_new_font_from_memory(ctx, NULL, data, size, 0, 0);
-		font = share_font(ctx, &ctx->font->boxes, font);
-	}
-	return font;
+	const unsigned char *data = fz_lookup_noto_boxes_font(ctx, &size);
+	return load_symbol_font(ctx, &ctx->font->boxes, data, size, NULL);
 }
 
 static const struct ft_error ft_errors[] =
@@ -706,6 +737,19 @@ const char *ft_error_string(int err)
 			return e->str;
 
 	return "Unknown error";
+}
+
+int
+fz_cove_font_is(fz_context *ctx, fz_font *font, const char *name)
+{
+	const char *own;
+	int same;
+
+	fz_ft_lock(ctx);
+	own = FT_Get_Postscript_Name(font->ft_face);
+	same = own && !strcmp(own, name);
+	fz_ft_unlock(ctx);
+	return same;
 }
 
 static void
@@ -973,10 +1017,9 @@ fz_new_base14_font(fz_context *ctx, const char *name)
 	const unsigned char *data;
 	int size;
 	int x = find_base14_index(name);
-	fz_font *font;
 	if (x >= 0)
 	{
-		font = shared_font(&ctx->font->base14[x]);
+		fz_font *font = __atomic_load_n(&ctx->font->base14[x], __ATOMIC_ACQUIRE);
 		if (font)
 			return fz_keep_font(ctx, font);
 		data = fz_lookup_base14_font(ctx, name, &size);
@@ -1002,7 +1045,7 @@ fz_new_cjk_font(fz_context *ctx, int ordering)
 	fz_font *font;
 	if (ordering >= 0 && ordering < (int)nelem(ctx->font->cjk))
 	{
-		font = shared_font(&ctx->font->cjk[ordering]);
+		font = __atomic_load_n(&ctx->font->cjk[ordering], __ATOMIC_ACQUIRE);
 		if (font)
 			return fz_keep_font(ctx, font);
 		data = fz_lookup_cjk_font(ctx, ordering, &size, &index);
@@ -1038,32 +1081,46 @@ fz_new_builtin_font(fz_context *ctx, const char *name, int is_bold, int is_itali
 	return font;
 }
 
+/* The font's own width of a letter, in its units. Entered with the FreeType
+ * lock held. */
+static FT_Fixed
+natural_advance(fz_context *ctx, fz_font *font, int gid)
+{
+	FT_Fixed adv = 0;
+	FT_Error fterr = FT_Get_Advance(font->ft_face, gid, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_IGNORE_TRANSFORM, &adv);
+	if (fterr && fterr != FT_Err_Invalid_Argument)
+		fz_warn(ctx, "FT_Get_Advance(%s,%d): %s", font->name, gid, ft_error_string(fterr));
+	return adv;
+}
+
+/* Fudge the font matrix to stretch the glyph if we've substituted the font. */
+static int
+is_stretched(const fz_font *font)
+{
+	return font->flags.ft_stretch && font->width_table /* && font->wmode == 0 */;
+}
+
+static fz_matrix
+stretch_from(const fz_font *font, int gid, FT_Fixed adv, fz_matrix trm)
+{
+	float realw = adv * 1000.0f / ((FT_Face)font->ft_face)->units_per_EM;
+	float subw = gid < font->width_count ? font->width_table[gid] : font->width_default;
+
+	/* Sanity check scaling in case of broken metrics. */
+	return realw > 0 && subw > 0 ? fz_pre_scale(trm, subw / realw, 1) : trm;
+}
+
 static fz_matrix *
 fz_adjust_ft_glyph_width(fz_context *ctx, fz_font *font, int gid, fz_matrix *trm)
 {
-	/* Fudge the font matrix to stretch the glyph if we've substituted the font. */
-	if (font->flags.ft_stretch && font->width_table /* && font->wmode == 0 */)
+	if (is_stretched(font))
 	{
-		FT_Error fterr;
-		FT_Fixed adv = 0;
-		float subw;
-		float realw;
+		FT_Fixed adv;
 
 		fz_ft_lock(ctx);
-		fterr = FT_Get_Advance(font->ft_face, gid, FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING | FT_LOAD_IGNORE_TRANSFORM, &adv);
+		adv = natural_advance(ctx, font, gid);
 		fz_ft_unlock(ctx);
-		if (fterr && fterr != FT_Err_Invalid_Argument)
-			fz_warn(ctx, "FT_Get_Advance(%s,%d): %s", font->name, gid, ft_error_string(fterr));
-
-		realw = adv * 1000.0f / ((FT_Face)font->ft_face)->units_per_EM;
-		if (gid < font->width_count)
-			subw = font->width_table[gid];
-		else
-			subw = font->width_default;
-
-		/* Sanity check scaling in case of broken metrics. */
-		if (realw > 0 && subw > 0)
-			*trm = fz_pre_scale(*trm, subw / realw, 1);
+		*trm = stretch_from(font, gid, adv, *trm);
 	}
 
 	return trm;
@@ -1182,6 +1239,318 @@ retry_unhinted:
 	return face->glyph;
 }
 
+/*
+ * Cove: letters drawn by several threads at once.
+ *
+ * Only one thread at a time can use FreeType's fonts. So the outline of a
+ * letter is taken from the font once, at the size that all of them are loaded
+ * at, and kept with it. Everything after that is done by the same functions of
+ * FreeType as before, in a library of the thread's own: turning and moving the
+ * outline, which FT_Load_Glyph does last, then the pen, and filling it.
+ */
+
+struct fz_letter
+{
+	FT_Fixed advance; /* only if the font is stretched */
+	int stretched;
+	int flags;
+	int points, contours;
+	int32_t data[]; /* x and y of the points; then the ends of the contours; then the tags of the points */
+};
+
+/* Two thousand simple letters, or a few hundred very detailed ones. */
+#define MAX_LETTERS_SIZE (2 << 20)
+
+struct fz_letter_pen
+{
+	struct FT_MemoryRec_ memory;
+	FT_Library library;
+	FT_Stroker stroker;
+};
+
+extern const FT_Renderer_Class ft_smooth_renderer_class;
+
+void fz_drop_letter_pen(fz_context *ctx)
+{
+	fz_letter_pen *pen = ctx->letter_pen;
+
+	if (!pen)
+		return;
+	FT_Stroker_Done(pen->stroker);
+	FT_Done_Library(pen->library);
+	fz_free(ctx, pen);
+	ctx->letter_pen = NULL;
+}
+
+/* NULL if there is no memory for it. */
+static fz_letter_pen *
+letter_pen(fz_context *ctx)
+{
+	fz_letter_pen *pen = ctx->letter_pen;
+
+	if (pen)
+		return pen;
+	pen = fz_calloc_no_throw(ctx, 1, sizeof *pen);
+	if (!pen)
+		return NULL;
+	pen->memory.user = ctx;
+	pen->memory.alloc = ft_alloc;
+	pen->memory.free = ft_free;
+	pen->memory.realloc = ft_realloc;
+	if (FT_New_Library(&pen->memory, &pen->library))
+	{
+		fz_free(ctx, pen);
+		return NULL;
+	}
+	if (FT_Add_Module(pen->library, &ft_smooth_renderer_class.root) || FT_Stroker_New(pen->library, &pen->stroker))
+	{
+		FT_Done_Library(pen->library);
+		fz_free(ctx, pen);
+		return NULL;
+	}
+	return ctx->letter_pen = pen;
+}
+
+static void
+drop_letters(fz_context *ctx, fz_font *font)
+{
+	int i, k;
+
+	for (i = 0; font->letters && i < (font->glyph_count + 255) / 256; i++)
+	{
+		for (k = 0; font->letters[i] && k < 256; k++)
+			fz_free(ctx, font->letters[i][k]);
+		fz_free(ctx, font->letters[i]);
+	}
+	fz_free(ctx, font->letters);
+}
+
+static fz_letter *
+find_letter(const fz_font *font, int gid)
+{
+	fz_letter ***parts = __atomic_load_n(&font->letters, __ATOMIC_ACQUIRE);
+	fz_letter **part = parts ? __atomic_load_n(&parts[gid >> 8], __ATOMIC_ACQUIRE) : NULL;
+	return part ? __atomic_load_n(&part[gid & 255], __ATOMIC_ACQUIRE) : NULL;
+}
+
+/* Entered with the FreeType lock held. NULL if the font has no plain outline
+ * for this letter, or there is no memory. */
+static fz_letter *
+new_letter(fz_context *ctx, fz_font *font, int gid, size_t *size)
+{
+	FT_Face face = font->ft_face;
+	const FT_Outline *outline = &face->glyph->outline;
+	fz_letter *letter;
+	int32_t *data;
+	int i;
+
+	if (FT_Set_Char_Size(face, 65536, 65536, 72, 72)) /* should be 64, 64 */
+		return NULL;
+	FT_Set_Transform(face, NULL, NULL);
+	if (FT_Load_Glyph(face, gid, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) || face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
+		return NULL;
+
+	*size = sizeof *letter + outline->n_points * (2 * sizeof *data + sizeof *outline->tags) + outline->n_contours * sizeof *outline->contours;
+	letter = fz_malloc_no_throw(ctx, *size);
+	if (!letter)
+		return NULL;
+	data = letter->data;
+	letter->points = outline->n_points;
+	letter->contours = outline->n_contours;
+	letter->flags = outline->flags & ~FT_OUTLINE_OWNER;
+	for (i = 0; i < letter->points; i++)
+	{
+		FT_Vector p = outline->points[i];
+		*data++ = p.x;
+		*data++ = p.y;
+		if (data[-2] != p.x || data[-1] != p.y)
+		{
+			fz_free(ctx, letter);
+			return NULL;
+		}
+	}
+	if (letter->contours)
+		memcpy(data, outline->contours, letter->contours * sizeof *outline->contours);
+	if (letter->points)
+		memcpy((char *)data + letter->contours * sizeof *outline->contours, outline->tags, letter->points);
+	letter->stretched = is_stretched(font);
+	letter->advance = letter->stretched ? natural_advance(ctx, font, gid) : 0;
+	return letter;
+}
+
+/* Entered with the FreeType lock held, so nobody else adds letters. Says
+ * whether the font has it now. */
+static int
+keep_letter(fz_context *ctx, fz_font *font, int gid, fz_letter *letter, size_t size)
+{
+	fz_letter ***parts = font->letters;
+	fz_letter **part;
+
+	if (font->letters_size + size > MAX_LETTERS_SIZE)
+		return 0;
+	if (!parts)
+	{
+		parts = fz_calloc_no_throw(ctx, (font->glyph_count + 255) / 256, sizeof *parts);
+		if (!parts)
+			return 0;
+		__atomic_store_n(&font->letters, parts, __ATOMIC_RELEASE);
+	}
+	part = parts[gid >> 8];
+	if (!part)
+	{
+		part = fz_calloc_no_throw(ctx, 256, sizeof *part);
+		if (!part)
+			return 0;
+		__atomic_store_n(&parts[gid >> 8], part, __ATOMIC_RELEASE);
+	}
+	font->letters_size += size;
+	__atomic_store_n(&part[gid & 255], letter, __ATOMIC_RELEASE);
+	return 1;
+}
+
+static FT_Glyph
+outline_of(FT_Library library, const fz_letter *letter)
+{
+	const int32_t *data = letter->data;
+	FT_Glyph glyph;
+	FT_Outline *outline;
+	int i;
+
+	if (FT_New_Glyph(library, FT_GLYPH_FORMAT_OUTLINE, &glyph))
+		return NULL;
+	outline = &((FT_OutlineGlyph)glyph)->outline;
+	if (FT_Outline_New(library, letter->points, letter->contours, outline))
+	{
+		FT_Done_Glyph(glyph);
+		return NULL;
+	}
+	for (i = 0; i < letter->points; i++)
+	{
+		outline->points[i].x = *data++;
+		outline->points[i].y = *data++;
+	}
+	if (letter->contours)
+		memcpy(outline->contours, data, letter->contours * sizeof *outline->contours);
+	if (letter->points)
+		memcpy(outline->tags, (const char *)data + letter->contours * sizeof *outline->contours, letter->points);
+	outline->flags |= letter->flags;
+	return glyph;
+}
+
+static int
+stroker_width(const fz_stroke_state *state, fz_matrix ctm)
+{
+	float expansion = fz_matrix_expansion(ctm);
+	return state->linewidth * expansion * 64 / 2;
+}
+
+static void
+set_stroker(FT_Stroker stroker, const fz_stroke_state *state, int linewidth)
+{
+	FT_Stroker_LineJoin line_join =
+		state->linejoin == FZ_LINEJOIN_MITER ? FT_STROKER_LINEJOIN_MITER_FIXED :
+		state->linejoin == FZ_LINEJOIN_ROUND ? FT_STROKER_LINEJOIN_ROUND :
+		state->linejoin == FZ_LINEJOIN_BEVEL ? FT_STROKER_LINEJOIN_BEVEL :
+		FT_STROKER_LINEJOIN_MITER_VARIABLE;
+	FT_Stroker_LineCap line_cap =
+		state->start_cap == FZ_LINECAP_BUTT ? FT_STROKER_LINECAP_BUTT :
+		state->start_cap == FZ_LINECAP_ROUND ? FT_STROKER_LINECAP_ROUND :
+		state->start_cap == FZ_LINECAP_SQUARE ? FT_STROKER_LINECAP_SQUARE :
+		state->start_cap == FZ_LINECAP_TRIANGLE ? FT_STROKER_LINECAP_BUTT :
+		FT_STROKER_LINECAP_BUTT;
+
+	FT_Stroker_Set(stroker, linewidth, line_cap, line_join, state->miterlimit * 65536);
+}
+
+/* A letter, or with a stroke its outline. NULL if it has to be drawn the old
+ * way, which also tells what is wrong with it. */
+static fz_glyph *
+draw_letter(fz_context *ctx, fz_font *font, int gid, fz_matrix trm, const fz_stroke_state *state, int linewidth)
+{
+	fz_letter_pen *pen = letter_pen(ctx);
+	fz_letter *letter = NULL;
+	fz_glyph *result = NULL;
+	FT_Glyph glyph;
+	FT_Outline *outline;
+	FT_Matrix m;
+	FT_Error fterr;
+	size_t size;
+	int kept = 1;
+	float strength = fz_matrix_expansion(trm) * 0.02f;
+
+	if (!pen || gid < 0 || gid >= font->glyph_count)
+		return NULL;
+
+	letter = find_letter(font, gid);
+	if (!letter)
+	{
+		fz_ft_lock(ctx);
+		letter = find_letter(font, gid);
+		if (!letter)
+		{
+			letter = new_letter(ctx, font, gid, &size);
+			kept = letter && keep_letter(ctx, font, gid, letter, size);
+		}
+		fz_ft_unlock(ctx);
+		if (!letter)
+			return NULL;
+	}
+
+	glyph = letter->stretched == is_stretched(font) ? outline_of(pen->library, letter) : NULL;
+	if (letter->stretched)
+		trm = stretch_from(font, gid, letter->advance, trm);
+	if (!kept)
+		fz_free(ctx, letter);
+	if (font->flags.fake_italic)
+		trm = fz_pre_shear(trm, SHEAR, 0);
+
+	/* FreeType's matrices are 16.16 fixed-point numbers. */
+	if (!glyph || !(fabsf(trm.a) <= 512 && fabsf(trm.b) <= 512 && fabsf(trm.c) <= 512 && fabsf(trm.d) <= 512))
+	{
+		FT_Done_Glyph(glyph);
+		return NULL;
+	}
+
+	outline = &((FT_OutlineGlyph)glyph)->outline;
+	m.xx = trm.a * 64; /* should be 65536 */
+	m.yx = trm.b * 64;
+	m.xy = trm.c * 64;
+	m.yy = trm.d * 64;
+	FT_Outline_Transform(outline, &m);
+	FT_Outline_Translate(outline, (FT_Pos)(trm.e * 64), (FT_Pos)(trm.f * 64));
+
+	if (state)
+	{
+		set_stroker(pen->stroker, state, linewidth);
+		fterr = FT_Glyph_Stroke(&glyph, pen->stroker, 1);
+	}
+	else
+	{
+		fterr = 0;
+		if (font->flags.fake_bold)
+		{
+			FT_Outline_Embolden(outline, strength * 64);
+			FT_Outline_Translate(outline, -strength * 32, -strength * 32);
+		}
+	}
+	if (!fterr)
+		fterr = FT_Glyph_To_Bitmap(&glyph, FT_RENDER_MODE_NORMAL, 0, 1);
+
+	fz_try(ctx)
+	{
+		if (!fterr)
+		{
+			FT_BitmapGlyph bitmap = (FT_BitmapGlyph)glyph;
+			result = glyph_from_ft_bitmap(ctx, bitmap->left, bitmap->top, &bitmap->bitmap);
+		}
+	}
+	fz_always(ctx)
+		FT_Done_Glyph(glyph);
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+	return result;
+}
+
 fz_pixmap *
 fz_render_ft_glyph_pixmap(fz_context *ctx, fz_font *font, int gid, fz_matrix trm, int aa)
 {
@@ -1210,13 +1579,16 @@ fz_render_ft_glyph_pixmap(fz_context *ctx, fz_font *font, int gid, fz_matrix trm
 	return pixmap;
 }
 
-/* The glyph cache lock is always taken when this is called. */
 fz_glyph *
 fz_render_ft_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix trm, int aa)
 {
-	FT_GlyphSlot slot = do_ft_render_glyph(ctx, font, gid, trm, aa);
-	fz_glyph *glyph = NULL;
+	FT_GlyphSlot slot;
+	fz_glyph *glyph = aa > 0 ? draw_letter(ctx, font, gid, trm, NULL, 0) : NULL;
 
+	if (glyph)
+		return glyph;
+
+	slot = do_ft_render_glyph(ctx, font, gid, trm, aa);
 	if (slot == NULL)
 	{
 		fz_ft_unlock(ctx);
@@ -1244,15 +1616,11 @@ static FT_Glyph
 do_render_ft_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix trm, fz_matrix ctm, const fz_stroke_state *state, int aa)
 {
 	FT_Face face = font->ft_face;
-	float expansion = fz_matrix_expansion(ctm);
-	int linewidth = state->linewidth * expansion * 64 / 2;
 	FT_Matrix m;
 	FT_Vector v;
 	FT_Error fterr;
 	FT_Stroker stroker;
 	FT_Glyph glyph;
-	FT_Stroker_LineJoin line_join;
-	FT_Stroker_LineCap line_cap;
 
 	fz_adjust_ft_glyph_width(ctx, font, gid, &trm);
 
@@ -1290,19 +1658,7 @@ do_render_ft_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix tr
 		return NULL;
 	}
 
-	line_join =
-		state->linejoin == FZ_LINEJOIN_MITER ? FT_STROKER_LINEJOIN_MITER_FIXED :
-		state->linejoin == FZ_LINEJOIN_ROUND ? FT_STROKER_LINEJOIN_ROUND :
-		state->linejoin == FZ_LINEJOIN_BEVEL ? FT_STROKER_LINEJOIN_BEVEL :
-		FT_STROKER_LINEJOIN_MITER_VARIABLE;
-	line_cap =
-		state->start_cap == FZ_LINECAP_BUTT ? FT_STROKER_LINECAP_BUTT :
-		state->start_cap == FZ_LINECAP_ROUND ? FT_STROKER_LINECAP_ROUND :
-		state->start_cap == FZ_LINECAP_SQUARE ? FT_STROKER_LINECAP_SQUARE :
-		state->start_cap == FZ_LINECAP_TRIANGLE ? FT_STROKER_LINECAP_BUTT :
-		FT_STROKER_LINECAP_BUTT;
-
-	FT_Stroker_Set(stroker, linewidth, line_cap, line_join, state->miterlimit * 65536);
+	set_stroker(stroker, state, stroker_width(state, ctm));
 
 	fterr = FT_Get_Glyph(face->glyph, &glyph);
 	if (fterr)
@@ -1336,10 +1692,15 @@ do_render_ft_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix tr
 fz_glyph *
 fz_render_ft_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix trm, fz_matrix ctm, const fz_stroke_state *state, int aa)
 {
-	FT_Glyph glyph = do_render_ft_stroked_glyph(ctx, font, gid, trm, ctm, state, aa);
-	FT_BitmapGlyph bitmap = (FT_BitmapGlyph)glyph;
-	fz_glyph *result = NULL;
+	FT_Glyph glyph;
+	FT_BitmapGlyph bitmap;
+	fz_glyph *result = aa > 0 ? draw_letter(ctx, font, gid, trm, state, stroker_width(state, ctm)) : NULL;
 
+	if (result)
+		return result;
+
+	glyph = do_render_ft_stroked_glyph(ctx, font, gid, trm, ctm, state, aa);
+	bitmap = (FT_BitmapGlyph)glyph;
 	if (bitmap == NULL)
 	{
 		fz_ft_unlock(ctx);
@@ -1363,41 +1724,68 @@ fz_render_ft_stroked_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix tr
 	return result;
 }
 
-static fz_rect *
+/* The same as share_font, for a finished table. */
+static void *
+share_table(fz_context *ctx, void **place, void *table)
+{
+	void *there = NULL;
+	if (__atomic_compare_exchange_n(place, &there, table, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+		return table;
+	fz_free(ctx, table);
+	return there;
+}
+
+typedef struct fz_glyph_box
+{
+	fz_rect rect;
+	unsigned char state;
+} fz_glyph_box;
+
+/* Measure without a lock (a Type 3 glyph can itself draw text). Only the
+ * first finished measurement publishes, and the box is immutable thereafter. */
+static void
+publish_box(fz_glyph_box *box, fz_rect rect)
+{
+	unsigned char empty = 0;
+	if (__atomic_compare_exchange_n(&box->state, &empty, 1, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+	{
+		box->rect = rect;
+		__atomic_store_n(&box->state, 2, __ATOMIC_RELEASE);
+	}
+}
+
+static fz_glyph_box *
 get_gid_bbox(fz_context *ctx, fz_font *font, int gid)
 {
-	fz_rect **pages, *boxes;
-	int i;
+	fz_glyph_box **table, *part;
 
 	if (gid < 0 || gid >= font->glyph_count || !font->use_glyph_bbox)
 		return NULL;
 
-	/* Cove: threads share these tables, so each is filled before the others
-	 * can see it, and the first one published stays. */
-	pages = __atomic_load_n(&font->bbox_table, __ATOMIC_ACQUIRE);
-	if (pages == NULL) {
-		fz_rect **fresh = Memento_label(fz_calloc(ctx, (font->glyph_count + 255)/256, sizeof(fz_rect *)), "bbox_table(top)");
-		if (__atomic_compare_exchange_n(&font->bbox_table, &pages, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-			pages = fresh;
-		else
-			fz_free(ctx, fresh);
+	table = __atomic_load_n(&font->bbox_table, __ATOMIC_ACQUIRE);
+	if (table == NULL) {
+		table = Memento_label(fz_calloc(ctx, (font->glyph_count + 255)/256, sizeof(fz_glyph_box *)), "bbox_table(top)");
+		table = share_table(ctx, (void **)&font->bbox_table, table);
 	}
 
-	boxes = __atomic_load_n(&pages[gid>>8], __ATOMIC_ACQUIRE);
-	if (boxes == NULL) {
-		fz_rect *fresh = Memento_label(fz_malloc_array(ctx, 256, fz_rect), "bbox_table");
-		for (i = 0; i < 256; i++)
-			fresh[i] = fz_empty_rect;
-		if (__atomic_compare_exchange_n(&pages[gid>>8], &boxes, fresh, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-			boxes = fresh;
-		else
-			fz_free(ctx, fresh);
+	part = __atomic_load_n(&table[gid>>8], __ATOMIC_ACQUIRE);
+	if (part == NULL) {
+		part = Memento_label(fz_calloc(ctx, 256, sizeof *part), "bbox_table");
+		part = share_table(ctx, (void **)&table[gid>>8], part);
 	}
 
-	return &boxes[gid & 255];
+	return &part[gid & 255];
 }
 
-static fz_rect *
+const fz_rect *fz_cove_known_glyph_box(const fz_font *font, int gid)
+{
+	fz_glyph_box **table = __atomic_load_n(&font->bbox_table, __ATOMIC_ACQUIRE);
+	fz_glyph_box *part = table && gid >= 0 && gid < font->glyph_count ? __atomic_load_n(&table[gid >> 8], __ATOMIC_ACQUIRE) : NULL;
+	fz_glyph_box *box = part ? &part[gid & 255] : NULL;
+	return box && __atomic_load_n(&box->state, __ATOMIC_ACQUIRE) == 2 ? &box->rect : NULL;
+}
+
+static fz_rect
 fz_bound_ft_glyph(fz_context *ctx, fz_font *font, int gid)
 {
 	FT_Face face = font->ft_face;
@@ -1405,7 +1793,7 @@ fz_bound_ft_glyph(fz_context *ctx, fz_font *font, int gid)
 	FT_BBox cbox;
 	FT_Matrix m;
 	FT_Vector v;
-	fz_rect *bounds = get_gid_bbox(ctx, font, gid);
+	fz_rect bounds;
 
 	// TODO: refactor loading into fz_load_ft_glyph
 	// TODO: cache results
@@ -1441,8 +1829,8 @@ fz_bound_ft_glyph(fz_context *ctx, fz_font *font, int gid)
 	{
 		fz_warn(ctx, "FT_Load_Glyph(%s,%d,FT_LOAD_NO_HINTING): %s", font->name, gid, ft_error_string(fterr));
 		fz_ft_unlock(ctx);
-		bounds->x0 = bounds->x1 = trm.e;
-		bounds->y0 = bounds->y1 = trm.f;
+		bounds.x0 = bounds.x1 = trm.e;
+		bounds.y0 = bounds.y1 = trm.f;
 		return bounds;
 	}
 
@@ -1454,15 +1842,15 @@ fz_bound_ft_glyph(fz_context *ctx, fz_font *font, int gid)
 
 	FT_Outline_Get_CBox(&face->glyph->outline, &cbox);
 	fz_ft_unlock(ctx);
-	bounds->x0 = cbox.xMin * recip;
-	bounds->y0 = cbox.yMin * recip;
-	bounds->x1 = cbox.xMax * recip;
-	bounds->y1 = cbox.yMax * recip;
+	bounds.x0 = cbox.xMin * recip;
+	bounds.y0 = cbox.yMin * recip;
+	bounds.x1 = cbox.xMax * recip;
+	bounds.y1 = cbox.yMax * recip;
 
-	if (fz_is_empty_rect(*bounds))
+	if (fz_is_empty_rect(bounds))
 	{
-		bounds->x0 = bounds->x1 = trm.e;
-		bounds->y0 = bounds->y1 = trm.f;
+		bounds.x0 = bounds.x1 = trm.e;
+		bounds.y0 = bounds.y1 = trm.f;
 	}
 
 	return bounds;
@@ -1652,21 +2040,18 @@ fz_new_type3_font(fz_context *ctx, const char *name, fz_matrix matrix)
 	return font;
 }
 
-static void
+static fz_rect
 fz_bound_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 {
 	fz_display_list *list;
 	fz_device *dev;
-	fz_rect *r = get_gid_bbox(ctx, font, gid);
+	fz_rect r;
 
 	list = font->t3lists[gid];
 	if (!list)
-	{
-		*r = fz_empty_rect;
-		return;
-	}
+		return fz_empty_rect;
 
-	dev = fz_new_bbox_device(ctx, r);
+	dev = fz_new_bbox_device(ctx, &r);
 	fz_try(ctx)
 	{
 		fz_run_display_list(ctx, list, dev, font->t3matrix, fz_infinite_rect, NULL);
@@ -1683,7 +2068,8 @@ fz_bound_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 
 	/* Update font bbox with glyph's computed bbox if the font bbox is invalid */
 	if (font->flags.invalid_bbox)
-		font->bbox = fz_union_rect(font->bbox, *r);
+		font->bbox = fz_union_rect(font->bbox, r);
+	return r;
 }
 
 void
@@ -1691,6 +2077,8 @@ fz_prepare_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 {
 	fz_device *dev;
 	fz_rect d1_rect;
+	/* Cove: a glyph is not on the page yet, so there are no pixels for it. */
+	fz_cove_target *target = ctx->cove_target;
 
 	/* We've not already loaded this one! */
 	assert(font->t3lists[gid] == NULL);
@@ -1708,6 +2096,7 @@ fz_prepare_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 			FZ_DEVFLAG_LINEWIDTH_UNDEFINED |
 			FZ_DEVFLAG_DASH_PATTERN_UNDEFINED;
 
+	ctx->cove_target = NULL;
 	fz_try(ctx)
 	{
 		font->t3run(ctx, font->t3doc, font->t3resources, font->t3procs[gid], dev, fz_identity, NULL, NULL, NULL, NULL);
@@ -1717,6 +2106,7 @@ fz_prepare_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 	}
 	fz_always(ctx)
 	{
+		ctx->cove_target = target;
 		fz_drop_device(ctx, dev);
 	}
 	fz_catch(ctx)
@@ -1730,26 +2120,26 @@ fz_prepare_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 
 	if (font->t3flags[gid] & FZ_DEVFLAG_BBOX_DEFINED)
 	{
-		fz_rect *r = get_gid_bbox(ctx, font, gid);
-		*r = fz_transform_rect(d1_rect, font->t3matrix);
+		fz_rect rect = fz_transform_rect(d1_rect, font->t3matrix);
 
 		if (font->flags.invalid_bbox || !fz_contains_rect(font->bbox, d1_rect))
 		{
 			/* Either the font bbox is invalid, or the d1_rect returned is
 			 * incompatible with it. Either way, don't trust the d1 rect
 			 * and calculate it from the contents. */
-			fz_bound_t3_glyph(ctx, font, gid);
+			rect = fz_bound_t3_glyph(ctx, font, gid);
 			/* If we've still got an empty region, then just live with the
 			 * d1_rect. This is important for selection rectangles for empty
 			 * glyphs. */
-			if (fz_is_empty_rect(*r))
-				*r = fz_transform_rect(d1_rect, font->t3matrix);
+			if (fz_is_empty_rect(rect))
+				rect = fz_transform_rect(d1_rect, font->t3matrix);
 		}
+		publish_box(get_gid_bbox(ctx, font, gid), rect);
 	}
 	else
 	{
 		/* No bbox has been defined for this glyph, so compute it. */
-		fz_bound_t3_glyph(ctx, font, gid);
+		publish_box(get_gid_bbox(ctx, font, gid), fz_bound_t3_glyph(ctx, font, gid));
 	}
 }
 
@@ -1884,33 +2274,29 @@ fz_rect
 fz_bound_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix trm)
 {
 	fz_rect rect;
-	fz_rect *r = get_gid_bbox(ctx, font, gid);
-	if (r)
+	fz_glyph_box *box = get_gid_bbox(ctx, font, gid);
+	if (box)
 	{
+		rect = __atomic_load_n(&box->state, __ATOMIC_ACQUIRE) == 2 ? box->rect : fz_empty_rect;
 		/* If the bbox is infinite or empty, distrust it */
-		if (fz_is_infinite_rect(*r) || fz_is_empty_rect(*r))
+		if (fz_is_infinite_rect(rect) || fz_is_empty_rect(rect))
 		{
 			/* Get the real size from the glyph */
 			if (font->ft_face)
-				fz_bound_ft_glyph(ctx, font, gid);
+				rect = fz_bound_ft_glyph(ctx, font, gid);
 			else if (font->t3lists)
-				fz_bound_t3_glyph(ctx, font, gid);
+				rect = fz_bound_t3_glyph(ctx, font, gid);
 			else
 				/* If we can't get a real size, fall back to the font
 				 * bbox. */
-				*r = font->bbox;
+				rect = font->bbox;
 			/* If the real size came back as empty, then store it as
 			 * a very small rectangle to avoid us calling this same
 			 * check every time. */
-			if (fz_is_empty_rect(*r))
-			{
-				r->x0 = 0;
-				r->y0 = 0;
-				r->x1 = 0.0000001f;
-				r->y1 = 0.0000001f;
-			}
+			if (fz_is_empty_rect(rect))
+				rect = fz_make_rect(0, 0, 0.0000001f, 0.0000001f);
+			publish_box(box, rect);
 		}
-		rect = *r;
 	}
 	else
 	{
@@ -2081,27 +2467,18 @@ fz_encode_character(fz_context *ctx, fz_font *font, int ucs)
 		{
 			int pg = ucs >> 8;
 			int ix = ucs & 0xFF;
-			/* Cove: other threads read this table without the lock, so it
-			 * is filled before they can see it. */
-			uint16_t *glyphs = __atomic_load_n(&font->encoding_cache[pg], __ATOMIC_ACQUIRE);
-			if (!glyphs)
+			uint16_t *page = __atomic_load_n(&font->encoding_cache[pg], __ATOMIC_ACQUIRE);
+			if (!page)
 			{
-				uint16_t *fresh = fz_malloc_array(ctx, 256, uint16_t);
 				int i;
+				page = fz_malloc_array(ctx, 256, uint16_t);
 				fz_ft_lock(ctx);
-				glyphs = font->encoding_cache[pg];
-				if (!glyphs)
-				{
-					for (i = 0; i < 256; ++i)
-						fresh[i] = FT_Get_Char_Index(font->ft_face, (pg << 8) + i);
-					__atomic_store_n(&font->encoding_cache[pg], fresh, __ATOMIC_RELEASE);
-					glyphs = fresh;
-					fresh = NULL;
-				}
+				for (i = 0; i < 256; ++i)
+					page[i] = FT_Get_Char_Index(font->ft_face, (pg << 8) + i);
 				fz_ft_unlock(ctx);
-				fz_free(ctx, fresh);
+				page = share_table(ctx, (void **)&font->encoding_cache[pg], page);
 			}
-			return glyphs[ix];
+			return page[ix];
 		}
 		fz_ft_lock(ctx);
 		idx = FT_Get_Char_Index(font->ft_face, ucs);
@@ -2151,7 +2528,7 @@ fz_encode_character_by_glyph_name(fz_context *ctx, fz_font *font, const char *gl
 	if (font->ft_face)
 	{
 		fz_ft_lock(ctx);
-		glyph = ft_name_index(font->ft_face, glyphname);
+		glyph = ft_name_index(font->ft_face, NULL, glyphname);
 		if (glyph == 0)
 			glyph = ft_char_index(font->ft_face, fz_unicode_from_glyph_name(glyphname));
 		fz_ft_unlock(ctx);

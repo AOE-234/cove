@@ -155,7 +155,7 @@ impl PdfWindow {
                 return Task::none();
             }
             self.close_overflow();
-            self.menu = None;
+            self.close_tool_menu();
             self.name_popover = None;
             self.laser.options_open = false;
             let search = self.search_dropdown(false);

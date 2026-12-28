@@ -82,6 +82,12 @@ impl<M> Widget<M, Theme, iced::Renderer> for ReadingScroll<'_, M> {
             && let Some(p) = cursor.position()
         {
             match event {
+                // The press closes the menu that hides the bar, and no more.
+                Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                    if self.covered && cursor.is_over(g.grab) =>
+                {
+                    input = Cursor::Unavailable;
+                }
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                     if listening && cursor.is_over(g.grab) =>
                 {

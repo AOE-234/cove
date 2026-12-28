@@ -80,6 +80,7 @@ where
                 renderer,
                 mouse_interaction: mouse::Interaction::None,
                 redraw_at: None,
+                link_redraw: false,
                 preedit: None,
                 ime_state: None,
             },
@@ -171,6 +172,7 @@ where
     pub surface_version: u64,
     pub renderer: P::Renderer,
     pub redraw_at: Option<Instant>,
+    pub(super) link_redraw: bool,
     preedit: Option<Preedit<P::Renderer>>,
     ime_state: Option<(Rectangle, input_method::Purpose)>,
 }
@@ -200,6 +202,7 @@ where
         match redraw_request {
             RedrawRequest::NextFrame => {
                 if winit::platform::macos::WindowExtMacOS::document_link_running(&*self.raw) {
+                    self.link_redraw = true;
                     self.redraw_at = None;
                     return;
                 }

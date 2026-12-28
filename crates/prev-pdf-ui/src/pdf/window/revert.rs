@@ -8,7 +8,11 @@ impl PdfWindow {
     /// Drops the lists and open menus that belong to the document shown.
     pub(super) fn forget_shown_document(&mut self) {
         self.viewer_generation += 1;
+        if self.half_redacted() {
+            self.lasting_notice = None;
+        }
         self.outline_loaded = false;
+        self.forget_sharpening();
         self.notes_current_at = None;
         self.notes.clear();
         self.redaction_marks = 0;
@@ -42,8 +46,17 @@ impl PdfWindow {
             && !self.page_commands_wait()
             && self.live_reload_pending.is_none()
             && !self.save_failed
+            && !self.half_redacted()
             && !self.discarded
             && self.revert.is_none()
+    }
+
+    /// Whether edits are dropped while a sheet or a rename waits for its end.
+    pub fn refuses_edits(&self) -> bool {
+        self.rename_in_progress()
+            || self.redact_confirm.is_some()
+            || self.redact_confirm_pending.is_some()
+            || self.revert.is_some()
     }
 
     /// The versions Revert To's sheet shows, once listed.
@@ -74,12 +87,21 @@ impl PdfWindow {
                 Task::none()
             }
             RevertMessage::Cancel => {
-                if self.revert_to.take().is_none() && self.revert != Some(Sheet::Reverting) {
+                let asking = self.revert_to.take().is_some();
+                let waiting = self.revert == Some(Sheet::Saving);
+                if (!asking || waiting) && self.revert != Some(Sheet::Reverting) {
                     self.revert = None;
                 }
                 Task::none()
             }
-            RevertMessage::Confirm => self.revert_to_version(),
+            RevertMessage::Confirm => {
+                if self.revert_to.is_none() {
+                    return Task::none();
+                }
+                // The save after a pause may still be running.
+                self.revert = Some(Sheet::Saving);
+                self.revert_once_saved()
+            }
             RevertMessage::Done(result) => {
                 self.saves_running = self.saves_running.saturating_sub(1);
                 self.revert = None;
@@ -96,9 +118,9 @@ impl PdfWindow {
         }
     }
 
-    /// Lists the versions once the file holds every edit, or gives up when
-    /// a save failed, which a notice already says.
-    pub(super) fn list_versions(&mut self) -> Task<Message> {
+    /// Lists the versions, or puts the one confirmed back, once the file holds
+    /// every edit. Gives up when a save failed, which a notice already says.
+    pub(super) fn revert_once_saved(&mut self) -> Task<Message> {
         if self.revert != Some(Sheet::Saving) {
             return Task::none();
         }
@@ -106,11 +128,15 @@ impl PdfWindow {
             SaveState::Saved => {}
             SaveState::Failed => {
                 self.revert = None;
+                self.revert_to = None;
                 return Task::none();
             }
             // An edit the document answered only after the save was asked for.
             SaveState::Owed => return self.flush().unwrap_or_else(Task::none),
             SaveState::Saving => return Task::none(),
+        }
+        if let Some(version) = self.revert_to.take() {
+            return self.revert_to_version(version);
         }
         self.revert = Some(Sheet::Listing);
         let path = self.path.clone();
@@ -122,14 +148,9 @@ impl PdfWindow {
         )
     }
 
-    fn revert_to_version(&mut self) -> Task<Message> {
-        let Some(version) = self.revert_to.take() else {
-            return Task::none();
-        };
+    fn revert_to_version(&mut self, version: Version) -> Task<Message> {
         // Another tab of this PDF can still be typing.
-        if self.save_state() != SaveState::Saved
-            || self.peer_blocks_reload && self.has_sibling_tabs()
-        {
+        if self.peer_blocks_reload && self.has_sibling_tabs() {
             self.revert = None;
             self.notice = Some(crate::fl!("pdf-revert-unsaved"));
             return Task::none();
@@ -144,7 +165,7 @@ impl PdfWindow {
         self.saves_running += 1;
         let path = self.path.clone();
         Task::perform(
-            spawn(move || put_back(&path, &version, saving::file_identity(&stamp))),
+            spawn(move || put_back(&path, &version, crate::saving::pdf_file_identity(stamp))),
             |result| {
                 Message::Revert(RevertMessage::Done(
                     result.unwrap_or_else(|_| Err(crate::fl!("image-reverting-stopped"))),
@@ -159,7 +180,7 @@ impl PdfWindow {
         sheet: &'a Sheet,
     ) -> Element<'a, Message> {
         let cancel = Message::Revert(RevertMessage::Cancel);
-        if self.revert_to.is_some() {
+        if self.revert_to.is_some() && *sheet != Sheet::Saving {
             let revert = Message::Revert(RevertMessage::Confirm);
             versions::confirm(base, cancel, Some(revert))
         } else {

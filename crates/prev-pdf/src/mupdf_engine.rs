@@ -12,7 +12,7 @@ use mupdf::{Colorspace, Device, DisplayList, IRect, Matrix, MetadataName, Pixmap
 use crate::annotation::{Annotation, Field, Removed, StampContent};
 use crate::engine::{
     Bitmap, CropBox, Document, Engine, Error, ExportOptions, KeptObjects, Lifted, Link, LinkTarget,
-    Metadata, OutlineItem, PageDisplay, RemovedPage, Result,
+    Metadata, OutlineItem, PageDisplay, RedactionCheck, RemovedPage, Result,
 };
 use crate::geometry::{PixelRect, Point, Quad, Rect, Size};
 use crate::mupdf_visibility::Visibility;
@@ -20,7 +20,9 @@ use crate::text::{TextChar, TextLayout, TextLine};
 use crate::worker::FileStamp;
 use crate::{mupdf_annotations, mupdf_pages};
 
+mod offset;
 mod photo;
+use offset::{offset_quad, offset_rect};
 pub use photo::{PhotoEngine, ScreenColours};
 
 pub struct MupdfEngine;
@@ -49,6 +51,8 @@ struct MupdfDocument {
     /// rewrite the whole file, so the removed content does not survive in
     /// an earlier revision.
     rewrite: bool,
+    /// What the file must keep that is saved after a redaction.
+    promise: Option<mupdf_pages::Promise>,
     /// The password the document was opened with, if it needed one.
     password: Option<String>,
     /// What the last save left out of the file, for the document read
@@ -66,6 +70,9 @@ struct MupdfDocument {
     all_drawn: bool,
     /// The bytes of what is kept for undo, shared between removed pages.
     streams: mupdf_pages::KeptStreams,
+    /// The pages deleted since the file was last written, and after an undo those
+    /// deleted before.
+    gone: Vec<crate::engine::Gone>,
 }
 
 impl MupdfDocument {
@@ -88,6 +95,7 @@ impl MupdfDocument {
             document,
             photo: None,
             rewrite: false,
+            promise: None,
             password: None,
             left_out: None,
             carried: None,
@@ -95,6 +103,7 @@ impl MupdfDocument {
             tagged: OnceCell::new(),
             all_drawn: false,
             streams: Default::default(),
+            gone: Vec::new(),
         }
     }
 
@@ -313,6 +322,10 @@ impl Document for MupdfDocument {
             .collect()
     }
 
+    fn page_places(&self) -> Result<Vec<(i32, i32)>> {
+        mupdf_pages::page_places(&self.document)
+    }
+
     fn page_label(&self, index: usize) -> Option<String> {
         self.document
             .page_label(index)
@@ -381,7 +394,8 @@ impl Document for MupdfDocument {
         // in a one-page display copy.
         if mupdf_annotations::has_legacy_note_pin(&page)
             && !mupdf_pages::has_layers(&self.document).unwrap_or(true)
-            && let Ok(mut copy) = mupdf_pages::page_copy(&self.document, index, &|_| true, false)
+            && let Ok(mut copy) =
+                mupdf_pages::page_copy(&self.document, index, &|_| true, false, false)
             && let Ok(copied_page) = copy.load_pdf_page(0)
             && mupdf_annotations::refresh_legacy_note_pins(&mut copy, &copied_page).is_ok()
         {
@@ -389,7 +403,11 @@ impl Document for MupdfDocument {
         }
         let bounds = page.bounds()?;
         let list = crate::sharpen::page_list(&page, bounds)?;
+        let hides_pictures = mupdf_pages::has_hidden_layers(&self.document)?
+            // A page with something unread cannot tell, but it still shows.
+            && !crate::sharpen::tells_apart(&self.document, index, &list).unwrap_or(false);
         let mut display = MupdfPage::new(list, bounds, false);
+        display.hides_pictures = hides_pictures;
         display.page_transparency = Some(page.has_transparency());
         if let Some(photo) = &self.photo {
             let marks = Device::recording(bounds)?;
@@ -421,6 +439,7 @@ impl Document for MupdfDocument {
         annotation: &Annotation,
         content: Option<&StampContent>,
     ) -> Result<()> {
+        mupdf_annotations::number_marks(&mut self.document, page)?;
         let mut pdf_page = self.load_pdf_page(page)?;
         mupdf_annotations::update_annotation(
             &mut self.document,
@@ -433,8 +452,11 @@ impl Document for MupdfDocument {
     }
 
     fn remove_annotation(&mut self, page: usize, id: &str) -> Result<Removed> {
+        mupdf_annotations::number_marks(&mut self.document, page)?;
         let mut pdf_page = self.load_pdf_page(page)?;
-        let removed = mupdf_annotations::remove_annotation(&mut pdf_page, id)?;
+        let mut removed = mupdf_annotations::remove_annotation(&mut pdf_page, id)?;
+        // Tags that cannot be read do not keep the mark from being deleted.
+        let _ = mupdf_pages::untag(&self.document, &mut removed);
         pdf_page.update()?;
         Ok(removed)
     }
@@ -457,6 +479,7 @@ impl Document for MupdfDocument {
                 ));
             }
         }
+        mupdf_pages::retag(&self.document, removed)?;
         {
             let mut pdf_page = self.load_pdf_page(page)?;
             mupdf_annotations::restore_annotation(&self.document, &mut pdf_page, removed)?;
@@ -507,6 +530,19 @@ impl Document for MupdfDocument {
         !self.document.can_be_saved_incrementally()
     }
 
+    /// MuPDF's appending save starts with the file as it was read, and adds
+    /// nothing where nothing changed.
+    fn unchanged_bytes(&self) -> Option<Vec<u8>> {
+        if self.rewrite || self.has_changes() || self.was_repaired() {
+            return None;
+        }
+        let mut options = mupdf::pdf::PdfWriteOptions::default();
+        options.set_incremental(true);
+        let mut bytes = Vec::new();
+        let written = self.document.write_to_with_options(&mut bytes, options);
+        written.is_ok().then_some(bytes)
+    }
+
     fn save(&mut self) -> Result<Vec<u8>> {
         let mut options = mupdf::pdf::PdfWriteOptions::default();
         // A signature covers the file's bytes as signed, so a signed
@@ -533,10 +569,12 @@ impl Document for MupdfDocument {
         // stays in memory for undo.
         // An outline or structure tree can still refer to a deleted page.
         // Reserve its objects after cutting those links, before collection.
-        let (copy, in_use) =
-            mupdf_pages::clean_copy(&self.document, true, self.password.as_deref())?;
+        let password = self.password.as_deref();
+        let (copy, in_use, cuts) =
+            mupdf_pages::clean_copy(&self.document, true, password, &self.gone)?;
+        let carried = self.carried.as_ref();
         self.left_out =
-            mupdf_pages::left_out(&copy, &in_use, self.carried.as_ref(), &mut self.streams)?;
+            mupdf_pages::left_out(&copy, &in_use, cuts, &self.gone, carried, &mut self.streams)?;
         options
             .set_garbage_level(1)
             .set_compress(true)
@@ -562,11 +600,17 @@ impl Document for MupdfDocument {
     }
 
     fn remove_page(&mut self, page: usize) -> Result<RemovedPage> {
+        // First, as a refusal changes nothing.
+        mupdf_pages::check_page_list(&self.document)?;
+        if self.gone.is_empty() {
+            mupdf_pages::name_pages(&self.document)?;
+        }
         let removed = mupdf_pages::remove_page(&mut self.document, page, &mut self.streams)?;
         // Like redaction: what the page held, its form fields and grades
         // among it, must not survive in an earlier revision of the file
         // or as objects nothing leads to.
         self.rewrite = true;
+        self.gone.push(removed.gone.clone());
         Ok(removed)
     }
 
@@ -574,9 +618,23 @@ impl Document for MupdfDocument {
         let mut objects = vec![removed.object];
         objects.extend(removed.kept.0.iter().map(|object| object.number));
         objects.extend(removed.fields.iter().map(|field| field.object));
-        self.bring_back(&objects)?;
         self.all_drawn = false;
-        mupdf_pages::restore_page(&mut self.document, at, removed)
+        // What it shares comes back with entries of pages that stay deleted.
+        if let Some(carried) = &mut self.carried {
+            let gone = std::mem::take(&mut carried.2);
+            self.rewrite |= gone.iter().any(|gone| gone.page != removed.object);
+            self.gone.extend(gone.iter().cloned());
+        }
+        // First as it was when it went: what the save left out can lead to
+        // other pages deleted since.
+        let restored = mupdf_pages::put_back(&mut self.document, &removed.kept)
+            .and_then(|()| self.bring_back(&objects))
+            .and_then(|()| mupdf_pages::restore_page(&mut self.document, at, removed));
+        if restored.is_err() {
+            // The next save cleans up what is back without its page.
+            self.gone.push(removed.gone.clone());
+        }
+        restored
     }
 
     fn move_page(&mut self, from: usize, to: usize) -> Result<()> {
@@ -605,15 +663,27 @@ impl Document for MupdfDocument {
     }
 
     fn apply_redactions(&mut self) -> Result<usize> {
-        mupdf_pages::apply_redactions(&self.document, &mut self.rewrite)
+        let (applied, promise) =
+            mupdf_pages::apply_redactions(&mut self.document, &mut self.rewrite)?;
+        self.promise = promise;
+        Ok(applied)
+    }
+
+    /// A photo is saved as a picture, never as the PDF it is shown in.
+    fn redaction_check(&mut self) -> Option<RedactionCheck> {
+        let promise = self.promise.take().filter(|_| self.photo.is_none())?;
+        let password = self.password.clone();
+        Some(Box::new(move |saved| {
+            promise.check(saved, password.as_deref())
+        }))
     }
 
     fn export(&mut self, options: &ExportOptions) -> Result<Vec<u8>> {
-        mupdf_pages::export(&self.document, options)
+        mupdf_pages::export(&self.document, options, &self.gone)
     }
 
     fn copy_whole(&self) -> Result<Vec<u8>> {
-        mupdf_pages::copy_whole(&self.document)
+        mupdf_pages::copy_whole(&self.document, &self.gone)
     }
 
     fn lift_annotation(&self, page: usize, id: &str) -> Result<Lifted> {
@@ -633,13 +703,20 @@ impl Document for MupdfDocument {
         let kept = matches!(&self.draft, Some((on, id, _)) if *on == page && *id == annotation.id);
         let text_markup = matches!(annotation.kind, crate::annotation::Kind::Markup { .. });
         if fresh || !kept {
-            let copy = if text_markup {
+            let (copy, ids) = if text_markup {
                 // A text erase must show the native blend with the letters
                 // and other marks underneath. Work only on this preview copy.
-                mupdf_pages::page_copy(&self.document, page, &|_| true, false)?
+                (
+                    mupdf_pages::page_copy(&self.document, page, &|_| true, false, true)?,
+                    mupdf_annotations::mark_ids(&self.load_pdf_page(page)?),
+                )
             } else {
-                mupdf_pages::alone(&self.document, page, &annotation.id)?
+                (
+                    mupdf_pages::alone(&self.document, page, &annotation.id)?,
+                    vec![annotation.id.clone()],
+                )
             };
+            mupdf_annotations::name_copies(&copy.load_pdf_page(0)?, ids)?;
             self.draft = Some((page, annotation.id.clone(), copy));
         }
         let Some((_, _, copy)) = self.draft.as_mut() else {
@@ -666,6 +743,7 @@ fn page_display(document: &PdfDocument, transparent: bool) -> Result<Arc<dyn Pag
 
 struct MupdfPage {
     page_transparency: Option<bool>,
+    hides_pictures: bool,
     photo: Option<(Arc<photo::Background>, DisplayList)>,
     /// One cached variant per source display, shared across tiles and panes.
     enhanced: crate::sharpen::Cache,
@@ -683,6 +761,7 @@ impl MupdfPage {
     fn new(list: DisplayList, bounds: mupdf::Rect, transparent: bool) -> Self {
         MupdfPage {
             page_transparency: None,
+            hides_pictures: false,
             photo: None,
             enhanced: Default::default(),
             figures: OnceLock::new(),
@@ -736,25 +815,6 @@ impl MupdfPage {
     }
 }
 
-fn offset_rect(rect: mupdf::Rect, origin: mupdf::Rect) -> Rect {
-    Rect::new(
-        rect.x0 - origin.x0,
-        rect.y0 - origin.y0,
-        rect.x1 - origin.x0,
-        rect.y1 - origin.y0,
-    )
-}
-
-fn offset_quad(quad: mupdf::Quad, origin: &mupdf::Rect) -> Quad {
-    let point = |point: mupdf::Point| Point::new(point.x - origin.x0, point.y - origin.y0);
-    Quad {
-        ul: point(quad.ul),
-        ur: point(quad.ur),
-        ll: point(quad.ll),
-        lr: point(quad.lr),
-    }
-}
-
 impl PageDisplay for MupdfPage {
     fn page_transparency(&self) -> Option<bool> {
         self.page_transparency
@@ -788,6 +848,9 @@ impl PageDisplay for MupdfPage {
     }
 
     fn sharpened(&self, edits: &[crate::sharpen::Enhancement]) -> Result<Arc<dyn PageDisplay>> {
+        if self.hides_pictures && !edits.is_empty() {
+            return Err(crate::sharpen::mismatch());
+        }
         self.enhanced.get(edits, || {
             let (list, bytes) = crate::sharpen::enhanced(&self.list, self.bounds, edits)?;
             Ok((
@@ -949,7 +1012,7 @@ fn text_layout(
     layout
 }
 
-fn dictionary_rect(page: &PdfObject, key: &str) -> Option<Rect> {
+pub(crate) fn dictionary_rect(page: &PdfObject, key: &str) -> Option<Rect> {
     let array = page.get_dict_inheritable(key).ok()??;
     if !array.is_array().ok()? || array.len().ok()? != 4 {
         return None;
@@ -963,6 +1026,15 @@ fn dictionary_rect(page: &PdfObject, key: &str) -> Option<Rect> {
     let (a, b, c, d) = (value(0)?, value(1)?, value(2)?, value(3)?);
     let rect = Rect::new(a.min(c), b.min(d), a.max(c), b.max(d));
     (rect.width() > 0.0 && rect.height() > 0.0).then_some(rect)
+}
+
+pub(crate) fn user_unit(page: &PdfObject) -> f32 {
+    page.get_dict("UserUnit")
+        .ok()
+        .flatten()
+        .and_then(|unit| unit.as_float().ok())
+        .filter(|unit| *unit > 0.0)
+        .unwrap_or(1.0)
 }
 
 /// The size MuPDF would report for a page: the crop box within the media
@@ -981,13 +1053,7 @@ fn page_dictionary_size(page: &PdfObject) -> Option<Size> {
     if visible.width() <= 0.0 || visible.height() <= 0.0 {
         return None;
     }
-    let user_unit = page
-        .get_dict("UserUnit")
-        .ok()
-        .flatten()
-        .and_then(|unit| unit.as_float().ok())
-        .filter(|unit| *unit > 0.0)
-        .unwrap_or(1.0);
+    let user_unit = user_unit(page);
     let rotate = page
         .get_dict_inheritable("Rotate")
         .ok()
@@ -1100,16 +1166,21 @@ mod text_order_tests {
     }
 
     #[test]
-    fn partial_redaction_requires_a_whole_save_even_when_a_later_page_fails() {
+    fn redacting_changes_no_page_when_a_later_page_cannot_be_read() {
         let bytes = pdf_with_stream("BT /F1 18 Tf 72 600 Td (SECRET-1234) Tj ET");
         let mut doc = MupdfDocument::new(PdfDocument::from_bytes(&bytes).unwrap());
-        let mut root = doc.document.catalog().unwrap();
-        root.dict_put("Perms", doc.document.new_dict().unwrap())
-            .unwrap();
+        let root = doc.document.catalog().unwrap();
         let mut pages = root.get_dict("Pages").unwrap().unwrap();
-        // The page tree advertises a second page it cannot load.
+        // The second page says it stands in itself, so it cannot be loaded.
         let mut kids = pages.get_dict("Kids").unwrap().unwrap();
-        kids.array_push(doc.document.new_null()).unwrap();
+        let mut page = doc.document.new_dict().unwrap();
+        page.dict_put("Type", doc.document.new_name("Page").unwrap())
+            .unwrap();
+        let mut page = doc.document.add_object(&page).unwrap();
+        let itself = page.as_indirect().unwrap();
+        page.dict_put("Parent", doc.document.new_indirect(itself, 0).unwrap())
+            .unwrap();
+        kids.array_push(page).unwrap();
         pages
             .dict_put("Count", PdfObject::new_int(2).unwrap())
             .unwrap();
@@ -1119,27 +1190,25 @@ mod text_order_tests {
             Rect::new(60., 160., 250., 210.),
         );
         doc.add_annotation(0, &mark, None).unwrap();
-        assert!(doc.apply_redactions().is_err());
-        assert!(doc.annotations(0).unwrap().is_empty());
-        // Check Cove's independent safeguard even when MuPDF itself also
-        // refuses incremental writes after a successful page redaction.
-        assert!(doc.rewrite);
+        assert_eq!(doc.page_count(), Ok(2));
+        assert!(doc.display(1).is_err());
+        assert!(matches!(doc.apply_redactions(), Err(Error::Engine(_))));
+        assert!(!doc.rewrite);
         kids.array_delete(1).unwrap();
         pages
             .dict_put("Count", PdfObject::new_int(1).unwrap())
             .unwrap();
-        let saved = doc.save().unwrap();
-        let secret = b"SECRET-1234";
-        assert!(!saved.windows(secret.len()).any(|s| s == secret));
-        let reopened = MupdfEngine.open_bytes(&saved).unwrap();
-        assert!(
-            reopened
-                .display(0)
-                .unwrap()
-                .search("SECRET")
-                .unwrap()
-                .is_empty()
-        );
+        let mut saved = MupdfEngine.open_bytes(&doc.save().unwrap()).unwrap();
+        let found = |doc: &dyn Document| {
+            let text = doc.display(0).unwrap().text().unwrap();
+            (
+                doc.annotations(0).unwrap().len(),
+                text.search("SECRET").len(),
+            )
+        };
+        assert_eq!(found(&*saved), (1, 1));
+        assert_eq!(saved.apply_redactions(), Ok(1));
+        assert_eq!(found(&*saved), (0, 0));
     }
 
     #[test]

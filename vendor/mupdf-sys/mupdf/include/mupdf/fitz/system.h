@@ -124,10 +124,6 @@ typedef jmp_buf fz_jmp_buf;
 #define S_ISDIR(mode) ((mode) & S_IFDIR)
 #endif
 
-int64_t fz_stat_ctime(const char *path);
-int64_t fz_stat_mtime(const char *path);
-int fz_mkdir(char *path);
-
 
 /* inline is standard in C++. For some compilers we can enable it within
  * C too. Some compilers think they know better than we do about when

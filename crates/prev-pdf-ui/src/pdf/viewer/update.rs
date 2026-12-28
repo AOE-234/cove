@@ -120,6 +120,13 @@ impl PdfViewer {
                 self.apply_view_changed(view)
             }
             PdfMessage::ViewChanged(view) => {
+                if std::mem::take(&mut self.returning) {
+                    // The scroll it stood for went to a page out of sight.
+                    self.pending_scroll_to = None;
+                    if self.place_to_restore.is_none() {
+                        return self.returned(view);
+                    }
+                }
                 if self.is_stale_pre_scroll(&view) {
                     return Task::none();
                 }
@@ -142,8 +149,9 @@ impl PdfViewer {
                 let display = Arc::clone(self.displays.entry(page).or_insert(display));
                 self.touch_display(page);
                 let copy_text = if self
-                    .pending_copy
-                    .is_some_and(|copy| copy.pages().contains(&page))
+                    .pending_uses
+                    .iter()
+                    .any(|(copy, _)| copy.pages().contains(&page))
                 {
                     self.request_text(page, &display)
                 } else {
@@ -178,13 +186,19 @@ impl PdfViewer {
             {
                 Task::none()
             }
-            PdfMessage::PreviewReady(page, _, handle) => {
+            PdfMessage::PreviewReady(page, generation, handle) => {
                 self.previews_requested.remove(&page);
                 if let Some(handle) = handle {
                     crate::memory_budget::incoming(crate::memory_budget::size(&handle));
                     self.previews.insert(page, handle);
                     self.trim_page_caches();
                     self.previews_stale.remove(&page);
+                }
+                // Its tiles waited for this answer, even for a failure.
+                if !self.screen_edits(page).is_empty()
+                    && self.sharpened.insert(page, generation) != Some(generation)
+                {
+                    return self.schedule();
                 }
                 Task::none()
             }
@@ -195,6 +209,7 @@ impl PdfViewer {
             PdfMessage::TextReady(page, read_from, text, ticket) => {
                 // A cancelled worker can still deliver an answer, including
                 // a failure, after the same page has been requested again.
+                let asked = ticket.is_some();
                 if let Some(ticket) = ticket {
                     if !self
                         .texts_requested
@@ -205,7 +220,7 @@ impl PdfViewer {
                     }
                     self.texts_requested.remove(&page);
                 }
-                self.text_ready(page, &read_from, text)
+                self.text_ready(page, &read_from, text, asked)
             }
             PdfMessage::OcrReady {
                 page,
@@ -467,7 +482,14 @@ impl PdfViewer {
                     self.handle_message(*message)
                 }
             }
-            PdfMessage::Fresh(..) => Task::none(),
+            PdfMessage::Fresh(revision, message) => {
+                if let PdfMessage::Editing(editing::EditMessage::LoupeRendered(render)) = *message
+                    && revision.alive.is(&self.alive)
+                {
+                    self.loupe_missed(*render);
+                }
+                Task::none()
+            }
             PdfMessage::Restructured(sent, result) => {
                 self.zoom_anchor = None;
                 self.restructured(sent, result)
@@ -493,6 +515,21 @@ impl PdfViewer {
             self.zoom_anchor = None;
         }
         false
+    }
+
+    /// The scroller's first report since the tab shows again. Where it missed
+    /// a scroll, the page goes back to the place every command acts on.
+    fn returned(&mut self, mut view: Area) -> Task<PdfMessage> {
+        if (view.x - self.view.x).abs() <= 1.5 && (view.y - self.view.y).abs() <= 1.5 {
+            (view.x, view.y) = (self.view.x, self.view.y);
+            if view == self.view {
+                // What lies ahead was given up when the tab was left.
+                return self.schedule();
+            }
+        } else {
+            self.carry_place();
+        }
+        self.apply_view_changed(view)
     }
 
     pub(in crate::pdf) fn has_stale_canvas_view(&self, view: &Area) -> bool {

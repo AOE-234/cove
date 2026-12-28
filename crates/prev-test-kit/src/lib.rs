@@ -13,6 +13,17 @@ pub use pdf::PdfBuilder;
 mod tests;
 pub use tests::*;
 
+/// Settings that read no words from pictures: blank test pages look scanned.
+/// Turn it on where a test reads some.
+pub fn settings() -> prev_store::settings::Settings {
+    prev_store::settings::Settings {
+        live_text_ocr: false,
+        ..Default::default()
+    }
+}
+
+pub const EVERY_READER: [&str; 4] = ["pdf", "png", "svg", "md"];
+
 /// Common vocabulary for the five headless app test binaries.
 pub mod prelude {
     pub struct OnDrop(pub fn());

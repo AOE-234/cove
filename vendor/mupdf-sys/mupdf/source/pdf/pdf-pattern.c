@@ -78,6 +78,11 @@ pdf_load_pattern(fz_context *ctx, pdf_document *doc, pdf_obj *dict)
 		pat->xstep = pdf_dict_get_real(ctx, dict, PDF_NAME(XStep));
 		pat->ystep = pdf_dict_get_real(ctx, dict, PDF_NAME(YStep));
 		pat->bbox = pdf_dict_get_rect(ctx, dict, PDF_NAME(BBox));
+		/* Cove: a pattern has to move from cell to cell. */
+		if (pat->xstep == 0)
+			pat->xstep = pat->bbox.x1 > pat->bbox.x0 ? pat->bbox.x1 - pat->bbox.x0 : 1;
+		if (pat->ystep == 0)
+			pat->ystep = pat->bbox.y1 > pat->bbox.y0 ? pat->bbox.y1 - pat->bbox.y0 : 1;
 		pat->matrix = pdf_dict_get_matrix(ctx, dict, PDF_NAME(Matrix));
 
 		pat->resources = pdf_dict_get(ctx, dict, PDF_NAME(Resources));

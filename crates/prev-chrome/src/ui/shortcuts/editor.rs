@@ -72,13 +72,13 @@ catalog! {
         Action::Pointer(true), "pointer-hand", "Hand";
         Action::Pointer(false), "pointer-cursor", "Cursor";
         Action::LaserPointer, "laser-pointer", "Laser Pointer";
-        Action::Tool(ToolKey::Pen), "pen", "Pen (Freehand)";
+        Action::Tool(ToolKey::Pen), "pen", "Pen";
         Action::Tool(ToolKey::Highlight), "highlight", "Highlight";
         Action::Tool(ToolKey::Underline), "underline", "Underline";
         Action::Tool(ToolKey::Strike), "strikethrough", "Strikethrough";
         Action::Tool(ToolKey::Squiggly), "squiggly", "Squiggly Underline";
-        Action::Tool(ToolKey::Note), "add-note", "Add Note";
-        Action::Tool(ToolKey::Text), "text-box", "Text Box";
+        Action::Tool(ToolKey::Note), "add-note", "Note";
+        Action::Tool(ToolKey::Text), "text-box", "Text";
         Action::Tool(ToolKey::Eraser), "eraser", "Circle Eraser";
         Action::Tool(ToolKey::StrokeEraser), "stroke-eraser", "Stroke Eraser";
         Action::Tool(ToolKey::Shape), "shape", "Last Shape";
@@ -92,10 +92,10 @@ catalog! {
         Action::Tool(ToolKey::Draw(Shape::SpeechBubble)), "speech-bubble", "Speech Bubble";
         Action::Tool(ToolKey::Draw(Shape::Loupe)), "loupe", "Loupe";
         Action::Tool(ToolKey::Draw(Shape::Mask)), "mask", "Mask";
-        Action::Tool(ToolKey::Signature), "signature", "Signatures";
+        Action::Tool(ToolKey::Signature), "signature", "Sign";
         Action::Tool(ToolKey::Stamp), "stamp", "Paste Image Stamp";
         Action::Tool(ToolKey::Area), "select-area", "Select Area";
-        Action::Tool(ToolKey::Redact), "redact", "Mark for Redaction";
+        Action::Tool(ToolKey::Redact), "redact", "Redact";
         Action::Crop, "crop", "Crop";
         Action::ShowMarkup, "markup", "Show Markup Toolbar";
     ]

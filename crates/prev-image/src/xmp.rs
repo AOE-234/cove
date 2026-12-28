@@ -53,7 +53,11 @@ fn png_itxt_text(contents: &[u8]) -> Option<Vec<u8>> {
 
 /// A JPEG, PNG or WebP file taken apart, to read or change its notes.
 pub(crate) fn open(file: impl Into<Bytes>) -> Option<DynImage> {
-    DynImage::from_bytes(file.into()).ok().flatten()
+    let file = file.into();
+    if crate::riff::has_lists(&file) {
+        return None;
+    }
+    DynImage::from_bytes(file).ok().flatten()
 }
 
 /// The XMP packet of a JPEG, PNG, WebP or TIFF file, if it has one.
@@ -167,6 +171,35 @@ pub(crate) fn further_on(image: &DynImage) -> Result<Vec<u8>, ()> {
         packet.extend_from_slice(&part[40..]);
     }
     (packet.len() == size).then_some(packet).ok_or(())
+}
+
+/// Takes the rest of a JPEG's packet along as it is, when the packet names it
+/// by its number. The number belongs to the rest, whatever the packet says.
+/// Some phones keep the whole untouched picture there, or its depth. Those
+/// would show what was cut away, and no longer fit an edited photo.
+pub(crate) fn carry_further(from: &DynImage, to: &mut DynImage, packet: &[u8]) {
+    const LONGEST_WORD: usize = 1024;
+    let (DynImage::Jpeg(from_jpeg), DynImage::Jpeg(to)) = (from, to) else {
+        return;
+    };
+    let further = further_on(from).unwrap_or_default();
+    let picture = std::str::from_utf8(&further).map_or(true, |text| {
+        let word = |c: char| !c.is_ascii_alphanumeric() && !matches!(c, '+' | '/' | '=');
+        ["Thumbnails", "/9j/", "iVBOR", "UklGR"]
+            .iter()
+            .any(|start| text.contains(start))
+            || text.split(word).any(|word| word.len() > LONGEST_WORD)
+    });
+    if further.is_empty() || picture {
+        return;
+    }
+    let more =
+        |s: &&JpegSegment| s.marker() == markers::APP1 && s.contents().starts_with(JPEG_MORE_XMP);
+    let parts: Vec<_> = from_jpeg.segments().iter().filter(more).cloned().collect();
+    let number = parts[0].contents()[JPEG_MORE_XMP.len()..][..32].to_vec();
+    if packet.windows(32).any(|part| part == number) {
+        to.segments_mut().splice(0..0, parts);
+    }
 }
 
 /// Replaces or adds the XMP packet. False, and nothing changed, when the
@@ -300,11 +333,11 @@ fn reset_orientation(packet: &mut [u8]) {
     }
     let text = text.trim_end_matches('\0');
     let wrapped;
-    let (doc, offset) = match roxmltree::Document::parse(text) {
+    let (doc, offset) = match crate::guard::notes(text) {
         Ok(doc) => (doc, 0),
         Err(_) => {
             wrapped = format!("{ROOT}{text}</root>");
-            let Ok(doc) = roxmltree::Document::parse(&wrapped) else {
+            let Ok(doc) = crate::guard::notes(&wrapped) else {
                 return;
             };
             (doc, ROOT.len())

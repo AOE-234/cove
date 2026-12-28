@@ -8,7 +8,17 @@ use prev_pdf::geometry::{Point, Rect};
 
 use super::markup::{self, handle_positions};
 
-/// Maps page points to frame coordinates.
+/// More than four times the largest page at the largest zoom.
+const FAR: f32 = 1_000_000.0;
+
+#[expect(clippy::manual_clamp, reason = "clamp lets through what is no number")]
+fn near(value: f32) -> f32 {
+    value.max(-FAR).min(FAR)
+}
+
+/// Maps page points to frame coordinates. A broken file may place a mark
+/// farther out than numbers reach; its drawing stops at [`FAR`], and the mark
+/// itself stays as it is.
 pub struct Mapping {
     /// Frame position of the page's top-left corner.
     pub origin: iced::Point,
@@ -19,15 +29,17 @@ pub struct Mapping {
 impl Mapping {
     pub fn point(&self, point: Point) -> iced::Point {
         iced::Point::new(
-            self.origin.x + point.x * self.scale,
-            self.origin.y + point.y * self.scale,
+            near(self.origin.x + point.x * self.scale),
+            near(self.origin.y + point.y * self.scale),
         )
     }
 
     pub(super) fn rect(&self, rect: Rect) -> (iced::Point, Size) {
+        let origin = self.point(Point::new(rect.x0, rect.y0));
+        let side = |length: f32, from: f32| (length * self.scale).max(-FAR).min(FAR - from);
         (
-            self.point(Point::new(rect.x0, rect.y0)),
-            Size::new(rect.width() * self.scale, rect.height() * self.scale),
+            origin,
+            Size::new(side(rect.width(), origin.x), side(rect.height(), origin.y)),
         )
     }
 }
@@ -48,6 +60,19 @@ pub(super) fn highlight_tint(style: &Style) -> Color {
 pub(super) fn axis_aligned(quad: &prev_pdf::geometry::Quad) -> bool {
     ((quad.ul.y - quad.ur.y).abs() < 0.05 && (quad.ul.x - quad.ll.x).abs() < 0.05)
         || ((quad.ul.x - quad.ur.x).abs() < 0.05 && (quad.ul.y - quad.ll.y).abs() < 0.05)
+}
+
+/// Where an underline, squiggly line or strikethrough runs: along the bottom
+/// or the middle of its text, whichever way the text is turned.
+fn text_line(markup: &TextMarkup, quad: &prev_pdf::geometry::Quad) -> [Point; 2] {
+    [(quad.ll, quad.ul), (quad.lr, quad.ur)].map(|(bottom, top)| {
+        let (x, y) = (top.x - bottom.x, top.y - bottom.y);
+        let up = match markup {
+            TextMarkup::StrikeOut => 0.5,
+            _ => (1.0 / x.hypot(y).max(1.0)).min(0.5),
+        };
+        Point::new(bottom.x + x * up, bottom.y + y * up)
+    })
 }
 
 fn polyline(points: &[Point], mapping: &Mapping, closed: bool) -> Path {
@@ -101,7 +126,7 @@ fn arrow_head(from: Point, tip: Point, size: f32) -> Vec<Point> {
 /// The line a mark of `style` is drawn with, `dash` being its dashes.
 fn outline<'a>(style: &Style, mapping: &Mapping, dash: &'a [f32], line: Rgb) -> Stroke<'a> {
     Stroke {
-        width: (style.line_width * mapping.scale).max(1.0),
+        width: near(style.line_width * mapping.scale).max(1.0),
         line_cap: LineCap::Round,
         line_join: LineJoin::Round,
         line_dash: LineDash {
@@ -214,10 +239,9 @@ pub fn paint(
             quads,
         } => {
             for quad in quads {
-                let bounds = quad.bounds();
                 match markup {
                     TextMarkup::Highlight if axis_aligned(quad) => {
-                        let (origin, size) = mapping.rect(bounds);
+                        let (origin, size) = mapping.rect(quad.bounds());
                         frame.fill_rectangle(origin, size, highlight_tint(style));
                     }
                     TextMarkup::Highlight => {
@@ -230,16 +254,8 @@ pub fn paint(
                         );
                     }
                     _ => {
-                        let y = match markup {
-                            TextMarkup::StrikeOut => (bounds.y0 + bounds.y1) / 2.0,
-                            _ => bounds.y1 - 1.0,
-                        };
                         frame.stroke(
-                            &polyline(
-                                &[Point::new(bounds.x0, y), Point::new(bounds.x1, y)],
-                                mapping,
-                                false,
-                            ),
+                            &polyline(&text_line(markup, quad), mapping, false),
                             Stroke::default()
                                 .with_color(color(
                                     super::paper::pen(markup_color(style), paper_mode),
@@ -332,7 +348,7 @@ impl<M> iced::widget::canvas::Program<M> for NoteGlyph {
 
 pub fn note_focus(frame: &mut Frame, annotation: &Annotation, mapping: &Mapping, color: Color) {
     let rect = markup::frame(annotation);
-    let radius = rect.width().min(rect.height()) * mapping.scale / 2.0;
+    let radius = near(rect.width().min(rect.height()) * mapping.scale / 2.0);
     frame.stroke(
         &Path::circle(mapping.point(rect.center()), radius),
         Stroke::default().with_color(color).with_width(1.5),
@@ -423,7 +439,7 @@ pub fn circle_ink(
     let style = annotation.style;
     let rgb = super::paper::pen(style.color.unwrap_or(Rgb::BLACK), paper_mode);
     let ink = color(rgb, style.opacity);
-    let width = style.line_width * mapping.scale;
+    let width = near(style.line_width * mapping.scale);
     let segments = [style.dash_length() * mapping.scale; 2];
     let stroke = Stroke {
         line_cap: LineCap::Round,
@@ -715,3 +731,88 @@ const SELECTION_LINE: Color = Color {
 
 /// The selection line of a redaction mark: its red at half opacity.
 const REDACTION_LINE: Color = Color::from_rgba(0.85, 0.1, 0.1, 0.5);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn far_marks_stop_where_nothing_can_be_shown() {
+        let mapping = Mapping {
+            origin: iced::Point::new(-312.5, 40.25),
+            scale: 16.0,
+        };
+        for value in [3e38, 1e9, f32::INFINITY, f32::NAN] {
+            for (x, y) in [(value, 1.0), (1.0, -value)] {
+                let point = mapping.point(Point::new(x, y));
+                let (origin, size) = mapping.rect(Rect::new(-x, -y, x, y));
+                for reached in [
+                    point.x,
+                    point.y,
+                    origin.x + size.width,
+                    origin.y + size.height,
+                ] {
+                    assert!(reached.abs() <= 2.0 * FAR, "{x} {y}: {reached}");
+                }
+            }
+        }
+        let (origin, size) = mapping.rect(Rect::new(-1e9, 0.0, 1e9, 10.0));
+        assert!(origin.x < 0.0 && origin.x + size.width > 10_000.0);
+    }
+
+    #[test]
+    fn lines_on_text_follow_the_way_it_is_turned() {
+        use prev_pdf::geometry::Quad;
+        let level = Quad::from(Rect::new(100.0, 200.0, 180.0, 212.0));
+        for markup in [TextMarkup::Underline, TextMarkup::Squiggly] {
+            assert_eq!(
+                text_line(&markup, &level),
+                [Point::new(100.0, 211.0), Point::new(180.0, 211.0)]
+            );
+        }
+        assert_eq!(
+            text_line(&TextMarkup::StrikeOut, &level),
+            [Point::new(100.0, 206.0), Point::new(180.0, 206.0)]
+        );
+        // Read upwards: the bottom of the text is on its right.
+        let upwards = Quad {
+            ul: Point::new(100.0, 280.0),
+            ur: Point::new(100.0, 200.0),
+            ll: Point::new(112.0, 280.0),
+            lr: Point::new(112.0, 200.0),
+        };
+        assert_eq!(
+            text_line(&TextMarkup::Underline, &upwards),
+            [Point::new(111.0, 280.0), Point::new(111.0, 200.0)]
+        );
+        assert_eq!(
+            text_line(&TextMarkup::StrikeOut, &upwards),
+            [Point::new(106.0, 280.0), Point::new(106.0, 200.0)]
+        );
+        let none = text_line(&TextMarkup::Underline, &Quad::default());
+        assert_eq!(none, [Point::default(); 2]);
+    }
+
+    #[test]
+    fn marks_on_the_largest_page_keep_their_place() {
+        let mapping = Mapping {
+            origin: iced::Point::new(-312.5, 40.25),
+            scale: 16.0,
+        };
+        let rect = Rect::new(-20.3, 0.1, 14_400.0, 14_399.7);
+        let (origin, size) = mapping.rect(rect);
+        assert_eq!(
+            (origin.x, origin.y),
+            (-312.5 + rect.x0 * 16.0, 40.25 + rect.y0 * 16.0)
+        );
+        assert_eq!(
+            (size.width, size.height),
+            (rect.width() * 16.0, rect.height() * 16.0)
+        );
+        let corner = mapping.point(Point::new(rect.x1, rect.y1));
+        assert_eq!(
+            (corner.x, corner.y),
+            (-312.5 + rect.x1 * 16.0, 40.25 + rect.y1 * 16.0)
+        );
+    }
+}

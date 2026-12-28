@@ -270,7 +270,6 @@ pages-paste = { $count ->
     [one] Incolla pagina
    *[other] Incolla { $count } pagine
 }
-pages-crop = Ritaglia alla selezione
 pages-select-all = Seleziona tutte le pagine
 pages-delete = { $count ->
     [one] Elimina pagina
@@ -297,8 +296,8 @@ pages-redactions-applied = { $count ->
 pages-forget-versions-failed = Impossibile eliminare le versioni precedenti: { $error }
 pages-redact-title = Applicare gli oscuramenti?
 pages-redact-body = { $count ->
-    [one] Testo, immagini e disegni sotto il segno vengono rimossi definitivamente dal documento, e il segno diventa un riquadro nero. L'operazione non si può annullare, e le versioni precedenti di questo file conservate da Cove vengono eliminate.
-   *[other] Testo, immagini e disegni sotto i { $count } segni vengono rimossi definitivamente dal documento, e i segni diventano riquadri neri. L'operazione non si può annullare, e le versioni precedenti di questo file conservate da Cove vengono eliminate.
+    [one] Testo, immagini, disegni, annotazioni e campi dei moduli sotto il segno vengono rimossi definitivamente dal documento, e il segno diventa un riquadro nero. L'operazione non si può annullare, e le versioni precedenti di questo file conservate da Cove vengono eliminate.
+   *[other] Testo, immagini, disegni, annotazioni e campi dei moduli sotto i { $count } segni vengono rimossi definitivamente dal documento, e i segni diventano riquadri neri. L'operazione non si può annullare, e le versioni precedenti di questo file conservate da Cove vengono eliminate.
 }
 # Button that applies redactions.
 pages-redact-apply = Applica
@@ -745,6 +744,7 @@ menu-zoom-to-fit = Adatta alla finestra
 menu-inspector = Mostra Inspector
 menu-slideshow = Presentazione
 menu-full-screen = Attiva modalità a tutto schermo
+menu-exit-full-screen = Esci da modalità a tutto schermo
 menu-go = Vai
 menu-next-page = Pagina successiva
 menu-previous-page = Pagina precedente

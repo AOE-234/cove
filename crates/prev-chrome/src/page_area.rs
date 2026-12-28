@@ -47,8 +47,22 @@ pub fn pan_command(keys: Modifiers) -> bool {
     keys.command() && !keys.control() && !keys.alt()
 }
 
+// How many pages were built so far. A new one may start with keys that are
+// up by then, so `tab_keep` tells it what the window last said.
+thread_local!(pub static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+struct Built;
+
+impl Default for Built {
+    fn default() -> Self {
+        BUILT.set(BUILT.get() + 1);
+        Self
+    }
+}
+
 #[derive(Default)]
 pub struct Input {
+    _built: Built,
     pub modifiers: Modifiers,
     pub panning: bool,
     dragged: bool,

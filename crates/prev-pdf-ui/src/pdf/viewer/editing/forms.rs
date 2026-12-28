@@ -76,6 +76,9 @@ impl PdfViewer {
     }
 
     pub(super) fn tab_field(&mut self, back: bool) -> Task<PdfMessage> {
+        if self.edit.nothing_chosen {
+            return Task::none();
+        }
         let open = self.edit.field.is_some();
         let commit = self.commit_field();
         // Saving or Esc leaves the field. Carry on from there.
@@ -187,6 +190,29 @@ impl PdfViewer {
         edit.value = value;
         self.edit.field = Some(edit);
         task
+    }
+
+    /// After a failed change, the open tick box, button or choice holds what
+    /// the page has, or a later change still on its way. Typed words stay.
+    pub(super) fn reread_field(&mut self, owner: i32) {
+        let Some(edit) = self.edit.field.as_mut().filter(|edit| {
+            edit.field.owner == owner && !matches!(edit.field.kind, FieldKind::Text { .. })
+        }) else {
+            return;
+        };
+        let sent = self.edit.pending_fields.get(&owner).map(|(_, value)| value);
+        let shown = self.markup.get(&edit.page).and_then(|markup| {
+            let field = markup.fields.iter().find(|field| field.id == edit.field.id);
+            field.map(|field| &field.value)
+        });
+        let Some(value) = sent.or(shown) else {
+            return;
+        };
+        if edit.value == edit.field.value {
+            edit.value.clone_from(value);
+            self.edit.field_size = edit.field.text_size(edit.field.label(value));
+        }
+        edit.field.value.clone_from(value);
     }
 
     pub(super) fn step_choice(&mut self, back: bool) {

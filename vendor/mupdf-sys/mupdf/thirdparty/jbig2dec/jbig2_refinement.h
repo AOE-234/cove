@@ -37,6 +37,12 @@ jbig2_decode_refinement_region(Jbig2Ctx *ctx,
                                const Jbig2RefinementRegionParams *params, Jbig2ArithState *as, Jbig2Image *image, Jbig2ArithCx *GB_stats);
 
 /* 7.4 */
+int
+jbig2_decode_refinement_region_huffman(Jbig2Ctx *ctx,
+                                       Jbig2Segment *segment,
+                                       const Jbig2RefinementRegionParams *params, Jbig2HuffmanState *hs, const byte *data, size_t size,
+                                       size_t region_size, Jbig2Image *image, Jbig2ArithCx *GR_stats);
+
 int jbig2_refinement_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segment_data);
 
 #endif /* _JBIG2_REFINEMENT_H */

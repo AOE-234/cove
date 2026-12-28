@@ -35,6 +35,7 @@
 #include "jbig2_priv.h"
 #include "jbig2_arith.h"
 #include "jbig2_generic.h"
+#include "jbig2_huffman.h"
 #include "jbig2_image.h"
 #include "jbig2_page.h"
 #include "jbig2_refinement.h"
@@ -306,7 +307,8 @@ jbig2_decode_refinement_TPGRON(Jbig2Ctx *ctx, const Jbig2RefinementRegionParams 
     const int GRW = image->width;
     const int GRH = image->height;
     int x, y, iv, LTP = 0;
-    uint32_t start_context = (params->GRTEMPLATE ? 0x40 : 0x100);
+    /* Figures 14 and 15: only the reference pixel in the middle is set */
+    uint32_t start_context = (params->GRTEMPLATE ? 0x80 : 0x100);
     ContextBuilder mkctx = (params->GRTEMPLATE ? mkctx1 : mkctx0);
 
     if (params->GRTEMPLATE == 0 &&
@@ -377,6 +379,46 @@ jbig2_decode_refinement_region(Jbig2Ctx *ctx,
         return jbig2_decode_refinement_template1_unopt(ctx, segment, params, as, image, GR_stats);
     else
         return jbig2_decode_refinement_template0_unopt(ctx, segment, params, as, image, GR_stats);
+}
+
+/**
+ * jbig2_decode_refinement_region_huffman: Decode a refinement region among
+ * Huffman codes.
+ * @hs: The Huffman decoder, at the first byte of the region.
+ * @data, @size: What @hs reads.
+ * @region_size: How many bytes the region takes.
+ *
+ * Such a region is still arithmetic coded, in whole bytes (6.4.11, 6.5.8.2.2).
+ * Each one starts the arithmetic decoder again; @GR_stats carry over.
+ *
+ * Return code: 0 on success, with @hs just past the region.
+ **/
+int
+jbig2_decode_refinement_region_huffman(Jbig2Ctx *ctx,
+                                       Jbig2Segment *segment,
+                                       const Jbig2RefinementRegionParams *params, Jbig2HuffmanState *hs, const byte *data, size_t size,
+                                       size_t region_size, Jbig2Image *image, Jbig2ArithCx *GR_stats)
+{
+    const size_t offset = jbig2_huffman_offset(hs);
+    Jbig2WordStream *ws = NULL;
+    Jbig2ArithState *as = NULL;
+    int code = -1;
+
+    if (offset > size || region_size > size - offset)
+        return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "not enough data for refinement region");
+
+    ws = jbig2_word_stream_buf_new(ctx, data + offset, region_size);
+    if (ws != NULL)
+        as = jbig2_arith_new(ctx, ws);
+    if (as != NULL)
+        code = jbig2_decode_refinement_region(ctx, segment, params, as, image, GR_stats);
+    if (code >= 0)
+        code = jbig2_huffman_advance(hs, region_size);
+
+    jbig2_free(ctx->allocator, as);
+    jbig2_word_stream_buf_free(ctx, ws);
+
+    return code < 0 ? jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to decode refinement region among huffman codes") : 0;
 }
 
 /**
@@ -464,20 +506,24 @@ jbig2_refinement_region(Jbig2Ctx *ctx, Jbig2Segment *segment, const byte *segmen
         if (ref->result == NULL)
             return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "reference bitmap has no decoded image");
         /* the reference bitmap is the result of a previous
-           intermediate region segment; the reference selection
-           rules say to use the first one available, and not to
-           reuse any intermediate result, so we simply take another
-           reference to it and free the original to keep track of this. */
+           intermediate region segment. That segment keeps it: it can be
+           global, and other images may be reading it too. */
         params.GRREFERENCE = jbig2_image_reference(ctx, (Jbig2Image *) ref->result);
-        jbig2_image_release(ctx, (Jbig2Image *) ref->result);
-        ref->result = NULL;
         jbig2_error(ctx, JBIG2_SEVERITY_DEBUG, segment->number, "found reference bitmap in segment %d", ref->number);
     } else {
-        /* the reference is just (a subset of) the page buffer */
+        /* the reference is what the page holds in the region's area */
         if (ctx->pages[ctx->current_page].image == NULL)
             return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "reference page bitmap has no decoded image");
-        params.GRREFERENCE = jbig2_image_reference(ctx, ctx->pages[ctx->current_page].image);
-        /* TODO: subset the image if appropriate */
+        if (rsi.x > INT32_MAX || rsi.y > INT32_MAX)
+            return jbig2_error(ctx, JBIG2_SEVERITY_FATAL, segment->number, "unsupported image coordinates");
+        params.GRREFERENCE = jbig2_image_new(ctx, rsi.width, rsi.height);
+        if (params.GRREFERENCE == NULL)
+            return jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to allocate reference bitmap");
+        jbig2_image_clear(ctx, params.GRREFERENCE, 0);
+        if (jbig2_image_compose(ctx, params.GRREFERENCE, ctx->pages[ctx->current_page].image, -(int) rsi.x, -(int) rsi.y, JBIG2_COMPOSE_REPLACE) < 0) {
+            jbig2_image_release(ctx, params.GRREFERENCE);
+            return jbig2_error(ctx, JBIG2_SEVERITY_WARNING, segment->number, "failed to copy reference bitmap from page");
+        }
     }
 
     /* 7.4.7.5 */

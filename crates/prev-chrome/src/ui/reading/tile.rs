@@ -346,7 +346,6 @@ pub(crate) const TITLE_DRAG_THRESHOLD: f32 = 6.0;
 #[derive(Default, Clone, Copy)]
 struct TitleDragState {
     pressed: Option<iced::Point>,
-    dragged: bool,
 }
 
 /// Wraps a document title control so clicking (`< 6 pt`) still triggers the
@@ -392,20 +391,17 @@ impl<M: Clone> Widget<M, Theme, iced::Renderer> for TitleDrag<'_, M> {
         if let Some(on_drag) = &self.on_drag {
             match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                    if cursor.is_over(layout.bounds()) {
-                        state.pressed = cursor.position();
-                        state.dragged = false;
-                    }
+                    // macOS keeps the release that ends a file drag, so every
+                    // press starts afresh, wherever it is.
+                    state.pressed = cursor.position_over(layout.bounds());
                 }
                 Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                     // Like the press, use the cursor translated by the scroller.
                     if let Some(start) = state.pressed
                         && let Some(position) = cursor.land().position()
-                        && !state.dragged
                         && (position.x - start.x).abs() + (position.y - start.y).abs()
                             >= TITLE_DRAG_THRESHOLD
                     {
-                        state.dragged = true;
                         state.pressed = None;
                         // Clear the inner button's pressed visual without firing on_press.
                         let reset = Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
@@ -426,11 +422,6 @@ impl<M: Clone> Widget<M, Theme, iced::Renderer> for TitleDrag<'_, M> {
                 }
                 Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                     state.pressed = None;
-                    if state.dragged {
-                        state.dragged = false;
-                        shell.capture_event();
-                        return;
-                    }
                 }
                 Event::Window(window::Event::Unfocused) => {
                     *state = TitleDragState::default();
@@ -465,6 +456,48 @@ mod title_drag_tests {
     enum Msg {
         Rename,
         Drag,
+        Other,
+    }
+
+    #[test]
+    fn a_button_beside_the_title_answers_after_a_drag_whose_release_never_came() {
+        use iced::widget::{row, text};
+        let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+            crate::ui::font::TEXT,
+            iced::Pixels(16.0),
+            Some("tiny-skia"),
+        ))
+        .unwrap();
+        let title = button(text("Exam.pdf")).width(100).on_press(Msg::Rename);
+        let other = button(text("Other")).width(100).on_press(Msg::Other);
+        let bar = row![
+            Element::new(TitleDrag::new(title.into(), Some(Msg::Drag))),
+            other
+        ];
+        let size = Size::new(200., 40.);
+        let mut ui = UserInterface::build(bar, size, Cache::default(), &mut renderer);
+        let mut msgs = Vec::new();
+        let left = mouse::Button::Left;
+        for (x, event) in [
+            (20., mouse::Event::ButtonPressed(left)),
+            (
+                40.,
+                mouse::Event::CursorMoved {
+                    position: iced::Point::new(40., 15.),
+                },
+            ),
+            (150., mouse::Event::ButtonPressed(left)),
+            (150., mouse::Event::ButtonReleased(left)),
+        ] {
+            let _ = ui.update(
+                &[Event::Mouse(event)],
+                mouse::Cursor::Available(iced::Point::new(x, 15.)),
+                &mut renderer,
+                &mut clipboard::Null,
+                &mut msgs,
+            );
+        }
+        assert_eq!(msgs, [Msg::Drag, Msg::Other]);
     }
 
     #[test]

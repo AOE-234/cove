@@ -143,6 +143,7 @@ typedef struct {
     cmsUInt32Number Size;     // Size of allocated memory
     cmsUInt32Number Pointer;  // Points to current location
     int FreeBlockOnClose;     // As title
+    cmsUInt64Number Served;   // Bytes read so far, also those read twice
 
 } FILEMEM;
 
@@ -157,6 +158,14 @@ cmsUInt32Number MemoryRead(cmsContext ContextID, struct _cms_io_handler* iohandl
 
         len = (ResData -> Size - ResData -> Pointer);
         cmsSignalError(ContextID, cmsERROR_READ, "Read from memory error. Got %d bytes, block should be of %d bytes", len, count * size);
+        return 0;
+    }
+
+    // Cove: tags and elements may share data, but only so much is read again
+    ResData -> Served += len;
+    if (ResData -> Served > 8 * (cmsUInt64Number) ResData -> Size + (1 << 20)) {
+
+        cmsSignalError(ContextID, cmsERROR_READ, "The profile reads its data too often");
         return 0;
     }
 

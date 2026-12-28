@@ -455,6 +455,13 @@ pub fn tiff_pages(
     Ok(count)
 }
 
+/// The first page of a TIFF our own reader cannot read, or not rightly.
+pub(crate) fn first_tiff_page(bytes: &[u8]) -> Option<Decoded> {
+    let mut source = open(&Arc::new(bytes.to_vec()))?;
+    source.index = 0;
+    decode_index(&source, &|| DecodeError::Invalid("TIFF".into())).ok()
+}
+
 fn decode_index(
     source: &Source,
     invalid: &dyn Fn() -> DecodeError,
@@ -798,6 +805,10 @@ fn scaled_copy(
     } else {
         (width, height)
     };
+    // macOS unpacks these whole, however small the copy is.
+    if crate::xmp::is_heif(bytes) {
+        check_size(width, height).ok()?;
+    }
     let longest = longest(size).clamp(1, size.0.max(size.1));
     let side = c_int::try_from(longest).ok()?;
     // SAFETY: a CFNumber from an int on the stack, copied by the call.

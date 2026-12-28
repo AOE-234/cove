@@ -29,8 +29,7 @@ impl PdfViewer {
         self.edits_in_flight as u64
     }
 
-    /// Total edit and page-edit requests dispatched to the document thread so
-    /// far, in FIFO channel order.
+    /// Edits and page edits sent to the document thread, in order.
     pub fn edits_sent(&self) -> u64 {
         self.edits_sent
     }
@@ -134,6 +133,7 @@ impl PdfViewer {
             previews: HashMap::new(),
             overviews: Default::default(),
             previews_requested: HashMap::new(),
+            sharpened: HashMap::new(),
             previews_stale: HashSet::new(),
             thumbnails_waiting: HashSet::new(),
             tiles: Default::default(),
@@ -163,10 +163,12 @@ impl PdfViewer {
             selection_cache: Default::default(),
             texts_requested: HashMap::new(),
             live_text_enabled: true,
+            last_read: Default::default(),
             native_texts: HashMap::new(),
             ocr_pages: HashSet::new(),
             ocr_index: HashMap::new(),
             ocr_attempted: HashSet::new(),
+            ocr_wordless: HashSet::new(),
             ocr_in_flight: HashSet::new(),
             ocr_forced_native: HashSet::new(),
             ocr_patches: HashMap::new(),
@@ -183,8 +185,9 @@ impl PdfViewer {
             press: None,
             pressed_link: None,
             dragged: Default::default(),
-            pending_copy: None,
+            pending_uses: Vec::new(),
             place_to_restore: None,
+            returning: false,
             carried_fit: None,
             reading_place_change: None,
             pending_view: None,
@@ -209,7 +212,9 @@ impl PdfViewer {
             panning: false,
             epoch: 0,
             page_changes_in_flight: 0,
+            redaction: Default::default(),
             selected_pages: std::collections::BTreeSet::new(),
+            page_anchor: None,
             read_only: false,
             page_moves: 0,
             page_turns: HashMap::new(),
@@ -418,6 +423,12 @@ impl PdfViewer {
         Task::batch([peek, self.schedule()])
     }
 
+    /// A page out of sight, or built anew, hears of no key by itself.
+    pub(in crate::pdf) fn set_modifiers(&mut self, keys: iced::keyboard::Modifiers) {
+        self.shift = keys.shift();
+        self.command = prev_chrome::page_area::pan_command(keys);
+    }
+
     pub fn shift(&self) -> bool {
         self.shift
     }
@@ -427,12 +438,10 @@ impl PdfViewer {
     }
 
     pub fn hand_active(&self) -> bool {
-        {
-            matches!(
-                self.reading_pointer.get(),
-                ReadingPointer::Hand | ReadingPointer::KeyHand
-            )
-        }
+        matches!(
+            self.reading_pointer.get(),
+            ReadingPointer::Hand | ReadingPointer::KeyHand
+        )
     }
 
     pub fn release_hand(&self) {

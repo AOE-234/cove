@@ -44,7 +44,7 @@ settings-version = Cove { $version } ({ $build })
 ## Markup toolbar
 
 markup-tool-select = Cursor
-markup-tool-area = Rectangular selection
+markup-tool-area = Select Area
 markup-tool-eraser = Eraser
 # The button that opens the menu of highlight, underline and strikethrough.
 markup-tool-highlight = Highlight
@@ -118,6 +118,9 @@ markup-notes-page = Page { $page }
 
 # $error is one of the lowercase reasons below, or a technical message.
 markup-change-failed = Could not change the document: { $error }
+markup-note-color-failed = Could not change the note's color because it could not be read.
+# The page is as it was before the Loupe was added, moved, or resized.
+markup-loupe-failed = The Loupe could not be drawn, so the page stays as it was. Try again.
 markup-copy-area-failed = Could not copy the area: { $error }
 # $page is the page's number or label as the window shows it.
 pdf-copy-text-failed = Could not read the text of page { $page }, so nothing was copied
@@ -155,6 +158,7 @@ signature-ink = Ink
 # The pen's width, for drawing.
 signature-thickness = Thickness
 signature-sign-first = Sign first, then save.
+signature-missing-letters = This handwriting font doesn't include { $letters }. Type the name another way, or draw it.
 # The name a signature gets when the user gives none; $number counts up from 1.
 signature-default-name = Signature { $number }
 # $error is one of the lowercase reasons below, or a technical message.
@@ -225,11 +229,28 @@ pdf-unsaved-discard = Close Without Saving
 pdf-unsaved-export = Export a Copy…
 pdf-save-stopped = Cove could not save your latest changes to this file and will not try again, as that could damage it. They are still in this window: export a copy to keep them.
 image-unsaved-failed = Cove could not save your latest changes to this image. Export a copy to keep them, or close without them.
+# The photo in the window is not the one that could not be saved.
+image-unsaved-named = Cove could not save your latest changes to “{ $name }”. Export a copy to keep them, or close without saving.
+image-unsaved-several = { $count ->
+    [one] Cove could not save your latest changes to “{ $name }” and { $count } other image. Export a copy of each to keep them, or close without saving.
+   *[other] Cove could not save your latest changes to “{ $name }” and { $count } other images. Export a copy of each to keep them, or close without saving.
+}
+image-unsaved-unopened = Cove could not open “{ $name }”, so your changes to it could not be saved.
+image-unsaved-details = Cove could not save the description or keywords you typed. An exported copy won't include them, so copy them first to keep them.
 pdf-nothing-to-paste = There is nothing to paste.
+# Something else changed the PDF between pressing Paste and the paste.
+pdf-paste-refused = Nothing was pasted because this PDF changed. Paste again.
+# Print or Export waits for a paste, a drop, a Loupe, or pages still being read.
+arrival-wait = Waiting for something you added to arrive…
+# The same wait has taken long, or a window waits for it before closing.
+arrival-late-title = Something you added has not arrived yet
+arrival-late-detail = If you go on now, it may be left out. Cancel to wait in this window.
+arrival-go-on = Go On Without It
 # Shown after an error prefix when pasting was interrupted.
 pdf-pasting-stopped = pasting stopped
 pdf-file-dialog-failed = Could not show the file dialog: { $error }
 pdf-bookmarks-no-home = Bookmarks cannot be saved: HOME is not set
+pdf-bookmarks-read-failed = Could not read your bookmarks: { $error }
 pdf-bookmarks-save-failed = Could not save bookmarks: { $error }
 # Title of a bookmark on a page outside any table of contents entry;
 # $page is the page's label, usually its number.
@@ -327,7 +348,6 @@ pages-paste = { $count ->
     [one] Paste Page
    *[other] Paste { $count } Pages
 }
-pages-crop = Crop to Selection
 pages-select-all = Select All Pages
 pages-delete = { $count ->
     [one] Delete Page
@@ -343,10 +363,10 @@ pages-copy-failed = Could not copy the pages: { $error }
 # Shown after an error prefix when reading files was interrupted.
 pages-reading-stopped = reading stopped
 pages-read-failed = Could not read the file: { $error }
-pages-insert-cancelled = Page insertion was canceled because the document's pages changed.
-pages-insert-busy = Wait for the current page change to finish before dropping more pages.
+pages-insert-cancelled = Nothing was added because this PDF's pages changed first. Try again.
+pages-insert-busy = Another change to this PDF is still in progress. Finish it or wait a moment before adding more pages.
 pages-at-least-one = A document needs at least one page.
-pages-crop-needs-area = Choose an area with the rectangular selection tool first.
+pages-crop-needs-area = Choose an area with the Select Area tool first.
 pages-change-failed = Could not change the pages: { $error }
 pages-no-redactions = There were no redactions to apply.
 pages-redactions-applied = { $count ->
@@ -354,10 +374,11 @@ pages-redactions-applied = { $count ->
    *[other] Applied { $count } redactions.
 }
 pages-forget-versions-failed = Could not delete earlier versions: { $error }
+pages-redact-wait = Another change to this PDF is still open or in progress. Finish it or wait a moment, then try again.
 pages-redact-title = Apply redactions?
 pages-redact-body = { $count ->
-    [one] Text, images and drawings under the mark are removed from the document for good, and the marks become black boxes. This can't be undone, and the earlier versions of this file that Cove keeps are deleted.
-   *[other] Text, images and drawings under the { $count } marks are removed from the document for good, and the marks become black boxes. This can't be undone, and the earlier versions of this file that Cove keeps are deleted.
+    [one] Text, images, and fully covered drawings under this mark are removed, along with any comments, markup, or form answers it touches. The mark becomes a solid box. This can't be undone, and earlier versions Cove keeps are deleted.
+   *[other] Text, images, and fully covered drawings under these { $count } marks are removed, along with any comments, markup, or form answers they touch. The marks become solid boxes. This can't be undone, and earlier versions Cove keeps are deleted.
 }
 # Button that applies redactions.
 pages-redact-apply = Apply
@@ -373,7 +394,7 @@ pages-export-clean = Clean Copy…
 pages-export-without-marks = Clean copy without highlights, notes or markup
 pages-export-without-marks-detail = Highlights, notes, text boxes, drawings, stamps and signatures are left out. Applied redactions stay hidden. Redaction marks not yet applied are left out too, so the words under them show. The pages, links and filled-in fields stay as they are, and this PDF keeps all its markup.
 pages-export-flatten = Flatten annotations and form fields
-pages-export-flatten-detail = Markup and filled-in fields become part of the pages and can no longer be edited. Redaction marks not yet applied are left out.
+pages-export-flatten-detail = Markup and filled-in fields become part of the pages and can no longer be edited. Redaction marks you haven't applied yet are left out, so what's under them stays visible.
 pages-export-encrypt = Encrypt with a password
 pages-export-password = Password
 pages-export-verify-password = Verify password
@@ -409,6 +430,7 @@ pages-export-done-images = Exported { $count } images.
 pages-export-failed = Could not export: { $error }
 # Shown after "Could not export:" when exporting was interrupted.
 pages-export-stopped = exporting stopped
+pages-export-pages-gone = Export was canceled because the chosen pages are no longer in this PDF.
 
 ## Start window
 
@@ -422,6 +444,9 @@ app-start-open = Open…
 app-preview-stale = This file changed after its preview was made. Click it again to open it as it is now.
 app-still-saving = This window is still saving its changes, so it stayed open. Try again in a moment.
 app-share-still-saving = This file is still being saved, so it was not shared. Try again in a moment.
+# Share, when the file on the disk is no longer the one the window shows.
+share-changed = Nothing was shared because another app changed this file.
+share-missing = Nothing was shared because this file was moved or deleted.
 # $kind is one of the app-kind- names below.
 app-viewer-missing = { $kind }: this viewer is not built yet.
 app-cannot-open = Cove can't open this kind of file.
@@ -615,6 +640,9 @@ image-markup-start-failed = Could not start the markup: { $error }
 image-cannot-edit = Animations and SVG drawings can't be edited.
 image-cannot-mark-up = Animations can't be marked up.
 image-mark-up-wait = Wait for the edit to finish, then mark up.
+image-mark-wait = Nothing was added because this photo is still opening. Try again in a moment.
+image-mark-failed = Nothing was added because this photo could not be marked up.
+image-mark-arriving = Cove is still adding something to this photo. Try again in a moment.
 # Shown in the markup bar's place while a large photo is made ready for Markup.
 image-markup-preparing = Preparing photo…
 image-crop-needs-selection = Drag a selection first (Select tool), then crop.
@@ -625,6 +653,8 @@ image-cannot-save-format = Changes to “{ $name }” can't be saved in its form
 image-cannot-save-format-unbound = Changes to “{ $name }” can't be saved in its format. Use Export.
 image-cannot-export-animation = Animations can't be exported yet.
 image-drop-pages = Pages can be dropped on a document.
+# Something dropped on a photo arrived after another photo was opened.
+image-drop-missed = Nothing was added because you moved to another photo first. Go back and try again.
 image-drag-failed = Could not start dragging.
 image-picture-save-failed = Could not save the picture in your Downloads folder.
 image-open-failed = This file is damaged or isn't a real picture.
@@ -643,7 +673,6 @@ image-save-as-is = Save as Is
 image-dimensions = { $width } × { $height }
 image-frame-position = frame { $current } of { $total }
 image-position = { $current } of { $total }
-image-preparing = Preparing…
 # Toolbar tooltips.
 image-fit = Fit to window
 image-undo = Undo
@@ -683,6 +712,7 @@ image-no-camera = No camera information.
 image-location = Location
 image-remove-location = Remove Location Info
 image-no-location = No location information.
+image-location-unread = Cove couldn’t read all of this photo’s details. They may include a location.
 image-keywords-description = Keywords and Description
 image-keywords-hint = Keywords, separated by commas
 image-description = Description
@@ -716,6 +746,26 @@ markdown-draw-failed = Could not draw the document
 markdown-save-failed-locked = Could not save this file because it is locked in Finder. Unlock it there, then save again.
 # Under the export's size choices.
 markdown-export-size = The whole document, { $width } × { $height } pixels
+# The quiet line above a note that begins with lines such as "title: …" between
+# two "---". The page leaves those lines out; a click shows or hides them.
+markdown-front-closed = This note begins with hidden document information
+markdown-front-open = Document information
+# Stands where a picture in a note is that Cove does not show and that has no
+# description, such as one on the internet or a file that is gone.
+markdown-picture = Picture
+# In the export window, when the note is so long that the whole picture is made
+# smaller than the size chosen.
+markdown-export-small = This note is too long for one picture at this size. It will be scaled down, so the text may be hard to read. Printing the note keeps it readable.
+# In the export window, and beside the print window, when the page shows the
+# descriptions of pictures, or a placeholder, instead of the pictures.
+markdown-output-pictures = { $count ->
+    [one] One picture is not shown in this note. Only its description or a placeholder is included.
+   *[other] { $count } pictures are not shown in this note. Only their descriptions or placeholders are included.
+}
+# Print was chosen again while the pictures and diagrams are still being read.
+markdown-print-waiting = This note is still being prepared for printing.
+# The text or its size changed after Print was chosen; nothing was printed.
+markdown-print-changed = The note changed before it could be printed. Print it again.
 # Search results.
 markdown-match = { $current } of { $total }
 # Placeholder of the search field.
@@ -798,6 +848,7 @@ image-meta-color-space-value = { $space ->
 
 error-pdf-open = cannot open document: { $detail }
 error-pdf-page-out-of-range = page { $page } does not exist
+error-pdf-pages-listed-twice = this PDF lists the same pages twice, so its pages can’t be added, moved, or deleted
 error-pdf-password-protected = the document is password protected; open it and copy its pages instead
 error-pdf-no-pages = no pages to extract
 error-pdf-crop-outside = the crop area is outside the page
@@ -805,9 +856,10 @@ error-pdf-closed = document closed
 error-pdf-saved-unreadable = the saved document no longer opens
 error-pdf-saved-lost-notes = the saved document was missing notes, so Cove kept the file as it was
 error-pdf-writes-stopped-failed = an earlier save of this file failed, so Cove does not try again: saving again could damage it. Your changes are still in this window; export a copy to keep them.
+pdf-half-redacted = Redaction didn't finish, so Cove won't overwrite your file. Your file on disk still has everything up to your last save. Close this window and reopen it. A copy exported from here may still contain what you meant to remove.
 error-image-read = cannot read the file: { $detail }
 error-image-invalid = the image is damaged or invalid: { $detail }
-error-image-too-large = this image is too large to open in Cove (over the 512 MB memory limit)
+error-image-too-large = this image is too large to open in Cove
 # $library is a program name, such as libheif.
 # $format is an image format name, such as HEIC.
 error-image-unsupported = { $format } images are not supported yet
@@ -848,6 +900,8 @@ menu-redo = Redo
 menu-cut = Cut
 menu-copy = Copy
 menu-paste = Paste
+# A picture file copied in Finder; the other choice is Add to This PDF.
+menu-paste-on-page = Paste on This Page
 menu-select-all = Select All
 menu-find = Find
 menu-find-next = Find Next
@@ -866,6 +920,7 @@ menu-fit-width = Fit Width
 menu-inspector = Show Inspector
 menu-slideshow = Slideshow
 menu-full-screen = Enter Full Screen
+menu-exit-full-screen = Exit Full Screen
 menu-go = Go
 menu-next-page = Next Page
 menu-previous-page = Previous Page
@@ -1025,8 +1080,6 @@ pages-insert-pages = Insert Pages
 pdf-search-web = Search with Google
 pdf-open-link = Open Link
 reading-page = Page
-reading-scrolling = Scrolling
-reading-one = One
 reading-one-page = One Page
 reading-two-pages = Two pages side by side
 reading-move-page = Hand
@@ -1040,8 +1093,6 @@ reading-choose-app = Choose application…
 reading-invalid-app = Choose a Mac application.
 reading-launch-error = Could not open the Assistant application. { $error }
 reading-no-app = No app chosen
-reading-built-in-assistant = Built-in assistant panel
-reading-other-toolbars = Toggle auto-hide for other toolbars
 
 ## Name popover and rename
 
@@ -1235,8 +1286,14 @@ bookmarks-clear-title = { $count ->
 }
 bookmarks-clear-detail = This removes every bookmark from “{ $file }”. The PDF itself isn't changed.
 bookmarks-clear-confirm = Clear Bookmarks
-notes-clear-title = Clear all { $count } notes?
-notes-clear-markups-title = Clear all { $count } notes and markups?
+notes-clear-title = { $count ->
+    [one] Clear 1 note?
+   *[other] Clear all { $count } notes?
+}
+notes-clear-markups-title = { $count ->
+    [one] Clear 1 mark?
+   *[other] Clear all { $count } notes and markups?
+}
 notes-clear-detail = This removes { $breakdown } from “{ $file }”. Undo (⌘Z) brings them all back.
 notes-clear-confirm = Clear All
 notes-folder-default = New Folder
@@ -1344,7 +1401,6 @@ markup-more-hidden = Hidden tools
 markup-no-color = No color
 markup-customize-drop-remove = Release to remove “{ $item }” from the bar.
 markup-default-set = …or drag the default set into the bar.
-markup-all-tools-on-bar = All tools are on the toolbar.
 markup-pin-pen-color = Pen Color
 markup-pin-pen-thickness = Pen Thickness
 markup-pin-eraser-mode = Eraser Mode
@@ -1425,7 +1481,6 @@ menu-last-page = Last Page
 menu-customize-toolbar = Customize Toolbar…
 menu-help = Help
 pdf-context-copy-link = Copy Link
-pdf-context-crop-selection = Crop to Selection
 reading-done = Done
 reading-characters = Characters
 reading-headings = Headings
@@ -1714,7 +1769,11 @@ redo-delete-redaction = Redo Delete Redaction
 
 image-tiff-read = Cove couldn’t read every page in this TIFF.
 image-tiff-page-only = This TIFF has several pages. Export a copy of this page only. The original will stay unchanged.
-image-depth-copy = This scan has more than 8 bits per channel. Export an 8-bit copy to keep the original detail.
+image-depth-copy = This image has more color detail than Cove can save directly. Export a copy with less color detail instead. Your original stays unchanged.
+image-layers-copy = This TIFF has Photoshop layers, which Cove can’t save. Export a copy without layers instead. Your original stays unchanged.
+image-notes-copy = Cove can’t keep all of this photo’s details, such as its date, camera, or colors. Export a copy instead. Your original stays unchanged.
+# The photo changed, or another one was opened, while the save window was open.
+image-export-missed = Nothing was exported because the open photo changed while you chose where to save. Export it again.
 image-export-no-details = The original photo is unavailable or has changed. The copy won’t include its details.
 save-missing-folder = The folder is missing. Reconnect the drive or save a copy in another folder.
 pdf-repaired-copy = Cove repaired this PDF to open it. Some pages may be incomplete. Export a recovery copy to keep the original intact.
