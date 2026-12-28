@@ -18,6 +18,25 @@ fn go() -> PdfMessage {
     }
 }
 
+/// Moves the tab to a window of its own, and goes on in that window.
+pub(super) fn into_own_window(app: &mut App, doc: DocId) {
+    let to = crate::app::tab_move::Destination::NewWindow(None);
+    let moved = app.prev.move_tab(doc, to);
+    app.absorb(moved);
+    follow(app, doc);
+}
+
+/// Goes on in the window that has the tab now.
+pub(super) fn follow(app: &mut App, doc: DocId) {
+    app.id = app.prev.locate(doc).unwrap().0;
+    app.cache = None;
+    app.size = app.window().size;
+    let _ = app.pass(&[]);
+    app.send(Message::WindowOpened(app.id));
+    app.send(Message::TitleBarMeasured(app.id, TITLE_BAR));
+    finish(app);
+}
+
 /// Where the page scrollers are, from left to right.
 fn panes(app: &mut App) -> Vec<f32> {
     let mut panes: Vec<_> = app
@@ -111,16 +130,7 @@ fn a_tab_moved_before_it_scrolled_shows_its_page_in_the_other_window() {
         if hidden {
             choose(&mut app, other);
         }
-        let to = crate::app::tab_move::Destination::NewWindow(None);
-        let moved = app.prev.move_tab(doc, to);
-        app.absorb(moved);
-        app.id = app.prev.locate(doc).unwrap().0;
-        app.cache = None;
-        app.size = app.window().size;
-        let _ = app.pass(&[]);
-        app.send(Message::WindowOpened(app.id));
-        app.send(Message::TitleBarMeasured(app.id, TITLE_BAR));
-        finish(&mut app);
+        into_own_window(&mut app, doc);
         let (shown, _) = app.place();
         assert_eq!(
             (shown, app.viewer().current),

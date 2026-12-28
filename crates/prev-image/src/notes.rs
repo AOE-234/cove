@@ -154,7 +154,8 @@ fn png_profile(png: &Png) -> Result<Option<Bytes>, ()> {
 /// camera and captions. What it cannot keep is said before it is written.
 pub(crate) fn kept(file: &[u8]) -> bool {
     if !in_pieces(file) {
-        return !crate::tiff_meta::is_big(file);
+        return !crate::tiff_meta::is_big(file)
+            && (!crate::tiff_meta::is_tiff(file) || crate::tiff_meta::rewritable(file));
     }
     let Some(image) = open(file) else {
         return false;

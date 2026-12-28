@@ -552,11 +552,12 @@ impl<Message> Widget<Message, Theme, iced::Renderer> for PageCanvas<'_, Message>
                     self.viewer.edit.tool == Tool::Eraser || self.viewer.eraser_active();
                 state.pressed = false;
                 state.last_eraser_drag = None;
-                if let Some((x, y)) = state.last_ink.take() {
+                let ink_end = state.last_ink.take();
+                if let Some((x, y)) = ink_end.filter(|_| state.raising_tap.is_none()) {
                     // AppKit may take the mouse-up outside this window.
                     // Conclude the stroke at the last delivered sample.
                     shell.publish((self.on_message)(PdfMessage::Release { x, y }));
-                } else if was_eraser {
+                } else if was_eraser || ink_end.is_some() {
                     shell.publish((self.on_message)(PdfMessage::CancelPress));
                 }
             }

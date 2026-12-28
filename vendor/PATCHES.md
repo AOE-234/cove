@@ -477,8 +477,10 @@ codes still pass through as native Mac values.
   monotonic left-press sequence `(windowNumber, seq, clickCount)` for reliable
   title-bar double-click actions.
   It also says whether the press brought its window forward
-  (`scroll_touch::press_raised_window`), so that a pen tap then is meant to
-  leave no dot; on a real Mac it still can.
+  (`scroll_touch::press_raised_window`), so that a pen tap then leaves no dot.
+  AppKit makes the window key before it asks `acceptsFirstMouse:` and before
+  `mouseDown:`, so `windowDidBecomeKey:` records its time and the press is
+  compared with that.
 - `src/platform_impl/macos/view.rs` and `window_delegate.rs`: an always-active
   tracking area delivers movement over an exposed unfocused window. Both
   movement and direct cursor updates check that AppKit reports this window

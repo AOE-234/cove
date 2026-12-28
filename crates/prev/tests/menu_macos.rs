@@ -1,6 +1,6 @@
 //! Inspect the actual native menu tree without installing it or opening a window.
 fn main() {
-    macos::run();
+    prev_test_kit::on_main_thread(macos::run);
 }
 
 mod macos {

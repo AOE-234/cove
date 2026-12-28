@@ -441,7 +441,12 @@ enum
 	/* Hints */
 	FZ_DONT_INTERPOLATE_IMAGES = 1,
 	FZ_NO_CACHE = 2,
-	FZ_DONT_DECODE_IMAGES = 4
+	FZ_DONT_DECODE_IMAGES = 4,
+
+	/* Cove: all text counts, also what shows nothing: codes that the font has
+	 * no letter for come with glyph -1 and the code as cid. A pattern always
+	 * comes as a tile, so that the place of each cell is known. */
+	FZ_COVE_ALL_TEXT = 1 << 16
 };
 
 /**

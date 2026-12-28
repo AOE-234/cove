@@ -1,12 +1,16 @@
 //! What a page shows, as far as a redaction must take it away or leave it.
 
 use super::*;
-use mupdf::device::{DeviceFlags, Metatext};
+use mupdf::device::Metatext;
 use mupdf::{
     ColorParams, Colorspace, Function, Image, Matrix, NativeDevice, Path, StrokeState, Text,
 };
 use std::hash::{DefaultHasher, Hasher};
 use std::ops::Range;
+
+mod aside;
+pub(super) use aside::shows_words;
+use aside::{Aside, Cell, Places};
 
 /// How far the numbers of a page written anew may move something, in points.
 const DRIFT: f32 = 0.5;
@@ -14,6 +18,8 @@ const DRIFT: f32 = 0.5;
 const WORD: usize = 4;
 /// Dots read on one page, not counting pictures under a redaction.
 const MOST_DOTS: usize = 400_000_000;
+/// And of those under one. With more, the page cannot be redacted.
+const MOST_MARKED_DOTS: usize = 3_000_000_000;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Fate {
@@ -34,6 +40,8 @@ struct Letter {
     way: u8,
     fate: Fate,
     glyph: i32,
+    /// What the page calls it. Its font may lack a letter for that.
+    code: i32,
     character: Option<char>,
     at: [f32; 2],
     size: f32,
@@ -56,11 +64,20 @@ pub(super) struct Content {
     pictures: Vec<Picture>,
     /// Words to read out instead of letters shown.
     spoken: Vec<String>,
-    /// How many patterns and soft masks this is inside of.
-    aside: usize,
+    aside: Aside,
+    /// The drawings of letters that may hold words, each by its hash.
+    drawings: HashMap<u64, Places>,
     /// What each shape that crops leaves to be seen, the innermost last.
     seen: Vec<mupdf::Rect>,
     dots_left: usize,
+    marked_dots_left: usize,
+    page: mupdf::Rect,
+    /// Whether this is a page after its redaction.
+    redacted: bool,
+    /// Whether a picture under a mark could not be looked at.
+    unread: bool,
+    /// Whether a pattern or a soft mask still has a picture under a mark.
+    picture_left: bool,
 }
 
 /// What stands in the same place on a page `before` and `after` its redaction,
@@ -95,7 +112,8 @@ impl Shown for Letter {
 
     fn is(&self, other: &Self) -> bool {
         let drift = DRIFT.max(self.size / 50.);
-        (self.way, self.glyph, self.character) == (other.way, other.glyph, other.character)
+        (self.way, self.glyph, self.code, self.character)
+            == (other.way, other.glyph, other.code, other.character)
             && std::iter::zip(self.at, other.at).all(|(a, b)| (a - b).abs() <= drift)
     }
 }
@@ -161,16 +179,28 @@ fn dots(
     Some((blank, (!dots.has_spot_or_lab_colors()).then_some(rest)))
 }
 
+pub(super) fn hash(content: &[u8]) -> u64 {
+    let mut hash = DefaultHasher::new();
+    hash.write(content);
+    hash.finish()
+}
+
 impl Content {
-    pub(super) fn of(page: &PdfPage, marks: Vec<mupdf::Rect>) -> Result<Self> {
+    pub(super) fn of(page: &PdfPage, marks: Vec<mupdf::Rect>, redacted: bool) -> Result<Self> {
         let empty = Self {
             marks,
             letters: Vec::new(),
             pictures: Vec::new(),
             spoken: Vec::new(),
-            aside: 0,
+            aside: Aside::default(),
+            drawings: HashMap::new(),
             seen: Vec::new(),
             dots_left: MOST_DOTS,
+            marked_dots_left: MOST_MARKED_DOTS,
+            page: page.bounds()?,
+            redacted,
+            unread: false,
+            picture_left: false,
         };
         let mut content = page.show_contents(empty)?;
         // Letters both filled and outlined come in groups, which a redaction divides.
@@ -194,12 +224,32 @@ impl Content {
             ensure(new.blank, "part of a picture is left over")?;
             ensure(same, "a picture beside a redaction changed")?;
         }
+        ensure(
+            !self.unread && !after.unread,
+            "a picture too large to look at",
+        )?;
+        ensure(!after.picture_left, "a picture in a pattern or a soft mask")?;
         let left: String = after.letters.iter().filter_map(|l| l.character).collect();
         let mut words = self.redacted_words();
         words.retain(|word| !left.contains(word));
         let spoken = after.spoken.iter().any(|text| says(text, &words));
         ensure(!spoken, "words to read out")?;
+        ensure(
+            !after.aside.hides_words(),
+            "words in a pattern or a soft mask",
+        )?;
         Ok(words)
+    }
+
+    /// The patterns with words that showed only under the redactions.
+    pub(super) fn redacted_patterns(&self) -> impl Iterator<Item = i32> + '_ {
+        self.aside.hiding_patterns().filter(|pattern| *pattern > 0)
+    }
+
+    /// The drawings of letters that showed only under the redactions.
+    pub(super) fn redacted_drawings(&self) -> impl Iterator<Item = u64> + '_ {
+        let drawings = self.drawings.iter();
+        drawings.filter_map(|(drawing, places)| places.only_under().then_some(*drawing))
     }
 
     fn redacted_words(&self) -> HashSet<String> {
@@ -258,19 +308,49 @@ impl Content {
         seen.is_some_and(|seen| seen.is_empty() || !overlap(area, seen))
     }
 
+    fn letter_aside(
+        &mut self,
+        letter: &mupdf::text::Letter,
+        place: &Matrix,
+        area: Option<mupdf::Rect>,
+    ) -> Places {
+        let seen = self.seen.last().copied().unwrap_or(mupdf::Rect::INF);
+        // Made a tenth smaller on each side, as in `fate_of_letter`.
+        let area = area.unwrap_or_else(|| mupdf::Rect::new(place.e, place.f, place.e, place.f));
+        let (x, y) = ((area.x1 - area.x0) / 10., (area.y1 - area.y0) / 10.);
+        let area = mupdf::Rect::new(area.x0 + x, area.y0 + y, area.x1 - x, area.y1 - y);
+        let name = [letter.glyph.max(-1), letter.code];
+        self.aside.letter(name, place, &area, &self.marks, &seen)
+    }
+
     /// Gives the box around the letters.
     fn text(&mut self, way: u8, text: &Text, ctm: &Matrix) -> Option<mupdf::Rect> {
-        if self.aside > 0 {
-            return None;
-        }
+        let aside = !self.aside.inside.is_empty();
         let mut around: Option<mupdf::Rect> = None;
         for span in text.spans() {
-            for letter in span.letters().filter(|letter| letter.glyph >= 0) {
+            for letter in span.letters().filter(|l| l.glyph.max(l.code) >= 0) {
                 let mut place = span.trm();
                 (place.e, place.f) = (letter.origin.x, letter.origin.y);
                 let place = place * ctm.clone();
                 let area = span.letter_box(letter.glyph).ok();
                 let shown = area.map(|area| area.transform(&place));
+                let fate = shown.map_or(Fate::Either, |area| self.fate_of_letter(&area));
+                let mut places = Places {
+                    under: fate == Fate::Goes,
+                    beside: fate == Fate::Stays,
+                };
+                if aside {
+                    places = self.letter_aside(&letter, &place, shown);
+                }
+                if let Some(drawing) = span
+                    .drawing(letter.glyph)
+                    .filter(|d| aside::may_show_words(d))
+                {
+                    self.drawings.entry(hash(drawing)).or_default().add(places);
+                }
+                if aside {
+                    continue;
+                }
                 around = match (around, shown) {
                     (Some(a), Some(b)) => Some(mupdf::Rect::new(
                         a.x0.min(b.x0),
@@ -282,8 +362,9 @@ impl Content {
                 };
                 self.letters.push(Letter {
                     way,
-                    fate: shown.map_or(Fate::Either, |area| self.fate_of_letter(&area)),
-                    glyph: letter.glyph,
+                    fate,
+                    glyph: letter.glyph.max(-1),
+                    code: letter.code,
                     character: u32::try_from(letter.character)
                         .ok()
                         .and_then(char::from_u32),
@@ -296,8 +377,68 @@ impl Content {
         around
     }
 
+    /// Whether `image` or its mask still has dots of its own under the marks.
+    fn shows_under(&mut self, image: &Image, place: &Matrix) -> bool {
+        let area = mupdf::Rect::new(0., 0., 1., 1.).transform(place);
+        let touched = self.marks.iter().any(|mark| overlap(&area, mark));
+        touched
+            && [Some(image), image.mask().as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|image| {
+                    self.dots_under(image, place)
+                        .is_some_and(|(blank, _)| !blank)
+                })
+    }
+
+    /// [`dots`] of a picture that a mark touches, unless they are too many.
+    fn dots_under(
+        &mut self,
+        image: &Image,
+        place: &Matrix,
+    ) -> Option<(bool, Option<(String, u64)>)> {
+        let many = image.width() as usize * image.height() as usize;
+        let left = self.marked_dots_left.checked_sub(many);
+        let dots = left.and_then(|_| dots(image, place, &self.marks));
+        self.marked_dots_left = left.unwrap_or(0);
+        // One without an area shows nothing.
+        self.unread |= left.is_none() || dots.is_none() && place.invert().is_some();
+        dots
+    }
+
+    fn picture_aside(&mut self, image: &Image, place: &Matrix) {
+        if !self.redacted || self.picture_left {
+            return;
+        }
+        let area = mupdf::Rect::new(0., 0., 1., 1.).transform(place);
+        let mut cells = self.aside.inside.iter().flatten();
+        let left = match (cells.next(), cells.next()) {
+            (Some(cell), Some(_)) => aside::touched(&cell.shown, &self.marks).under,
+            (Some(cell), None) => {
+                let (mut moves, all) = cell.moves(&area);
+                // Not the hair that a rounded number leaves of the next cell.
+                moves.retain(|[x, y]| {
+                    let seen = aside::moved(&area, *x, *y).intersect(&cell.shown);
+                    seen.width() > area.width() / 50. && seen.height() > area.height() / 50.
+                });
+                match moves[..] {
+                    [] => false,
+                    [[x, y]] if all => {
+                        let mut place = place.clone();
+                        (place.e, place.f) = (place.e + x, place.f + y);
+                        self.shows_under(image, &place)
+                    }
+                    _ => cell.places(&area, &self.marks).only_under(),
+                }
+            }
+            (None, _) => self.shows_under(image, place),
+        };
+        self.picture_left |= left;
+    }
+
     fn picture(&mut self, image: &Image, place: &Matrix, stencil: bool) {
-        if self.aside > 0 {
+        if !self.aside.inside.is_empty() {
+            self.picture_aside(image, place);
             return;
         }
         let area = mupdf::Rect::new(0., 0., 1., 1.).transform(place);
@@ -322,14 +463,20 @@ impl Content {
         let touched = self.marks.iter().any(|mark| overlap(&area, mark));
         let size = (image.width(), image.height());
         let many = size.0 as usize * size.1 as usize;
-        let own = (touched || many <= self.dots_left)
-            .then(|| dots(image, place, &self.marks))
-            .flatten();
-        let mask = image.mask().filter(|_| touched);
-        let mask = mask.and_then(|mask| dots(&mask, place, &self.marks));
-        if !touched {
+        // One that goes is a fault wherever it is left, whatever its dots are.
+        let own = if fate == Fate::Goes {
+            None
+        } else if touched {
+            self.dots_under(image, place)
+        } else {
+            let own = (many <= self.dots_left).then(|| dots(image, place, &self.marks));
             self.dots_left = self.dots_left.saturating_sub(many);
-        }
+            own.flatten()
+        };
+        let mask = image
+            .mask()
+            .filter(|_| touched && self.redacted && fate != Fate::Goes);
+        let mask = mask.and_then(|mask| self.dots_under(&mask, place));
         let blank = [&own, &mask].into_iter().flatten().all(|(blank, _)| *blank);
         let Matrix { a, b, c, d, e, f } = *place;
         self.pictures.push(Picture {
@@ -418,34 +565,45 @@ impl NativeDevice for Content {
     }
 
     fn begin_metatext(&mut self, kind: Metatext, text: &str) {
-        if self.aside == 0 && kind.replaces_letters() {
+        if kind.replaces_letters() {
             self.spoken.push(text.to_owned());
         }
     }
 
     fn begin_mask(&mut self, _: mupdf::Rect, _: bool, _: &Colorspace, _: &[f32], _: ColorParams) {
-        self.aside += 1;
+        self.aside.inside.push(None);
     }
 
     fn end_mask(&mut self, _: &Function) {
-        self.aside = self.aside.saturating_sub(1);
+        self.aside.leave();
         // A mask ends like a shape that crops.
         self.crop(None);
     }
 
-    fn begin_tile(&mut self, _: mupdf::Rect, _: mupdf::Rect, _: f32, _: f32, _: Matrix) {
-        self.aside += 1;
+    fn begin_tile(
+        &mut self,
+        area: mupdf::Rect,
+        view: mupdf::Rect,
+        x_step: f32,
+        y_step: f32,
+        ctm: Matrix,
+        pattern: i32,
+    ) {
+        let seen = self.seen.last().copied().unwrap_or(mupdf::Rect::INF);
+        self.aside.inside.push(Some(Cell {
+            shown: area.transform(&ctm).intersect(&seen).intersect(&self.page),
+            area,
+            view,
+            steps: [x_step, y_step],
+            ctm,
+            pattern,
+        }));
+        // What crops the filled shape does not crop the first cell.
+        self.seen.push(mupdf::Rect::INF);
     }
 
     fn end_tile(&mut self) {
-        self.aside = self.aside.saturating_sub(1);
-    }
-
-    fn render_flags(&mut self, set: DeviceFlags, clear: DeviceFlags) {
-        // A pattern that fits within one cell is drawn directly.
-        self.aside += usize::from(set.pattern_content());
-        self.aside = self
-            .aside
-            .saturating_sub(usize::from(clear.pattern_content()));
+        self.seen.pop();
+        self.aside.leave();
     }
 }

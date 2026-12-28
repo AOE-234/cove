@@ -45,3 +45,35 @@ fn revert_without_a_stamp_closes_the_sheet_and_explains_why() {
     assert!(pdf.notice.is_some() && pdf.can_revert());
     assert_eq!(std::fs::read(path).unwrap(), original);
 }
+
+/// The timer of the last edit can end while the older version is put back.
+#[test]
+fn quick_a_save_that_comes_due_while_reverting_does_not_keep_the_old_pages() {
+    crate::pdf::window::save_tests::isolate_stores();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("report.pdf");
+    std::fs::write(&path, crate::pdf::test_fixtures::form_fixture()).unwrap();
+    let before = FileIdentity::of_path(&path).unwrap();
+    let store = VersionStore::default_location().unwrap();
+    let version = store.keep(&path).unwrap();
+    std::fs::write(&path, crate::pdf::test_fixtures::navigation_fixture()).unwrap();
+    let current = FileIdentity::of_path(&path).unwrap();
+    store.wrote(&path, &before, &current).unwrap();
+    let (mut pdf, open) = PdfWindow::open(path);
+    let _ = pdf.update(crate::pdf::window::tests::test_output(open));
+    let pages = |pdf: &PdfWindow| pdf.viewer().unwrap().page_count();
+    let old = pages(&pdf);
+
+    pdf.revert = Some(Sheet::Choosing(vec![version.clone()]));
+    let _ = pdf.revert_update(RevertMessage::Ask(version));
+    let putting_back = pdf.revert_update(RevertMessage::Confirm);
+    assert!(pdf.revert == Some(Sheet::Reverting));
+    let due = pdf.update(Message::AutosaveDue(pdf.save_generation));
+    let done = crate::pdf::window::tests::test_output(putting_back);
+    let reload = pdf.update(done);
+    assert!(pdf.live_reload_pending.is_some(), "still the old pages");
+    let _ = pdf.update(crate::pdf::window::tests::test_output(reload));
+    drop(due);
+    assert_ne!(pages(&pdf), old);
+    assert!(pdf.can_revert() && pdf.is_settled());
+}

@@ -168,7 +168,7 @@ impl PdfWindow {
             drop_fade_in: None,
             drop_leaving: None,
             drop_cards_aside: std::cell::Cell::new(false),
-            live_text_enabled: true,
+            live_text_enabled: crate::pdf::ocr::BY_ITSELF,
             selection_pill_enabled: true,
             pill_dismissed: false,
             menu_request: 0,

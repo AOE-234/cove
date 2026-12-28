@@ -487,6 +487,8 @@ struct redact_filter_state {
 	int text;
 };
 
+static int rect_touches_redactions(fz_context *ctx, fz_rect area, struct redact_filter_state *red);
+
 
 static void pdf_run_obj_to_buf(fz_context *ctx, fz_buffer *buffer, pdf_obj *obj, pdf_page *page)
 {
@@ -561,28 +563,16 @@ pdf_redact_end_page(fz_context *ctx, fz_buffer *buf, void *opaque)
 	}
 }
 
+/* Whether a redaction touches bbox, of a letter. */
 static int
-pdf_redact_text_filter(fz_context *ctx, void *opaque, int *ucsbuf, int ucslen, fz_matrix trm, fz_matrix ctm, fz_rect bbox, int tr, float ca, float CA)
+letter_is_touched(fz_context *ctx, struct redact_filter_state *red, fz_rect bbox)
 {
-	struct redact_filter_state *red = opaque;
 	pdf_page *page = red->page;
 	pdf_annot *annot;
 	pdf_obj *qp;
 	fz_rect r;
 	fz_quad q;
 	int i, n;
-	float w, h;
-
-	trm = fz_concat(trm, ctm);
-	bbox = fz_transform_rect(bbox, trm);
-
-	/* Shrink character bbox a bit */
-	w = bbox.x1 - bbox.x0;
-	h = bbox.y1 - bbox.y0;
-	bbox.x0 += w / 10;
-	bbox.x1 -= w / 10;
-	bbox.y0 += h / 10;
-	bbox.y1 -= h / 10;
 
 	for (annot = pdf_first_annot(ctx, page); annot; annot = pdf_next_annot(ctx, annot))
 	{
@@ -616,6 +606,105 @@ pdf_redact_text_filter(fz_context *ctx, void *opaque, int *ucsbuf, int ucslen, f
 	}
 
 	return 0;
+}
+
+/* Cove: cells looked at for one letter or picture. */
+#define MOST_CELLS 10000
+
+static fz_rect
+cell_place(const pdf_cells *cells, fz_rect bbox, int x, int y)
+{
+	fz_point by = fz_transform_vector(fz_make_point(x * cells->xstep, y * cells->ystep), cells->ctm);
+	return fz_translate_rect(bbox, by.x, by.y);
+}
+
+/* The middle of what area shows of something as large as of. What is closer to
+ * the edge does not count, but that is never more than half of a small thing. */
+static fz_rect
+shown_middle(fz_rect shown, fz_rect of, fz_rect area)
+{
+	float w = fz_min(2, fz_min(of.x1 - of.x0, area.x1 - area.x0)) / 4;
+	float h = fz_min(2, fz_min(of.y1 - of.y0, area.y1 - area.y0)) / 4;
+	return fz_make_rect(shown.x0 + w, shown.y0 + h, shown.x1 - w, shown.y1 - h);
+}
+
+/* How many cells to step over each way, so as to look at no more than MOST_CELLS. */
+static int
+cell_stride(const pdf_cells *cells)
+{
+	double columns = (double)cells->x1 - cells->x0, rows = (double)cells->y1 - cells->y0;
+	return columns * rows <= MOST_CELLS ? 1 : (int)ceil(fz_max(columns, rows) / 100);
+}
+
+/* Cove: whether the letter that has bbox in the cell numbered 0, 0 of a pattern
+ * has to go: the cells show it under a redaction, and nowhere whole beside all
+ * of them. Beside is a point away at least, so that the check after it says so
+ * too. One that no cell shows goes as well, as another shape can show it. */
+static int
+only_shows_redacted(fz_context *ctx, struct redact_filter_state *red, const pdf_cells *cells, fz_rect bbox)
+{
+	/* A letter can be drawn larger than its box. */
+	float around = fz_max(bbox.x1 - bbox.x0, bbox.y1 - bbox.y0) + 1;
+	int x, y, under = 0, near = 0, stride = cell_stride(cells);
+
+	if (rect_touches_redactions(ctx, shown_middle(cells->area, cells->area, cells->area), red) == 2)
+		return 1;
+	for (y = cells->y0; y < cells->y1; y += stride)
+		for (x = cells->x0; x < cells->x1; x += stride)
+		{
+			fz_rect here = cell_place(cells, bbox, x, y);
+			if (!fz_is_valid_rect(fz_intersect_rect(fz_expand_rect(here, around), cells->area)))
+				continue;
+			near = 1;
+			if (letter_is_touched(ctx, red, here))
+				under = 1;
+			else if (fz_contains_rect(cells->area, here) && !letter_is_touched(ctx, red, fz_expand_rect(here, 1)))
+				return 0;
+		}
+	/* The check after it says so if one is left that was stepped over. */
+	return stride == 1 && (under || !near);
+}
+
+/* Whether no cell shows any of a picture beside the redactions. */
+static int
+only_shows_redacted_picture(fz_context *ctx, struct redact_filter_state *red, const pdf_cells *cells, fz_rect bbox)
+{
+	int x, y;
+
+	if (rect_touches_redactions(ctx, shown_middle(cells->area, cells->area, cells->area), red) == 2)
+		return 1;
+	if (cell_stride(cells) > 1)
+		return 0;
+	for (y = cells->y0; y < cells->y1; y++)
+		for (x = cells->x0; x < cells->x1; x++)
+		{
+			fz_rect here = shown_middle(fz_intersect_rect(cell_place(cells, bbox, x, y), cells->area), bbox, cells->area);
+			if (fz_is_valid_rect(here) && rect_touches_redactions(ctx, here, red) != 2)
+				return 0;
+		}
+	return 1;
+}
+
+static int
+pdf_redact_text_filter(fz_context *ctx, void *opaque, int *ucsbuf, int ucslen, fz_matrix trm, fz_matrix ctm, fz_rect bbox, int tr, float ca, float CA)
+{
+	struct redact_filter_state *red = opaque;
+	float w, h;
+
+	trm = fz_concat(trm, ctm);
+	bbox = fz_transform_rect(bbox, trm);
+
+	/* Shrink character bbox a bit */
+	w = bbox.x1 - bbox.x0;
+	h = bbox.y1 - bbox.y0;
+	bbox.x0 += w / 10;
+	bbox.x1 -= w / 10;
+	bbox.y0 += h / 10;
+	bbox.y1 -= h / 10;
+
+	if (red->sanitize_opts.cells)
+		return only_shows_redacted(ctx, red, red->sanitize_opts.cells, bbox);
+	return letter_is_touched(ctx, red, bbox);
 }
 
 static int
@@ -890,6 +979,10 @@ pdf_redact_image_filter_pixels(fz_context *ctx, void *opaque, fz_matrix ctm, con
 	fz_var(redacted);
 	fz_var(mask);
 
+	/* Cove: one picture for many places, so it stays or goes whole. */
+	if (red->sanitize_opts.cells && !red->sanitize_opts.cells->single)
+		return only_shows_redacted_picture(ctx, red, red->sanitize_opts.cells, fz_transform_rect(fz_unit_rect, ctm)) ? NULL : fz_keep_image(ctx, image);
+
 	area = fz_transform_quad(fz_quad_from_rect(fz_unit_rect), ctm);
 
 	/* First see if we can redact the image completely */
@@ -1132,6 +1225,8 @@ static int culler(fz_context *ctx, void *opaque, fz_rect bbox, fz_cull_type type
 {
 	struct redact_filter_state *red = opaque;
 
+	if (red->sanitize_opts.cells && !red->sanitize_opts.cells->single)
+		return 0;
 	switch (type)
 	{
 	case FZ_CULL_PATH_FILL:
@@ -1150,6 +1245,11 @@ static int culler(fz_context *ctx, void *opaque, fz_rect bbox, fz_cull_type type
 	}
 }
 
+static int touched(fz_context *ctx, void *opaque, fz_rect area)
+{
+	return rect_touches_redactions(ctx, area, opaque) != 0;
+}
+
 static int is_redaction(pdf_filter_options *options)
 {
 	return options->filters && options->filters[0].filter == pdf_new_sanitize_filter &&
@@ -1163,6 +1263,7 @@ void init_redact_filter(fz_context *ctx, pdf_redact_options *redact_opts, struct
 	int image_method = redact_opts ? redact_opts->image_method : PDF_REDACT_IMAGE_PIXELS;
 	int line_art = redact_opts ? redact_opts->line_art : PDF_REDACT_LINE_ART_NONE;
 	int text = redact_opts ? redact_opts->text : PDF_REDACT_TEXT_REMOVE;
+	fz_matrix page_ctm;
 
 	memset(&red->filter_opts, 0, sizeof red->filter_opts);
 	memset(&red->sanitize_opts, 0, sizeof red->sanitize_opts);
@@ -1189,6 +1290,8 @@ void init_redact_filter(fz_context *ctx, pdf_redact_options *redact_opts, struct
 	if (image_method == PDF_REDACT_IMAGE_REMOVE_UNLESS_INVISIBLE)
 		red->sanitize_opts.image_filter = pdf_redact_image_filter_remove_invisible;
 	red->sanitize_opts.culler = culler;
+	red->sanitize_opts.touched = touched;
+	pdf_page_transform(ctx, page, &red->sanitize_opts.page, &page_ctm);
 
 	red->filter_list[0].filter = pdf_new_sanitize_filter;
 	red->filter_list[0].options = &red->sanitize_opts;

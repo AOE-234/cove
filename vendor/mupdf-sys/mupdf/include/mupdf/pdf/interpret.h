@@ -365,6 +365,16 @@ typedef enum
 	FZ_CULL_SHADING
 } fz_cull_type;
 
+/* Cove: the cells of a pattern that a shape shows. */
+typedef struct
+{
+	fz_rect area; /* what is to be seen of the shape, on the page */
+	fz_matrix ctm; /* of the pattern, on the page */
+	float xstep, ystep;
+	int x0, y0, x1, y1; /* the numbers of the cells, without the last ones */
+	int single; /* there is one, and it is filtered like a form */
+} pdf_cells;
+
 /*
 	image_filter: A function called to assess whether a given
 	image should be removed or not.
@@ -389,6 +399,14 @@ typedef struct
 	/* Cove: also visit the images inside soft mask groups. Called with 1
 	 * before the group's content and 0 after it. NULL leaves groups alone. */
 	void (*mask_group)(fz_context *ctx, void *opaque, int inside);
+	/* Cove: whether a redaction touches area, on the page. With it, soft masks
+	 * and patterns are filtered too, in a copy for the place they are used in. */
+	int (*touched)(fz_context *ctx, void *opaque, fz_rect area);
+	fz_rect page; /* Cove: what is to be seen of the page, with it */
+	/* Cove: set while a pattern is filtered. */
+	const pdf_cells *cells;
+	int letters; /* Cove: how many the text filter was asked about */
+	int copies; /* Cove: how many patterns and soft masks were copied */
 	/* Cove: how many letters and pictures the filters above took out or
 	 * changed, in this content and in the forms it draws. */
 	int removed;
@@ -476,6 +494,9 @@ typedef struct
 void pdf_tos_save(fz_context *ctx, pdf_text_object_state *tos, fz_matrix save[2]);
 void pdf_tos_restore(fz_context *ctx, pdf_text_object_state *tos, fz_matrix save[2]);
 fz_text *pdf_tos_get_text(fz_context *ctx, pdf_text_object_state *tos);
+/* Cove: where a redaction looks for a letter, before it gets its size and
+ * place. Without a glyph, below 0, it is as wide as the font is large. */
+fz_rect pdf_letter_box(fz_context *ctx, fz_font *font, int gid, int wmode);
 void pdf_tos_reset(fz_context *ctx, pdf_text_object_state *tos, int render);
 int pdf_tos_make_trm(fz_context *ctx, pdf_text_object_state *tos, pdf_text_state *text, pdf_font_desc *fontdesc, int cid, fz_matrix *trm, float *adv);
 void pdf_tos_move_after_char(fz_context *ctx, pdf_text_object_state *tos);

@@ -151,6 +151,9 @@ impl MarkdownWindow {
             self.notice = Some("Wait for the current export to finish.".into());
             return Task::none();
         }
+        if print && Arc::strong_count(&self.printing) > 1 {
+            return Task::none();
+        }
         if print
             && let Some(source) = &self.pending_print
             && Arc::ptr_eq(source, self.edit.text())
@@ -221,7 +224,13 @@ impl MarkdownWindow {
                 if let Some(missing) = self.missing_pictures() {
                     self.notice = Some(missing);
                 }
-                Task::perform(printout.print(title), Message::PrintFinished)
+                let printing = Arc::clone(&self.printing);
+                let print = async move {
+                    let printed = printout.print(title).await;
+                    drop(printing);
+                    printed
+                };
+                Task::perform(print, Message::PrintFinished)
             }
             Err(error) => {
                 self.notice = Some(error);

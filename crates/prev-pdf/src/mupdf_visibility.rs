@@ -659,7 +659,7 @@ impl NativeDevice for Recorder {
         self.groups.pop();
     }
 
-    fn begin_tile(&mut self, _: Rect, _: Rect, _: f32, _: f32, _: Matrix) {
+    fn begin_tile(&mut self, _: Rect, _: Rect, _: f32, _: f32, _: Matrix, _: i32) {
         self.tiles += 1;
     }
 

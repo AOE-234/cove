@@ -1,5 +1,6 @@
 use super::*;
 use crate::pdf::viewer::Redaction;
+use ui::reading::versions::Sheet;
 
 fn write_document(
     path: &Path,
@@ -339,6 +340,11 @@ impl PdfWindow {
     /// Printing writes nothing to the file.
     pub(super) fn print(&mut self) -> Task<Message> {
         self.close_overflow();
+        // Pressed again before the panel is up: one press, one panel.
+        let waits = |way: &leaving::Leaving| matches!(way, leaving::Leaving::Print);
+        if self.printing.any() || self.leaving.iter().any(waits) {
+            return Task::none();
+        }
         self.leave(leaving::Leaving::Print)
     }
 
@@ -436,7 +442,8 @@ impl PdfWindow {
         let State::Ready(viewer) = &self.state else {
             return Task::none();
         };
-        if self.live_reload_pending.is_some() {
+        // The file holds every edit before an older version is put back.
+        if self.live_reload_pending.is_some() || self.revert == Some(Sheet::Reverting) {
             return Task::none();
         }
         // After a failed write the document thread writes the file no

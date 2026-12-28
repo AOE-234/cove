@@ -254,6 +254,62 @@ fn layers_and_the_large_kind_of_tiff_are_never_written_over() {
     assert!(seen.contains("Display P3"), "{seen}");
 }
 
+/// A gray TIFF of one dot with its camera, and further tags from `first` on,
+/// all of this type. They name the same `length` bytes.
+fn tagged(first: u16, count: u16, kind: u16, length: u32) -> Vec<u8> {
+    let picture = [
+        (256, 1),
+        (257, 1),
+        (258, 8),
+        (259, 1),
+        (262, 1),
+        (273, 0),
+        (277, 1),
+        (278, 1),
+        (279, 1),
+    ];
+    let end = 8 + 2 + 12 * (10 + u32::from(count)) + 4;
+    let mut file = b"II*\0\x08\0\0\0".to_vec();
+    file.extend((10 + count).to_le_bytes());
+    let mut entry = |tag: u16, kind: u16, length: u32, value: u32| {
+        file.extend([tag.to_le_bytes(), kind.to_le_bytes()].concat());
+        file.extend([length.to_le_bytes(), value.to_le_bytes()].concat());
+    };
+    for (tag, value) in picture {
+        entry(tag, 4, 1, if tag == 273 { end } else { value });
+        if tag == 262 {
+            entry(271, 2, 4, u32::from_le_bytes(*b"Cam\0"));
+        }
+    }
+    for tag in 0..count {
+        entry(first + tag, kind, length, end);
+    }
+    file.extend([0; 4]);
+    file.resize((end + length) as usize, 90);
+    file
+}
+
+#[test]
+fn a_tiff_whose_tags_cannot_be_written_again_is_only_copied() {
+    let camera = |file: &[u8]| {
+        let frame = decode(file, ImageFormat::Tiff).unwrap().frames.remove(0);
+        let new = encode(&frame, SaveFormat::Tiff).unwrap();
+        let saved = carry_metadata(file, new);
+        saved.windows(4).any(|part| part == b"Cam\0")
+    };
+    let plain = tagged(0xC000, 3, 1, 9);
+    assert!(camera(&plain));
+    assert_eq!(copy_only(&plain, ImageFormat::Tiff), None);
+    // More than the reader takes, a type it does not know, and notes about
+    // the camera or the place that it cannot read.
+    let many = tagged(0xC000, 80, 1, 1 << 20);
+    assert!(!camera(&many));
+    let notes = [(34665, 13), (34665, 4), (34853, 4)].map(|(tag, kind)| tagged(tag, 1, kind, 1));
+    for lost in [many, tagged(0xC000, 1, 13, 1)].into_iter().chain(notes) {
+        assert_eq!(copy_only(&lost, ImageFormat::Tiff), Some(CopyOnly::Notes));
+    }
+}
+
 /// As a phone writes it: signature, byte order, one list, and a value whose
 /// place is counted from the signature. `far` puts that place outside.
 fn makers_notes(signature: &[u8], far: bool) -> Vec<u8> {

@@ -24,6 +24,7 @@ thread_local! {
     static TOUCH: Cell<Touch> = const { Cell::new(Touch::Wheel) };
     static BUTTONS: Cell<u32> = const { Cell::new(0) };
     static RAISED: Cell<bool> = const { Cell::new(false) };
+    static CAME_FORWARD: Cell<Option<f64>> = const { Cell::new(None) };
 }
 
 /// The source of the scroll last queued.
@@ -47,9 +48,19 @@ pub fn press_raised_window() -> bool {
     RAISED.get()
 }
 
-/// Says so of the press being queued; tests use it as macOS does.
-pub fn set_press_raised_window(raised: bool) {
-    RAISED.set(raised);
+/// Records when a window became the active one, in seconds since the Mac
+/// started, the clock of the presses. Tests use it and [`left_press`] as
+/// macOS does.
+pub fn window_came_forward(at: f64) {
+    CAME_FORWARD.set(Some(at));
+}
+
+/// Records a left press made at `at`. macOS makes the window clicked the
+/// active one first and only then hands over the click, so by now it looks
+/// active; but it became that after the press was made.
+pub fn left_press(at: f64, active: bool) {
+    let since = CAME_FORWARD.take();
+    RAISED.set(!active || since.is_some_and(|since| at > 0. && at <= since));
 }
 
 /// Records a mouse button press or release (0..32).

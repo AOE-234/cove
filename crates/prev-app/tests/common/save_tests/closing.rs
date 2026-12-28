@@ -78,6 +78,45 @@ fn a_discard_covers_only_the_markup_there_was() {
     }
 }
 
+/// The photo's worker is held, so a mark is still on its way there when Cove
+/// looks again: one made before Discard is covered by it, one after is not.
+#[test]
+fn quick_a_discard_knows_the_marks_a_busy_photo_has_not_taken_in_yet() {
+    let mut wrong = Vec::new();
+    for (on_its_way, late) in [(false, true), (true, true), (true, false)] {
+        let (_dir, mut d, window, photo, release) = pdf_and_photo();
+        fn viewer(d: &Driver, window: window::Id) -> &prev::pdf::viewer::PdfViewer {
+            d.images(window).unwrap().agent_markup().unwrap().1.unwrap()
+        }
+        let arrived = |d: &Driver| !viewer(d, window).has_edits_in_flight();
+        if !on_its_way {
+            mark(&mut d, photo, "Early");
+            assert!(d.run_until(LIMIT, arrived));
+        }
+        let photo_goes_on = prev_test_kit::save::hold_document(&viewer(&d, window).handle, LIMIT);
+        if on_its_way {
+            mark(&mut d, photo, "Early");
+        }
+        d.send(Message::CloseRequested(window));
+        assert!(asks(&d, photo));
+        d.send_image(photo, I::Close(CloseChoice::Discard));
+        assert!(!asks(&d, photo) && d.closed.is_empty());
+        if late {
+            mark(&mut d, photo, "Late");
+            release();
+        } else {
+            photo_goes_on();
+            assert!(d.run_until(LIMIT, arrived));
+            release();
+        }
+        assert!(d.run_until(LIMIT, |d| asks(d, photo) || !d.closed.is_empty()));
+        if (asks(&d, photo), d.closed.is_empty()) != (late, late) {
+            wrong.push((on_its_way, late));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn a_photo_still_being_exported_asks_about_new_markup() {
     for tabs in [1, 2] {

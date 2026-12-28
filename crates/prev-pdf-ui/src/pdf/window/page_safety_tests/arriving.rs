@@ -448,3 +448,20 @@ fn closing_without_what_never_came_still_writes_everything_else() {
         assert_eq!(marks(&path), [usize::from(comes), 0, 1, 0, 0]);
     }
 }
+
+#[test]
+fn quick_print_pressed_twice_opens_one_panel() {
+    let (_dir, _path, mut a) = open(&WIDTHS);
+    let held = magnify(&mut a);
+    let mut tasks = vec![a.print(), a.print()];
+    assert_eq!(a.leaving.len(), 1, "while something arrives");
+    for message in held {
+        tasks.push(a.update(message));
+    }
+    assert!(a.leaving.is_empty() && a.printing.any());
+    assert_eq!(a.print().units(), 0, "while its copy is made");
+    let kept = run_until(&mut a, Task::batch(tasks), |_, kept| !kept.is_empty());
+    assert_eq!(kept.len(), 1);
+    drop(kept);
+    assert!(a.print().units() > 0, "a later press prints again");
+}

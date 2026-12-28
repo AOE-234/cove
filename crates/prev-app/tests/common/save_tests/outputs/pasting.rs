@@ -124,6 +124,9 @@ fn pages_just_copied_are_pasted_in_any_window_or_tab() {
         let pages = [first.as_slice(), &["Blue"], &[]];
         assert_eq!(on_disk(&path), pages, "{place}");
         if path != blue_path {
+            if into != blue {
+                d.close_and_wait(blue, LIMIT);
+            }
             assert_eq!(on_disk(&blue_path), [["Blue"].as_slice(), &[]], "{place}");
         }
     }

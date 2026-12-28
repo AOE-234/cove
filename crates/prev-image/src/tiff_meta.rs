@@ -88,6 +88,27 @@ pub fn carry(original: &[u8], encoded: &[u8]) -> Option<Vec<u8>> {
     write(Some(encoded), fields.iter(), little_endian)
 }
 
+/// Whether `carry` keeps the tags of this TIFF. One tag with a fault may go,
+/// but not one of a type unknown here, nor all about the camera or the place.
+pub(crate) fn rewritable(file: &[u8]) -> bool {
+    use tiff::tags::Tag as Pointer;
+    let Some(source) = crate::exif_read::block(file.to_vec()) else {
+        return false;
+    };
+    let known = |field: &Field| is_layout(field.tag) || !matches!(field.value, Value::Unknown(..));
+    let read = |context| source.fields().any(|field| field.tag.context() == context);
+    let named = tiff::decoder::Decoder::new(std::io::Cursor::new(file)).is_ok_and(|mut reader| {
+        let tags = reader.image_ifd();
+        [
+            (Pointer::ExifDirectory, Context::Exif),
+            (Pointer::GpsDirectory, Context::Gps),
+        ]
+        .into_iter()
+        .all(|(pointer, context)| !tags.directory().contains(pointer) || read(context))
+    });
+    named && source.fields().all(known) && edited_exif(file, usize::MAX).is_some()
+}
+
 /// Rebuild only the primary fields. Copying an EXIF block verbatim also
 /// copies any secondary directories, preview strips and unreferenced bytes.
 /// Where there is not room for all, the maker's notes go first.

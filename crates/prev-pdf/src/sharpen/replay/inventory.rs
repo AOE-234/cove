@@ -207,7 +207,7 @@ impl NativeDevice for Inventory {
         let images = self.open_masks.pop().unwrap_or_default();
         self.seen_through.push((self.clips.len(), images));
     }
-    fn begin_tile(&mut self, _: Rect, _: Rect, _: f32, _: f32, _: Matrix) {
+    fn begin_tile(&mut self, _: Rect, _: Rect, _: f32, _: f32, _: Matrix, _: i32) {
         self.tiles += 1;
     }
     fn end_tile(&mut self) {

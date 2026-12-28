@@ -89,6 +89,22 @@ void mupdf_run_page_contents(fz_context *ctx, fz_page *page, fz_device *device, 
     TRY_CATCH_VOID(fz_run_page_contents(ctx, page, device, ctm, NULL));
 }
 
+/* Also text that shows nothing, and what is on a layer that is switched off. */
+void mupdf_show_page_contents(fz_context *ctx, fz_page *page, fz_device *device, mupdf_error_t **errptr)
+{
+    pdf_page *pdf = pdf_page_from_fz_page(ctx, page);
+    fz_try(ctx)
+    {
+        fz_enable_device_hints(ctx, device, FZ_COVE_ALL_TEXT);
+        if (pdf)
+            pdf_run_page_contents_with_usage(ctx, pdf, device, fz_identity, NULL, NULL);
+        else
+            fz_run_page_contents(ctx, page, device, fz_identity, NULL);
+    }
+    fz_catch(ctx)
+        mupdf_save_error(ctx, errptr);
+}
+
 void mupdf_run_page_annots(fz_context *ctx, fz_page *page, fz_device *device, fz_matrix ctm, mupdf_error_t **errptr)
 {
     TRY_CATCH_VOID(fz_run_page_annots(ctx, page, device, ctm, NULL));

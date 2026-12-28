@@ -304,6 +304,15 @@ fn loose_marks_cover_as_much_as_they_should() {
         }
         let mut want = 255.0;
         for (corners, level) in &shapes {
+            // No point of a pixel beside the shape is inside it.
+            let (x, y) = (column as f64, 299.0 - row as f64);
+            let beside = corners.iter().all(|c| c.0 < x)
+                || corners.iter().all(|c| c.0 > x + 1.0)
+                || corners.iter().all(|c| c.1 < y)
+                || corners.iter().all(|c| c.1 > y + 1.0);
+            if beside {
+                continue;
+            }
             let inside = (0..1024).filter(|k| {
                 let (x, y) = (
                     column as f64 + ((k % 32) as f64 + 0.5) / 32.0,

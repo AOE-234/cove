@@ -44,6 +44,11 @@ fn only_files_copied_as_files_are_taken_for_files() {
     assert_eq!(copied.paths(), paths);
     std::fs::rename(&paths[1], dir.join("Moved.png")).unwrap();
     assert_eq!(copied.paths()[1], dir.join("Moved.png"));
+    // What is copied after Paste was chosen does not change what it found.
+    copy_test_files(&[&paths[0]]);
+    assert_eq!(copied.paths().len(), 2);
+    test_board().clearContents();
+    assert_eq!(copied.paths()[1], dir.join("Moved.png"));
 
     let pixel = png_bytes(1, 1, &[255; 4]).unwrap();
     copy_png(Some(&paths[0]), &pixel, CopyTurn::begin()).unwrap();

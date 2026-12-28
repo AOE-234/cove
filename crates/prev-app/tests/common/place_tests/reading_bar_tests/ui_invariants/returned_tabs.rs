@@ -41,10 +41,34 @@ fn until_scroll_waits(app: &mut App, doc: DocId) {
     );
 }
 
+/// The ways back to a hidden tab.
+#[derive(Clone, Copy, Debug)]
+enum Back {
+    Chosen,
+    Stepped,
+    LeftAlone,
+    OwnWindow,
+}
+
+fn come_back(app: &mut App, way: Back, other: DocId, doc: DocId) {
+    match way {
+        Back::Chosen => choose(app, doc),
+        Back::Stepped => app.shortcut(Action::PreviousTab),
+        Back::LeftAlone => app.send(Message::Strip(app.id, tabs::StripMessage::Close(other))),
+        Back::OwnWindow => returned_panes::into_own_window(app, doc),
+    }
+    finish(app);
+    assert_eq!(app.doc(), doc, "{way:?}");
+}
+
+/// 28 Dec 2026: a tab showed one page while Rotate turned another.
 #[test]
-fn a_tab_hidden_before_it_scrolled_shows_the_page_a_command_turns() {
+fn quick_a_tab_hidden_before_it_scrolled_shows_the_page_a_command_turns() {
+    use Back::{Chosen, LeftAlone, OwnWindow, Stepped};
     load_ui_fonts();
-    for opened_again in [true, false] {
+    let ways = [Chosen, Stepped, LeftAlone, OwnWindow].map(|way| (way, false));
+    let mut wrong = vec![];
+    for (way, opened_again) in [(Chosen, true)].into_iter().chain(ways) {
         let mut app = two_tabs(1100.);
         app.prev.places = Places::new(Some(app._dir.path().join("places.toml")));
         let [other, mut doc] = [0, 1].map(|at| app.window().tabs[at].id);
@@ -81,17 +105,19 @@ fn a_tab_hidden_before_it_scrolled_shows_the_page_a_command_turns() {
             app.deliver(vec![Message::Pdf(doc, P::Viewer(go))]);
         }
         choose(&mut app, other);
-        choose(&mut app, doc);
+        come_back(&mut app, way, other, doc);
 
         let (shown, _) = app.place();
         app.shortcut(Action::RotateRight);
         finish(&mut app);
         let sizes = app.saved_and_reopened().page_sizes();
         let turned = sizes.iter().position(|&(width, height)| width > height);
-        assert_eq!(
-            (shown, turned),
-            (PAGE, Some(PAGE)),
-            "page on the screen, page turned; opened again: {opened_again}"
-        );
+        if (shown, turned) != (PAGE, Some(PAGE)) {
+            wrong.push((way, opened_again, shown, turned));
+        }
     }
+    assert!(
+        wrong.is_empty(),
+        "way back, opened again, page on the screen, page turned: {wrong:?}"
+    );
 }

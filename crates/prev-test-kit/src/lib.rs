@@ -22,6 +22,17 @@ pub fn settings() -> prev_store::settings::Settings {
     }
 }
 
+/// Runs a test program that needs the process's main thread, and tells
+/// `cargo nextest`, which asks for the names first, that it holds one test.
+pub fn on_main_thread(run: impl FnOnce()) {
+    let asked = |word| std::env::args().any(|given| given == word);
+    if !asked("--list") {
+        run();
+    } else if !asked("--ignored") {
+        println!("on_main_thread: test");
+    }
+}
+
 pub const EVERY_READER: [&str; 4] = ["pdf", "png", "svg", "md"];
 
 /// Common vocabulary for the five headless app test binaries.

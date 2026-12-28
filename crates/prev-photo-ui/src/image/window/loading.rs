@@ -113,6 +113,7 @@ impl ImageWindow {
             live_reload_refused: None,
             export_picker_open: 0,
             exports_running: 0,
+            printing: Default::default(),
             arrivals: Default::default(),
             copies: Default::default(),
             closes_without: false,

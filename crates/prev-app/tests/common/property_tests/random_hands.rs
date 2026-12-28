@@ -267,8 +267,10 @@ struct Hands {
     _dir: tempfile::TempDir,
 }
 
+const QUICK: Duration = Duration::from_millis(2);
+
 impl Hands {
-    fn new() -> Self {
+    fn new(pause: u64) -> Self {
         isolate_stores();
         let dir = crate::app::test_folder();
         let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -284,7 +286,8 @@ impl Hands {
             packet(&path, &words);
             path
         });
-        let (d, window) = Driver::timed(15).with_file(&paths[0]);
+        let (mut d, window) = Driver::timed(15).with_file(&paths[0]);
+        d.pause = Duration::from_millis(pause);
         let doc = d.prev.doc(window);
         let papers = paths.map(|path| {
             let original = std::fs::read(&path).unwrap();
@@ -608,6 +611,11 @@ impl Hands {
         assert!(self.paper().seen.contains(&kept), "never his: {kept:?}");
         self.send(P::Revert(RevertMessage::Ask(version)));
         self.send(P::Revert(RevertMessage::Confirm));
+        if self.d.pause > QUICK {
+            // The save after the last edit comes due only now.
+            let due = self.d.pdf(window).unwrap().edits();
+            self.send(P::AutosaveDue(due));
+        }
         self.wait("Revert", |d| {
             let pdf = d.pdf(window).unwrap();
             pdf.versions_shown().is_none()
@@ -678,10 +686,10 @@ impl Hands {
 }
 
 /// What went wrong and at which step, if anything did.
-fn grade(steps: &[Step]) -> Result<(), String> {
+fn grade(steps: &[Step], pause: u64) -> Result<(), String> {
     let at = std::cell::Cell::new(0);
     let run = std::panic::AssertUnwindSafe(|| {
-        let mut hands = Hands::new();
+        let mut hands = Hands::new(pause);
         for (number, &step) in steps.iter().enumerate() {
             at.set(number);
             hands.act(step, number);
@@ -700,7 +708,7 @@ fn grade(steps: &[Step]) -> Result<(), String> {
 }
 
 /// Takes steps out for a minute, as long as what is left still fails.
-fn shortest(mut steps: Vec<Step>, mut said: String) -> (Vec<Step>, String) {
+fn shortest(mut steps: Vec<Step>, pause: u64, mut said: String) -> (Vec<Step>, String) {
     let started = Instant::now();
     let mut size = steps.len().div_ceil(2);
     while size > 0 {
@@ -708,7 +716,7 @@ fn shortest(mut steps: Vec<Step>, mut said: String) -> (Vec<Step>, String) {
         while from < steps.len() && started.elapsed() < Duration::from_secs(60) {
             let mut fewer = steps.clone();
             fewer.drain(from..(from + size).min(steps.len()));
-            match grade(&fewer) {
+            match grade(&fewer, pause) {
                 Err(error) => (steps, said) = (fewer, error),
                 Ok(()) => from += size,
             }
@@ -718,9 +726,9 @@ fn shortest(mut steps: Vec<Step>, mut said: String) -> (Vec<Step>, String) {
     (steps, said)
 }
 
-fn fail(name: &str, steps: Vec<Step>, said: String) -> ! {
-    let (steps, said) = shortest(steps, said);
-    panic!("{name}. Shortest order that fails: {steps:?}\n{said}");
+fn fail(name: &str, steps: Vec<Step>, pause: u64, said: String) -> ! {
+    let (steps, said) = shortest(steps, pause, said);
+    panic!("{name}, looking every {pause} ms. Shortest order that fails: {steps:?}\n{said}");
 }
 
 /// The last order that failed. The short test begins with it, so that it
@@ -735,12 +743,15 @@ fn order(told: &str) -> (u64, usize) {
     (u64::from_str_radix(seed, 16).unwrap(), count)
 }
 
+/// Cove looks for answers more seldom in some orders, as on a busy Mac. A save
+/// then comes due in the middle of whatever else goes on.
 fn try_order((seed, count): (u64, usize)) {
     let steps = random_steps(seed, count);
-    if let Err(said) = grade(&steps) {
+    let pause = 2 + 3 * (seed % 8);
+    if let Err(said) = grade(&steps, pause) {
         let order = format!("{seed:#x} {count}");
         std::fs::write(FAILED, &order).unwrap();
-        fail(&format!("HANDS_SEED=\"{order}\""), steps, said);
+        fail(&format!("HANDS_SEED=\"{order}\""), steps, pause, said);
     }
 }
 
@@ -749,7 +760,7 @@ fn new_seed() -> u64 {
     now.as_secs() << 16
 }
 
-/// One fixed order, then new ones for three seconds.
+/// One fixed order, then new ones for ten seconds.
 #[test]
 fn grades_stay_on_their_pages_in_any_order_of_work() {
     use Step::*;
@@ -776,10 +787,12 @@ fn grades_stay_on_their_pages_in_any_order_of_work() {
         Type(1),
         Reopen,
     ];
-    if let Err(said) = grade(&known) {
-        fail("the fixed order", known.to_vec(), said);
+    for pause in [2, 5, 8] {
+        if let Err(said) = grade(&known, pause) {
+            fail("the fixed order", known.to_vec(), pause, said);
+        }
     }
-    let end = Instant::now() + Duration::from_secs(3);
+    let end = Instant::now() + Duration::from_secs(10);
     for seed in new_seed().. {
         try_order((seed, 14));
         if Instant::now() > end {

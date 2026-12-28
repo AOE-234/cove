@@ -964,7 +964,9 @@ show_pattern_cells(fz_context *ctx, pdf_run_processor *pr, pdf_pattern *pat, int
 		float t = fy0; fy0 = fy1; fy1 = t;
 	}
 
-	if (is_tiny_pattern(pat, ptm))
+	if (pr->dev->hints & FZ_COVE_ALL_TEXT)
+		show_pattern_tile(ctx, pr, pat, id, local_area, ptm);
+	else if (is_tiny_pattern(pat, ptm))
 		show_tiny_pattern(ctx, pr, pat, id, area);
 	else
 #ifdef TILE
@@ -1340,6 +1342,19 @@ pdf_show_path(fz_context *ctx, pdf_run_processor *pr, int doclose, int dofill, i
  * Assemble and emit text
  */
 
+/* Cove: whether filling or outlining with it draws anything. */
+static int
+material_draws(const pdf_material *mat)
+{
+	switch (mat->kind)
+	{
+	case PDF_MAT_COLOR: return 1;
+	case PDF_MAT_PATTERN: return mat->pattern && mat->alpha != 0;
+	case PDF_MAT_SHADE: return mat->shade != NULL;
+	default: return 0;
+	}
+}
+
 static pdf_gstate *
 pdf_flush_text(fz_context *ctx, pdf_run_processor *pr)
 {
@@ -1372,6 +1387,10 @@ pdf_flush_text(fz_context *ctx, pdf_run_processor *pr)
 	case 6: dofill = dostroke = doclip = 1; break;
 	case 7: doclip = 1; break;
 	}
+
+	if ((pr->dev->hints & FZ_COVE_ALL_TEXT) && !doclip &&
+		!(dofill && material_draws(&gstate->fill)) && !(dostroke && material_draws(&gstate->stroke)))
+		doinvisible = 1;
 
 	if (pr->super.hidden)
 		dostroke = dofill = 0;
@@ -1756,6 +1775,26 @@ find_lang_from_mc(fz_context *ctx, pdf_run_processor *pr)
 	return FZ_LANG_UNSET;
 }
 
+/* Cove: hands on a code that the font has no letter for. It takes no room. */
+static void
+note_unknown_code(fz_context *ctx, pdf_run_processor *pr, unsigned int cpt, fz_text_language lang)
+{
+	pdf_gstate *gstate = pr->gstate + pr->gtop;
+	pdf_font_desc *fontdesc = gstate->text.font;
+	fz_matrix trm;
+	float adv;
+
+	if (!(pr->dev->hints & FZ_COVE_ALL_TEXT))
+		return;
+	(void)pdf_tos_make_trm(ctx, &pr->tos, &gstate->text, fontdesc, 0, &trm, &adv);
+	if (!pr->tos.text || gstate->text.render != pr->tos.text_mode)
+	{
+		gstate = pdf_flush_text(ctx, pr);
+		pdf_tos_reset(ctx, &pr->tos, gstate->text.render);
+	}
+	fz_show_glyph_aux(ctx, pr->tos.text, fontdesc->font, trm, 0, -1, FZ_REPLACEMENT_CHARACTER, cpt, fontdesc->wmode, 0, FZ_BIDI_NEUTRAL, lang);
+}
+
 static void
 show_string(fz_context *ctx, pdf_run_processor *pr, unsigned char *buf, size_t len)
 {
@@ -1778,7 +1817,10 @@ show_string(fz_context *ctx, pdf_run_processor *pr, unsigned char *buf, size_t l
 		if (cid >= 0)
 			pdf_show_char(ctx, pr, cid, lang);
 		else
+		{
 			fz_warn(ctx, "cannot encode character");
+			note_unknown_code(ctx, pr, cpt, lang);
+		}
 		if (cpt == 32 && w == 1)
 		{
 			/* Bug 703151: pdf_show_char can realloc gstate. */

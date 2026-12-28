@@ -162,7 +162,7 @@ impl PdfViewer {
             texts: HashMap::new(),
             selection_cache: Default::default(),
             texts_requested: HashMap::new(),
-            live_text_enabled: true,
+            live_text_enabled: crate::pdf::ocr::BY_ITSELF,
             last_read: Default::default(),
             native_texts: HashMap::new(),
             ocr_pages: HashSet::new(),

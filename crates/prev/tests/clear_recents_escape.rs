@@ -5,7 +5,7 @@
 //! thread, so this runs without the test harness, and shows no window.
 
 fn main() {
-    macos::run();
+    prev_test_kit::on_main_thread(macos::run);
 }
 
 mod macos {

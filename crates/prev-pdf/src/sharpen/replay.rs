@@ -582,7 +582,7 @@ impl NativeDevice for Replay {
     fn end_group(&mut self) {
         self.check(self.target.end_group());
     }
-    fn begin_tile(&mut self, r: Rect, v: Rect, x: f32, y: f32, m: Matrix) {
+    fn begin_tile(&mut self, r: Rect, v: Rect, x: f32, y: f32, m: Matrix, _: i32) {
         self.inventory.tiles += 1;
         self.check(self.target.begin_tile(r, v, x, y, &m));
     }

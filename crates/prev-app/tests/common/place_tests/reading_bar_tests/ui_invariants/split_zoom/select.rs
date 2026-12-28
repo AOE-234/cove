@@ -8,6 +8,8 @@ use prev::ui::shortcuts::ToolKey;
 use prev_pdf::annotation::TextMarkup;
 use prev_pdf::{engine::Engine, mupdf_engine::MupdfEngine};
 
+mod every_thing;
+
 const LINE: &str = "Sample lesson words to copy";
 const BESIDE_LINE: (f32, f32) = (92., 46.);
 const PAST_LINE: (f32, f32) = (330., 46.);
@@ -599,19 +601,24 @@ impl Split {
         assert_eq!(self.app.doc(), doc);
     }
 
-    /// Waits until both documents are written, and reads their files anew.
+    /// Waits until the document is written, and says where.
+    fn save(&mut self, doc: DocId) -> Option<PathBuf> {
+        let task = self.app.prev.settle_leaving(doc);
+        self.app.absorb(task);
+        let save = self.app.prev.start_saving(doc);
+        self.app.absorb(save);
+        let started = std::time::Instant::now();
+        while self.app.prev.save_state(doc) != SaveState::Saved {
+            assert!(started.elapsed().as_secs() < 60, "{doc:?} never saved");
+            pump(&mut self.app);
+        }
+        Some(self.app.prev.pdf_mut(doc)?.path().to_owned())
+    }
+
+    /// Both documents, read anew from their files.
     fn saved(&mut self) -> [Option<String>; 2] {
         [self.front, self.beside].map(|doc| {
-            let task = self.app.prev.settle_leaving(doc);
-            self.app.absorb(task);
-            let save = self.app.prev.start_saving(doc);
-            self.app.absorb(save);
-            let started = std::time::Instant::now();
-            while self.app.prev.save_state(doc) != SaveState::Saved {
-                assert!(started.elapsed().as_secs() < 60, "{doc:?} never saved");
-                pump(&mut self.app);
-            }
-            let path = self.app.prev.pdf_mut(doc)?.path().to_owned();
+            let path = self.save(doc)?;
             let file = MupdfEngine.open(&path).unwrap();
             let mut all: Vec<_> = (file.fields(0).unwrap().into_iter())
                 .map(|field| format!("{}={}", field.name, field.value))

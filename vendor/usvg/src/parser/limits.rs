@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 /// The most one drawing may use.
 #[derive(Clone, Copy, Debug)]
 pub struct Most {
-    /// Groups, shapes, filter steps and markers, copies included.
-    pub parts: u64,
-    /// Bytes of text, paths, pictures and lists of numbers, copies included.
+    /// Bytes of text, paths, pictures and lists of numbers, copies included,
+    /// and `PART` for each group, shape, filter step and marker.
     pub bytes: u64,
     /// Steps while matching styles and looking for links.
     pub steps: u64,
@@ -25,7 +24,6 @@ pub struct Most {
 impl Default for Most {
     fn default() -> Self {
         Self {
-            parts: 1_000_000,
             bytes: 1 << 30,
             steps: 500_000_000,
             depth: 256,
@@ -33,6 +31,9 @@ impl Default for Most {
         }
     }
 }
+
+/// What a group or shape takes, measured with a million of them.
+const PART: usize = 400;
 
 /// What a drawing has used so far. Clones count together.
 #[derive(Clone, Debug)]
@@ -98,9 +99,8 @@ impl Limits {
     }
 
     pub(crate) fn parts(&self, count: usize) -> bool {
-        let count = count as u64;
-        let used = self.0.parts.fetch_add(count, Relaxed).saturating_add(count);
-        self.check(used <= self.0.most.parts && self.in_time())
+        self.0.parts.fetch_add(count as u64, Relaxed);
+        self.bytes(count.saturating_mul(PART)) && self.check(self.in_time())
     }
 
     pub(crate) fn bytes(&self, count: usize) -> bool {

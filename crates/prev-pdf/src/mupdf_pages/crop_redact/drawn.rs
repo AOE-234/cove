@@ -8,15 +8,15 @@
 use super::*;
 use crate::mupdf_pages::removed::{cut_entry, pdf_text};
 
-/// The parts of a list whose entries count only when named: the first two for
+/// The parts of a list whose entries count only when named: the first four for
 /// redaction, and all of them for a copy or a deleted page.
 const BY_NAME: [&str; 6] = [
     "XObject",
     "Properties",
-    "Font",
     "Pattern",
-    "Shading",
     "ExtGState",
+    "Font",
+    "Shading",
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -285,7 +285,7 @@ impl Drawn {
 
     fn by_name(&self) -> &'static [&'static str] {
         &BY_NAME[..if self.purpose == Purpose::Redaction {
-            2
+            4
         } else {
             BY_NAME.len()
         }]
@@ -354,7 +354,13 @@ impl Drawn {
                     self.borrow(names(&style.as_bytes().unwrap_or_default()))?
                 }
                 Some(_) if self.purpose != Purpose::Copy && (key == b"Stm" || key == b"Obj") => {}
-                Some(entry) => self.stack.push(entry),
+                Some(entry) => {
+                    // The form of a soft mask, whose state may have no number.
+                    if key == b"G" && self.purpose == Purpose::Redaction && entry.is_stream()? {
+                        self.named.insert(number(&entry));
+                    }
+                    self.stack.push(entry);
+                }
                 None => {}
             }
         }

@@ -91,7 +91,7 @@ fn in_reach(old: &[[u8; 3]]) -> impl Fn(usize, usize, u8) -> u8 + '_ {
 /// Marks `word`, or a corner without anything, and expects all else to stay in
 /// Cove and in Poppler.
 #[track_caller]
-fn all_else_stays(bytes: &[u8], word: Option<&str>) {
+pub(crate) fn all_else_stays(bytes: &[u8], word: Option<&str>) {
     let before = open(bytes);
     let mark = word.map_or(CORNER, |word| {
         before.search(word).unwrap()[0].quads[0].bounds()
@@ -106,8 +106,15 @@ fn all_else_stays(bytes: &[u8], word: Option<&str>) {
         });
         assert!(stays, "{letter} at {at:?} moved");
     }
+    looks_the_same_beside(bytes, &saved, mark);
+}
+
+/// In Cove and in Poppler.
+#[track_caller]
+pub(crate) fn looks_the_same_beside(bytes: &[u8], saved: &[u8], mark: Rect) {
+    let (before, after) = (open(bytes), open(saved));
     assert!(same_dots(&dots(&before), &dots(&after), mark), "in Cove");
-    let (old, new) = (in_poppler(bytes), in_poppler(&saved));
+    let (old, new) = (in_poppler(bytes), in_poppler(saved));
     let nearest = in_reach(&old);
     let near: Vec<_> = (new.iter().enumerate())
         .map(|(at, dot)| [0, 1, 2].map(|color| nearest(at, color, dot[color])))

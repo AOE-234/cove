@@ -91,6 +91,10 @@ fn printed(folder: &Path, bytes: &[u8]) -> (Result<(), String>, Box<dyn Document
 }
 
 fn main() {
+    prev_test_kit::on_main_thread(all);
+}
+
+fn all() {
     let folder = tempfile::tempdir().unwrap();
     let (result, paper, _) = printed(
         folder.path(),

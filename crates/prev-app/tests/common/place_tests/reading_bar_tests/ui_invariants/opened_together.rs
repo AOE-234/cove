@@ -12,6 +12,8 @@ use prev_pdf::engine::Engine;
 use prev_pdf::mupdf_engine::MupdfEngine;
 use prev_store::places::Places;
 
+mod every_way;
+
 const LEFT_ON: usize = 2;
 const GOES_TO: usize = 3;
 
@@ -100,7 +102,8 @@ fn make(app: &mut App, mark: Mark) {
             app.settle(vec![typed("A")]);
             app.send_pdf(P::Edit(EditMessage::CommitText));
         }
-        Mark::Box | Mark::Pen => stroke(app, middle, 60.),
+        // Under the words, where both are made on one page.
+        Mark::Box | Mark::Pen => stroke(app, middle + Vector::new(0., 90.), 60.),
         Mark::Highlight => {
             wait_page_text(app, GOES_TO);
             let words = over_words(app);
@@ -235,40 +238,6 @@ fn a_page_first_shown_by_a_quick_command_digit_has_no_hand() {
 }
 
 #[test]
-fn a_page_split_or_joined_by_a_quick_command_takes_marks() {
-    load_ui_fonts();
-    let mut wrong = vec![];
-    for action in [Action::ToggleSplitView, Action::CompareTabs] {
-        for closes in [false, true] {
-            for mark in [Mark::Words, Mark::Box, Mark::Field] {
-                let mut app = two_tabs(1500.);
-                let paths = ["Behind.pdf", "Front.pdf"].map(|name| app._dir.path().join(name));
-                paths.iter().for_each(|path| five_pages(path));
-                let front = open_all(&mut app, &paths)[1];
-                command_digit(&mut app, front, false);
-                if closes && action == Action::CompareTabs {
-                    app.shortcut(action);
-                } else if closes {
-                    show_again(&mut app);
-                }
-                finish(&mut app);
-                assert_eq!(is_split(&app), closes);
-                with_command(&mut app, true, |app| app.shortcut(action));
-                assert_eq!((is_split(&app), app.doc()), (!closes, front));
-                app.enter_page_number(GOES_TO + 1);
-                finish(&mut app);
-                make(&mut app, mark);
-                assert_eq!(app.doc(), front);
-                if !is_in_file(&mut app, mark) {
-                    wrong.push(format!("{action:?}, closes {closes}: {mark:?}"));
-                }
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "not in the file: {wrong:?}");
-}
-
-#[test]
 fn a_note_split_or_joined_by_a_quick_command_gives_its_words() {
     load_ui_fonts();
     let mut app = continuity::tall_reader("md");
@@ -291,31 +260,6 @@ fn a_note_split_or_joined_by_a_quick_command_gives_its_words() {
         }
     }
     assert!(wrong.is_empty(), "no words, closing {wrong:?}");
-}
-
-#[test]
-fn a_page_in_and_out_of_full_screen_with_command_let_go_takes_marks() {
-    load_ui_fonts();
-    let mut wrong = vec![];
-    for full in [true, false] {
-        for mark in [Mark::Words, Mark::Box, Mark::Field] {
-            let mut app = App::open_with("Grades.pdf", five_pages, held);
-            let frame = |app: &mut App, full| {
-                let bar = if full { 0. } else { TITLE_BAR };
-                app.frame(bar, Size::new(1100., 760.), full);
-            };
-            frame(&mut app, !full);
-            finish(&mut app);
-            with_command(&mut app, true, |app| frame(app, full));
-            app.enter_page_number(GOES_TO + 1);
-            finish(&mut app);
-            make(&mut app, mark);
-            if !is_in_file(&mut app, mark) {
-                wrong.push(format!("full screen {full}: {mark:?}"));
-            }
-        }
-    }
-    assert!(wrong.is_empty(), "not in the file: {wrong:?}");
 }
 
 #[test]

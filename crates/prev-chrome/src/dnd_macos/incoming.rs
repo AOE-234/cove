@@ -29,20 +29,25 @@ fn choose_mime(offered: &[String]) -> Option<String> {
         .cloned()
 }
 
+/// The files as they stand on the pasteboard, some by their number on the
+/// disk. `file_uri` finds out where such a file is.
+pub(crate) fn item_urls(pasteboard: &NSPasteboard) -> Vec<String> {
+    let items = pasteboard.pasteboardItems();
+    let url = |item: &NSPasteboardItem| item.stringForType(&NSString::from_str(FILE_URL));
+    items.map_or_else(Vec::new, |items| {
+        let urls = items.iter().filter_map(|item| url(&item));
+        urls.map(|url| url.to_string()).collect()
+    })
+}
+
 /// Reads local file URIs from `pasteboard` across modern `public.file-url`
 /// items, `NSURL` objects, and legacy `NSFilenamesPboardType` property lists.
 pub(crate) fn read_file_urls(pasteboard: &NSPasteboard) -> Vec<String> {
-    let from_items: Vec<String> = pasteboard
-        .pasteboardItems()
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| item.stringForType(&NSString::from_str(FILE_URL)))
-                .map(|url| file_uri(&url.to_string()))
-                .filter(|uri| uri.starts_with("file://"))
-                .collect()
-        })
-        .unwrap_or_default();
+    let from_items: Vec<String> = item_urls(pasteboard)
+        .iter()
+        .map(|url| file_uri(url))
+        .filter(|uri| uri.starts_with("file://"))
+        .collect();
     if !from_items.is_empty() {
         return from_items;
     }

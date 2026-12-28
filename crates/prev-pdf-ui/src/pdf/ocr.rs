@@ -43,6 +43,10 @@ fn with_second_try<T>(
     })
 }
 
+/// Whether scans are read without being asked, until the setting says. Not in
+/// tests of the whole app: a reading still running when one ends can crash it.
+pub const BY_ITSELF: bool = cfg!(any(test, not(feature = "test-support")));
+
 /// Whose turn it is with Apple's reader, until Cove ends.
 struct Turns {
     reading: Mutex<()>,

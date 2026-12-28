@@ -69,6 +69,10 @@ fn run(kind: &str, notes: Option<&Path>) -> Output {
 }
 
 fn main() {
+    prev_test_kit::on_main_thread(all);
+}
+
+fn all() {
     if let Ok(kind) = std::env::var("CRASH") {
         if kind == "callback" {
             leave_before_the_abort();

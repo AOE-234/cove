@@ -4,8 +4,10 @@
 //! AppKit needs the process main thread. This shows no window.
 
 fn main() {
-    #[cfg(feature = "public-updates")]
-    macos::run();
+    prev_test_kit::on_main_thread(|| {
+        #[cfg(feature = "public-updates")]
+        macos::run();
+    });
 }
 
 #[cfg(feature = "public-updates")]

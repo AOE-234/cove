@@ -92,7 +92,12 @@ pub(super) fn embedded_only() -> ImageHrefResolver<'static> {
                 ImageKind::WEBP(data) => (data, ImageFormat::WebP),
                 ImageKind::SVG(_) => return None,
             };
-            let sound = still_decoder(data, format).is_ok();
+            // One too large for a photo goes on. The memory for drawing
+            // decides, and refuses the drawing aloud.
+            let sound = matches!(
+                still_decoder(data, format),
+                Ok(_) | Err(DecodeError::TooLarge(_))
+            );
             sound.then_some(picture)
         }),
         resolve_string: Box::new(|_, _| None),

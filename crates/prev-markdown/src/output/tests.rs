@@ -206,3 +206,13 @@ fn everything_on_the_page_stands_on_the_paper() {
     let _ = window.update(Message::ToggleFront);
     assert!(paper(&window) != closed);
 }
+
+#[test]
+fn quick_print_pressed_twice_opens_one_panel() {
+    let (_dir, mut window) = open("Notes");
+    let first = window.update(Message::Print);
+    assert!(first.units() > 0);
+    assert_eq!(window.update(Message::Print).units(), 0);
+    drop(first);
+    assert!(window.update(Message::Print).units() > 0);
+}

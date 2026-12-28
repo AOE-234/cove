@@ -646,6 +646,8 @@ pub struct ImageWindow {
     export_picker_open: usize,
     /// Number of in-flight raster/SVG exports writing from this window.
     exports_running: usize,
+    /// A print, from its press until its panel is closed.
+    printing: crate::pdf::arrivals::Arrivals,
     /// Drops let go on a photo and still being read.
     arrivals: crate::pdf::arrivals::Arrivals,
     /// Copies still being made for the clipboard. Closing and quitting wait.

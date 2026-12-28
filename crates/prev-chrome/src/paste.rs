@@ -374,9 +374,9 @@ mod mac {
             .collect()
     }
 
-    /// The pasteboard that holds files copied in Finder.
+    /// The files copied in Finder, as the pasteboard named them at Paste.
     #[derive(Debug, Clone)]
-    pub struct CopiedFiles(String);
+    pub struct CopiedFiles(Vec<String>);
 
     /// Whether files are the latest thing copied. A picture that comes with
     /// its file, as Cove's own Copy Image gives, is a picture; but Finder
@@ -387,17 +387,16 @@ mod mac {
         let has = |name| names.contains(&name);
         let picture = !has(FILE_ICON) && names.iter().any(|name| name.starts_with("image/"));
         (has("text/uri-list") && !has(PAGES_TYPE) && !picture)
-            .then(|| CopiedFiles(board.name().to_string()))
+            .then(|| CopiedFiles(crate::dnd_macos::item_urls(&board)))
     }
 
     impl CopiedFiles {
-        /// Where the files are now. Away from the UI thread, as `read` is.
+        /// Where the files are now. This asks the disk, so away from the UI
+        /// thread.
         pub fn paths(&self) -> Vec<PathBuf> {
-            let _turn = prev_store::paths::ISOLATED_FOR_TESTS.then(Turn::take);
-            let board = NSPasteboard::pasteboardWithName(&NSString::from_str(&self.0));
-            crate::dnd_macos::read_file_urls(&board)
+            self.0
                 .iter()
-                .filter_map(|uri| crate::dialog::file_uri_to_path(uri))
+                .filter_map(|url| crate::dialog::file_uri_to_path(&crate::dnd_macos::file_uri(url)))
                 .collect()
         }
     }

@@ -377,7 +377,7 @@ impl ImageWindow {
     /// Prints the image shown as export would write it, with its edits
     /// and any markup; an animation prints the frame shown.
     pub(super) fn print(&mut self) -> Task<Message> {
-        if self.refuses_picture(self.current) {
+        if self.printing.any() || self.refuses_picture(self.current) {
             return Task::none();
         }
         let commit = self
@@ -386,8 +386,13 @@ impl ImageWindow {
         let Some((page, title)) = self.printed_page() else {
             return commit;
         };
+        let printing = self.printing.begin();
         let print = Task::perform(
-            async move { crate::print::print_page(page.await?, title).await },
+            async move {
+                let printed = crate::print::print_page(page.await?, title).await;
+                drop(printing);
+                printed
+            },
             Message::PrintFinished,
         );
         Task::batch([commit, print])

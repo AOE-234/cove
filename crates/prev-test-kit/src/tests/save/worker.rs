@@ -1,9 +1,16 @@
 use super::*;
 
 pub fn hold_worker(pdf: &PdfWindow, limit: Duration) -> impl FnOnce() + use<> {
+    hold_document(pdf.document().unwrap(), limit)
+}
+
+pub fn hold_document(
+    document: &prev_pdf::worker::DocumentHandle,
+    limit: Duration,
+) -> impl FnOnce() + use<> {
     let (entered, busy) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
-    let hold = pdf.document().unwrap().export(
+    let hold = document.export(
         prev_pdf::engine::ExportOptions::default(),
         Box::new(move |_| {
             entered.send(()).unwrap();

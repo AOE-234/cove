@@ -163,6 +163,10 @@ impl ApplicationHandler for App {
 }
 
 fn main() {
+    prev_test_kit::on_main_thread(all);
+}
+
+fn all() {
     let events = EventLoop::builder()
         .with_activation_policy(ActivationPolicy::Prohibited)
         .with_activate_ignoring_other_apps(false)

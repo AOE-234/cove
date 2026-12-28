@@ -331,6 +331,8 @@ pub struct MarkdownWindow {
     pending_picture: Option<(Arc<String>, ExportChoice, prev_store::atomic::ExportTarget)>,
     /// The text that is printed once its pictures and diagrams are there.
     pending_print: Option<Arc<String>>,
+    /// Shared with a print until its panel is closed.
+    printing: Arc<()>,
     rich: HashMap<rich::RichKey, rich::RichOutput>,
     rich_requested: std::collections::HashSet<rich::RichKey>,
     rich_batch: Arc<()>,
@@ -661,6 +663,7 @@ impl MarkdownWindow {
             images_failed: Default::default(),
             pending_picture: None,
             pending_print: None,
+            printing: Arc::new(()),
             rich: HashMap::new(),
             rich_requested: Default::default(),
             rich_batch: Arc::new(()),

@@ -22,7 +22,7 @@ use objc2_foundation::{
     ns_string, CGFloat, MainThreadMarker, NSArray, NSCopying, NSDictionary, NSKeyValueChangeKey,
     NSKeyValueChangeNewKey, NSKeyValueChangeOldKey, NSKeyValueObservingOptions, NSObject,
     NSObjectNSDelayedPerforming, NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSPoint,
-    NSRect, NSSize, NSString,
+    NSProcessInfo, NSRect, NSSize, NSString,
 };
 use tracing::{trace, warn};
 
@@ -213,6 +213,8 @@ declare_class!(
         #[method(windowDidBecomeKey:)]
         fn window_did_become_key(&self, _: Option<&AnyObject>) {
             trace_scope!("windowDidBecomeKey:");
+            let now = unsafe { NSProcessInfo::processInfo().systemUptime() };
+            crate::platform::scroll_touch::window_came_forward(now);
             self.view().cancel_hover_timer();
             // TODO: center the cursor if the window had mouse grab when it
             // lost focus

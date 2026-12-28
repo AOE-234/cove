@@ -9,16 +9,14 @@
 //!
 //! Letters are told apart by their shape, so ones that no table names count
 //! too. Pages are never drawn: that could take forever, and a picture made
-//! smaller changes its shades. So a drawing that is lost is not noticed, nor
-//! what is in a pattern, a soft mask, a hidden layer or a letter made of
-//! drawings. A redaction leaves words on purpose in the title, the subject, the
+//! smaller changes its shades. So a drawing that is lost is not noticed. A redaction leaves words on purpose in the title, the subject, the
 //! keywords, the bookmarks, the names of jump targets, the summary of a table
 //! and what describes something beside it (`Alt`, `T`): not asked for either.
 
 use super::covered::Found;
 use super::drawn::inside;
 use super::*;
-use content::Content;
+use content::{Content, hash, shows_words};
 
 mod content;
 
@@ -40,7 +38,7 @@ struct Redacted {
     page: usize,
     whole: bool,
     kept: Vec<i32>,
-    /// `None` if the page could not be read before either.
+    /// `None` if the page could not be read.
     content: Option<Content>,
 }
 
@@ -92,7 +90,7 @@ impl Promise {
             page: index,
             whole: found.whole,
             kept: numbers(&found.kept)?,
-            content: Content::of(page, found.redacted.iter().map(on_page).collect()).ok(),
+            content: Content::of(page, found.redacted.iter().map(on_page).collect(), false).ok(),
         });
         Ok(())
     }
@@ -131,14 +129,33 @@ impl Promise {
             let words = match &redacted.content {
                 Some(before) => {
                     let page = document.load_pdf_page(redacted.page as i32)?;
-                    before.kept_in(&Content::of(&page, before.marks.clone())?)?
+                    let after = Content::of(&page, before.marks.clone(), true)?;
+                    let words = before.kept_in(&after)?;
+                    // It can fill something else too, and show no words there.
+                    let named = Drawn::on(&page.object())?;
+                    let left = before
+                        .redacted_patterns()
+                        .any(|pattern| named.contains(&pattern));
+                    ensure(!left, "a pattern with words")?;
+                    words
                 }
-                None => HashSet::new(),
+                None => {
+                    ensure(false, "a page that could not be read")?;
+                    HashSet::new()
+                }
             };
             let whole = redacted.whole;
             unsaid.insert(self.pages[redacted.page].0, Unsaid { whole, words });
         }
         self.nothing_unused(&document)?;
+        let drawings = self
+            .redacted
+            .iter()
+            .filter_map(|page| page.content.as_ref());
+        no_drawn_words(
+            &document,
+            &drawings.flat_map(Content::redacted_drawings).collect(),
+        )?;
         nothing_said(&document, &unsaid)
     }
 
@@ -160,6 +177,56 @@ impl Promise {
         }
         ensure(left.is_empty(), "an object that no page draws")
     }
+}
+
+/// Calls `visit` for every dictionary in the file, also one inside another.
+fn each_dict(
+    document: &PdfDocument,
+    mut visit: impl FnMut(&PdfObject) -> Result<()>,
+) -> Result<()> {
+    walk_objects(document, |_, object| {
+        let mut parts = vec![object.try_clone()?];
+        while let Some(part) = parts.pop() {
+            if part.is_dict()? {
+                visit(&part)?;
+            }
+            for part in inside(&part)? {
+                if !part.is_indirect()? {
+                    parts.push(part);
+                }
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Fails if a font still has one of `drawings`, of letters that are redacted,
+/// and it shows words itself.
+fn no_drawn_words(document: &PdfDocument, drawings: &HashSet<u64>) -> Result<()> {
+    if drawings.is_empty() {
+        return Ok(());
+    }
+    each_dict(document, |font| {
+        if name(font, "Subtype").as_deref() != Some(b"Type3") {
+            return Ok(());
+        }
+        let letters = dict(font, "CharProcs")?.map(|letters| inside(&letters));
+        for letter in letters.transpose()?.unwrap_or_default() {
+            let drawing = letter.read_stream().unwrap_or_default();
+            if !drawings.contains(&hash(&drawing)) {
+                continue;
+            }
+            let mut words = shows_words(&drawing);
+            for form in Drawn::on(font)? {
+                let form = document.new_indirect(form, 0)?;
+                words |= name(&form, "Subtype").as_deref() == Some(b"Form")
+                    && shows_words(&form.read_stream().unwrap_or_default());
+            }
+            ensure(!words, "words in the drawing of a letter")?;
+        }
+        Ok(())
+    })
 }
 
 fn says(text: &str, words: &HashSet<String>) -> bool {
@@ -209,24 +276,14 @@ fn nothing_said(document: &PdfDocument, unsaid: &HashMap<i32, Unsaid>) -> Result
             && (pages.is_empty() && !holds_tags && says(text, &words)
                 || redacted.any(|page| page.whole || instead && says(text, &page.words))))
     };
-    walk_objects(document, |_, object| {
-        let mut parts = vec![object.try_clone()?];
-        while let Some(part) = parts.pop() {
-            let tag = part.is_dict()?
-                && part.get_dict("S")?.is_some()
-                && (part.get_dict("P")?.is_some() || part.get_dict("K")?.is_some());
-            for key in SPOKEN.iter().filter(|_| tag) {
-                let text = part.get_dict(*key)?.map(|text| text.as_string());
-                let text = text.and_then(|text| text.ok()).unwrap_or_default();
-                ensure(!still_said(&part, key, &text)?, "a tag")?;
-            }
-            for part in inside(&part)? {
-                if !part.is_indirect()? {
-                    parts.push(part);
-                }
-            }
+    each_dict(document, |part| {
+        let tag = part.get_dict("S")?.is_some()
+            && (part.get_dict("P")?.is_some() || part.get_dict("K")?.is_some());
+        for key in SPOKEN.iter().filter(|_| tag) {
+            let text = part.get_dict(*key)?.map(|text| text.as_string());
+            let text = text.and_then(|text| text.ok()).unwrap_or_default();
+            ensure(!still_said(part, key, &text)?, "a tag")?;
         }
         Ok(())
-    })?;
-    Ok(())
+    })
 }

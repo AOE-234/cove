@@ -142,7 +142,17 @@ pub trait NativeDevice {
 
     fn end_group(&mut self) {}
 
-    fn begin_tile(&mut self, area: Rect, view: Rect, x_step: f32, y_step: f32, ctm: Matrix) {}
+    /// `pattern` is the number of its object, or 0.
+    fn begin_tile(
+        &mut self,
+        area: Rect,
+        view: Rect,
+        x_step: f32,
+        y_step: f32,
+        ctm: Matrix,
+        pattern: i32,
+    ) {
+    }
 
     fn end_tile(&mut self) {}
 
@@ -172,10 +182,12 @@ impl DisplayList {
 
 impl Page {
     /// Sends what the page draws to `device`, then hands it back. Unlike a
-    /// [`DisplayList`], this leaves out no text that is off the page or empty.
+    /// [`DisplayList`], this leaves out no text that is off the page, empty,
+    /// without a letter in its font or on a layer that is switched off. Every
+    /// pattern comes as a tile.
     pub fn show_contents<D: NativeDevice>(&self, device: D) -> Result<D, Error> {
-        lend(device, |target| {
-            self.run_contents(target, &Matrix::IDENTITY)
+        lend(device, |target| unsafe {
+            ffi_try!(mupdf_show_page_contents(context(), self.inner.as_ptr(), target.dev))
         })
     }
 }
@@ -677,12 +689,12 @@ unsafe extern "C" fn begin_tile<D: NativeDevice>(
     xstep: f32,
     ystep: f32,
     ctm: fz_matrix,
-    _id: c_int,
+    id: c_int,
     _doc_id: c_int,
 ) -> c_int {
     unsafe {
         with_rust_device::<D>(dev, |dev| {
-            dev.begin_tile(area.into(), view.into(), xstep, ystep, ctm.into());
+            dev.begin_tile(area.into(), view.into(), xstep, ystep, ctm.into(), id);
         });
     }
     // No copy of the tile is kept: MuPDF sends its contents every time.

@@ -746,7 +746,7 @@ impl ImageWindow {
         self.closes_without = self.arriving();
         for m in self.items.iter_mut().flat_map(|item| &mut item.markup) {
             if m.at_risk() {
-                m.discarded_for_quit = Some((m.window.edits(), m.window.is_typing()));
+                m.discarded_for_quit = Some((m.edits_sent(), m.window.is_typing()));
             }
         }
     }
@@ -763,7 +763,7 @@ impl ImageWindow {
     pub fn request_quit(&mut self) -> bool {
         let mut markups = self.items.iter().flat_map(|item| &item.markup);
         self.close_prompt = markups.any(|m| {
-            m.at_risk() && m.discarded_for_quit != Some((m.window.edits(), m.window.is_typing()))
+            m.at_risk() && m.discarded_for_quit != Some((m.edits_sent(), m.window.is_typing()))
         });
         if self.close_prompt {
             self.dismiss_sheets();

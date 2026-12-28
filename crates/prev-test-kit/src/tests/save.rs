@@ -25,6 +25,9 @@ pub struct SaveDriver {
     pub prev: Prev,
     pub drop_ticks: usize,
     autosave: Option<Duration>,
+    /// How long it waits before it looks for answers again. More than a
+    /// moment is a busy Mac: several answers are there at once.
+    pub pause: Duration,
     streams: Vec<BoxStream<'static, Run<Message>>>,
     pub closed: Vec<window::Id>,
     pub focused: Vec<window::Id>,
@@ -50,6 +53,7 @@ impl SaveDriver {
             streams: Vec::new(),
             drop_ticks: 0,
             autosave: None,
+            pause: Duration::from_millis(2),
             closed: Vec::new(),
             focused: Vec::new(),
             exited: false,
@@ -170,7 +174,7 @@ impl SaveDriver {
                 self.send(Message::WindowClosed(id));
             }
             if outputs.is_empty() {
-                std::thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(self.pause);
                 continue;
             }
             for message in outputs {
@@ -360,7 +364,7 @@ impl SaveDriver {
 }
 
 mod worker;
-pub use worker::hold_worker;
+pub use worker::{hold_document, hold_worker};
 
 /// RAII Finder lock (`chflags uchg`) that unlocks on drop, even on panic.
 pub struct FinderLock(PathBuf);
