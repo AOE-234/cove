@@ -1,7 +1,7 @@
 {
-  "source_commit": "3fef78c3b768afd1cc7885b0f8483479c473a044",
-  "ui_commit": "03cb1ec4143e91e25a6c55aa2d3fbb8f4aed7c78",
-  "generated_at": "2026-12-27T02:18:49.014000+00:00",
+  "source_commit": "36fee911dcd0b68d89dc6bf46d71c72844e2c3e4",
+  "ui_commit": "76a4a193b19d55147a589b6f4ee13bf88b62000e",
+  "generated_at": "2026-12-28T16:14:59.452698+00:00",
   "screenshots": {
     "cove-icon-dark.png": {
       "sha256": "49dbfd7654c4254a3c4bc53b5ee9d149a67d91cb060a33866e6ca733e300343b",
@@ -22,73 +22,73 @@
       "windowed": true
     },
     "folder-survey-dark.webp": {
-      "sha256": "fb16f199866ff2b3d8037074f9bc63b7c261d751b55eb0fa2b171b9d7de53039",
+      "sha256": "ff8223357048af7ffad4fe89e94267137f797f55ee98191d64bf4c0900b84b9f",
       "width": 2400,
       "height": 1280,
       "windowed": true
     },
     "folder-survey-light.webp": {
-      "sha256": "90e0f694363c3c3421f214a47a4267f92920e08d996715263f14b2655c9407c4",
+      "sha256": "785d393aadde157e75f6391adf7b8f09c67fdd38843e7d678eacad21eb9499fe",
       "width": 2400,
       "height": 1280,
       "windowed": true
     },
     "paper-hearth-narrow-dark.webp": {
-      "sha256": "9c444ad354e1d3ee5a2bf8638200021f62f557d30203d9a14872dfdf7654d65b",
+      "sha256": "b032822077f95c28edc2b89b2a151def47dae9f50a4cb4b580892f032af6776f",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
     "paper-hearth-narrow-light.webp": {
-      "sha256": "1669765630f8df74fad9ca08d01d3d2c34f6a2b2ca145c26f9a694dd93396965",
+      "sha256": "a3e28cabe596af62d79517ef2e61f4d11bc29e10375dc9168b8226c4ab2875a7",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
     "paper-night-narrow-dark.webp": {
-      "sha256": "3699ff62dd1ae1a318ead607de27f6ed11c3c84e8467bead8d7336c994155da5",
+      "sha256": "90e5a054f7fbed956774f6d27478ec7d074cd0dc14daae20a57cbd8774daf48f",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
     "paper-night-narrow-light.webp": {
-      "sha256": "fae5d1973eb03c3043576fc878008ae4036420a2c3ca5437cf2795bf6180f1d6",
+      "sha256": "5cd5774bd8a120f1c048047776485e9056f1e493132e28fb8f5bdd252f9f4b6d",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
     "paper-original-narrow-dark.webp": {
-      "sha256": "07be30c31051141291f2aa1bd3b776703c40f74f3718b0c4b7ce72a7c61f373b",
+      "sha256": "3e906ba3804667b3aed9ee49459f720db9a4e66a733cae64d0a48f6d63638232",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
     "paper-original-narrow-light.webp": {
-      "sha256": "46e7ff95fe9916c6183ea18be5b5535eb2544dc807016c0eb1cdb1782397c924",
+      "sha256": "7d1e8cb7a31ce152da15924dcf075d012e423b608ebd3ba6ef1e8db792f87120",
       "width": 840,
       "height": 1040,
       "windowed": true
     },
     "sharpen-after-dark.webp": {
-      "sha256": "3f9fbd79bde77e672a7689f9a8b83012cf521f9988b384b6cc760da57b5e3b9d",
+      "sha256": "95cf8a15a4de664a9faddd7d11a6906ad96826c43c81e79d55cd5d4778502855",
       "width": 2200,
       "height": 1360,
       "windowed": true
     },
     "sharpen-after-light.webp": {
-      "sha256": "b2eca4614f8d734106a5730d9721be5b973642d724d993d71bb73339d8817d5f",
+      "sha256": "498b44ca4a32069dafd6a44871a50d9f81283e02524120b1f39b4c85dfaa4298",
       "width": 2200,
       "height": 1360,
       "windowed": true
     },
     "sharpen-before-dark.webp": {
-      "sha256": "8e0747873da8e55776a4c3b7a1dde95e9703ac1fba2b0bb32ed4af74440a8741",
+      "sha256": "65abf654e235bdf135e53d5cdd39649b5bedf2c39ecaac217949ed1864efc4a6",
       "width": 2200,
       "height": 1360,
       "windowed": true
     },
     "sharpen-before-light.webp": {
-      "sha256": "c82bb513206feb83a1b979a715bfc40d79b958c482ce7ce57f656bc3bb72fdbb",
+      "sha256": "0c073a44b6b8934d00e7c23c4957f2dea2b43fe417c95a63a2035890855441f7",
       "width": 2200,
       "height": 1360,
       "windowed": true
@@ -100,13 +100,13 @@
       "windowed": false
     },
     "split-view-dark.webp": {
-      "sha256": "5719a1f1b8864c0691acb1aeb830171bd4a3e3747959d54a0b314b233853a7b5",
+      "sha256": "f7ffdcfa4eb1fa1cb10c48bc335e95973cfb20b856d4a3b916dbec3a6decbe72",
       "width": 2400,
       "height": 1400,
       "windowed": true
     },
     "split-view-light.webp": {
-      "sha256": "e849e7b082f694ce1421ae66758bbf61bf598067af0f48263593487e8d51ff4d",
+      "sha256": "158ef4c2dfc0d3f32763b6be63461ed964a1eaf08185314f51fb6f6f493ef26c",
       "width": 2400,
       "height": 1400,
       "windowed": true
