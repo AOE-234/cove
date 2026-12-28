@@ -178,7 +178,9 @@ Cove is free and open source. The only funding goal is **$99 for an Apple Develo
 
 [Support the $99 Developer ID goal](https://ko-fi.com/aoe234)
 
-Bug reports, sample PDFs that render poorly, and pull requests are welcome on [GitHub Issues](https://github.com/AOE-234/cove/issues).
+Bug reports, sample PDFs that render poorly, and pull requests are welcome on [GitHub Issues](https://github.com/AOE-234/cove/issues). Please don’t include student files in a public issue or an email.
+
+Suggestions, improvements, or feedback? Email Cove Support at [coveapp.support@gmail.com](mailto:coveapp.support@gmail.com).
 
 ---
 
