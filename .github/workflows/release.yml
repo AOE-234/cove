@@ -49,12 +49,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
 
       - name: Install build tools and test utilities
         run: |
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          brew install cmake ninja qpdf poppler libheif pdftk-java
+          brew install qpdf poppler libheif pdftk-java
 
       - name: Cache Cargo artifacts (test-only job)
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -99,7 +99,7 @@ jobs:
       id-token: write
       attestations: write
     env:
-      RUSTUP_TOOLCHAIN: stable
+      RUSTUP_TOOLCHAIN: 1.100.1
       LIBCLANG_PATH: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib
     steps:
       # GitHub's provenance records the triggering ref and SHA, including on dispatch.
@@ -131,11 +131,11 @@ jobs:
           ref: ${{ github.ref }}
           persist-credentials: false
 
-      - name: Check the tagged commit and install build tools
+      - name: Check the tagged commit and install the compiler
         run: |
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          rustup toolchain install stable --profile minimal
-          brew install cmake ninja
+          rustup toolchain install 1.100.1 --profile minimal
+          rustc -V
 
       # Signing problems show up here, in minutes, not after the long build.
       - name: Check the release signing
@@ -208,7 +208,7 @@ jobs:
           unzip -tq "$zip"
           jq -n --arg version "$version" --arg build "$build" --arg tag "$TAG" --arg zip "$zip" \
             --arg signer "$signer" --arg sha256 "$(shasum -a 256 "$zip" | cut -d' ' -f1)" \
-            --argjson length "$(stat -f %z "$zip")" --argjson expires "$(date -v+90d +%s)" \
+            --argjson length "$(stat -f %z "$zip")" --argjson expires "$(date -v+2y +%s)" \
             '{channel:"stable",version:$version,build:$build,minimum:"26.0",arch:"arm64",tag:$tag,zip:$zip,
               length:$length,sha256:$sha256,bundle:"io.github.aoe234.cove",signer:$signer,expires:$expires}' > cove-update.json
           echo "IMAGE=$image" >> "$GITHUB_ENV"

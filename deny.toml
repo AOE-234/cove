@@ -1,8 +1,9 @@
 # Dependency policy: open source only, and compatible with AGPL-3.0-or-later.
+# No script or workflow checks it. Run `cargo deny check` by hand.
 
 [graph]
 all-features = true
-targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+targets = ["aarch64-apple-darwin"]
 
 [licenses]
 allow = [
@@ -41,12 +42,6 @@ allow = ["AGPL-3.0"]
 crate = "mupdf-sys"
 allow = ["AGPL-3.0"]
 
-# rawler declares the deprecated "LGPL-2.1" id (2.1 only). LGPL-2.1 section 3
-# allows relicensing to GPL-2.0-or-later, which combines with AGPL-3.0.
-[[licenses.exceptions]]
-crate = "rawler"
-allow = ["LGPL-2.1"]
-
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
@@ -56,10 +51,10 @@ yanked = "deny"
 # Only fail on unmaintained crates we depend on directly.
 unmaintained = "workspace"
 ignore = [
-    # chrono, unmaintained: rawler, rmcp and schemars depend on it too, so
+    # chrono, unmaintained: rmcp and schemars depend on it too, so
     # it stays in the build whatever prev's own date code uses. Move off it
     # once they have.
-    { id = "RUSTSEC-2026-0543", reason = "chrono is still needed by rawler, rmcp and schemars" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is still needed by rmcp and schemars" },
 ]
 
 [sources]

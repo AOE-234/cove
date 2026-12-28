@@ -17,13 +17,28 @@ OUTPUT = ROOT / "docs" / "THIRD-PARTY.md"
 # with a license of its own.
 BUNDLED = [
     ("MuPDF", "AGPL-3.0-or-later", "PDF engine, built from source through the mupdf crate", "https://mupdf.com"),
+    ("FreeType", "FTL OR GPL-2.0-or-later", "reads fonts, part of MuPDF", "https://freetype.org"),
+    ("HarfBuzz", "MIT-Modern-Variant", "places letters, part of MuPDF", "https://harfbuzz.github.io"),
+    ("libjpeg-turbo", "IJG AND BSD-3-Clause AND Zlib", "JPEG pictures, part of MuPDF", "https://libjpeg-turbo.org"),
+    ("OpenJPEG", "BSD-2-Clause", "JPEG 2000 pictures, part of MuPDF", "https://www.openjpeg.org"),
+    ("jbig2dec", "AGPL-3.0-or-later", "black and white scans, part of MuPDF", "https://jbig2dec.com"),
+    ("Little CMS", "MIT", "color profiles, part of MuPDF", "https://www.littlecms.com"),
+    ("zlib", "Zlib", "packs what is saved, part of MuPDF", "https://zlib.net"),
+    ("gumbo-parser", "Apache-2.0", "reads the styled text of notes, part of MuPDF", "https://github.com/google/gumbo-parser"),
+    ("MuJS", "ISC", "its search patterns and letter tables only, part of MuPDF", "https://mujs.com"),
     ("Roboto Flex", "OFL-1.1", "interface font", "https://github.com/googlefonts/roboto-flex"),
     ("Dancing Script", "OFL-1.1", "font for typed signatures", "https://github.com/googlefonts/DancingScript"),
     ("Material Symbols Rounded", "Apache-2.0", "icons", "https://github.com/google/material-design-icons"),
+    ("STIX Two Math", "OFL-1.1", "font for formulas, included through the latex-rust crate", "https://github.com/stipub/stixfonts"),
+    ("URW++ fonts", "AGPL-3.0", "standard PDF fonts (Nimbus Mono PS, Nimbus Roman, Nimbus Sans, Dingbats, and Standard Symbols PS), bundled with MuPDF", "https://mupdf.com"),
+    ("Iced-Icons", "MIT", "small icon font, part of iced_graphics", "https://github.com/iced-rs/iced"),
     ("Source Serif 4", "OFL-1.1", "website editorial display font", "https://github.com/adobe-fonts/source-serif"),
     ("scramble-ui", "MIT OR Apache-2.0", "the Material Design 3 interface shared by Scramble Tools apps", "https://github.com/scrambletools/scramble-ui"),
     ("iced_graphics, iced_widget", "MIT", "with right to left text input patches, from scramble-ui's vendor/", "https://github.com/iced-rs/iced"),
-    ("winit", "Apache-2.0", "vendored with patches for the keyboard layout in use, the files macOS opens, drag and drop, cursors, and the standard arrow where a hand is asked for, see vendor/PATCHES.md", "https://github.com/rust-windowing/winit"),
+    ("winit", "Apache-2.0", "Mac window events, Finder opens, drag and drop, scrolling, text input, cursors and deferred Quit (see vendor/PATCHES.md)", "https://github.com/rust-windowing/winit"),
+    ("usvg, resvg", "Apache-2.0 OR MIT", "SVG drawings, changed for Cove (see vendor/PATCHES.md)", "https://github.com/linebender/resvg"),
+    ("simplecss", "Apache-2.0 OR MIT", "styles in SVG drawings, changed for Cove (see vendor/PATCHES.md)", "https://github.com/linebender/simplecss"),
+    ("cosmic-text", "MIT OR Apache-2.0", "lays out text, changed for Cove (see vendor/PATCHES.md)", "https://github.com/pop-os/cosmic-text"),
 ]
 
 
@@ -77,6 +92,8 @@ def main():
     for name, license, use, url in BUNDLED:
         lines.append(f"| [{name}]({url}) | {license} | {use} |")
     lines += [
+        "",
+        "This software is based in part on the work of the Independent JPEG Group.",
         "",
         f"## Rust crates ({len(crates)})",
         "",

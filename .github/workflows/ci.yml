@@ -54,10 +54,10 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
 
       - name: Install build tools and PDF and HEIC test utilities
-        run: brew install cmake ninja qpdf poppler libheif pdftk-java
+        run: brew install qpdf poppler libheif pdftk-java
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -91,7 +91,7 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
-          toolchain: stable
+          toolchain: 1.100.1
 
       - name: Look whether they are kept already
         id: kept
@@ -103,7 +103,7 @@ jobs:
 
       - name: Install build tools
         if: ${{ steps.kept.outputs.cache-hit != 'true' }}
-        run: brew install cmake ninja libheif
+        run: brew install libheif
 
       - name: Cache Cargo artifacts
         if: ${{ steps.kept.outputs.cache-hit != 'true' }}

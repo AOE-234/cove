@@ -1,35 +1,35 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="referrer" content="strict-origin-when-cross-origin">
-  <title>Cove for Mac | PDFs, photos, Markdown and SVGs in one window</title>
-  <meta name="description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
-  <meta name="theme-color" content="#f8f4ee">
-  <link rel="canonical" href="https://aoe-234.github.io/cove/">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="Cove">
-  <meta property="og:url" content="https://aoe-234.github.io/cove/">
-  <meta property="og:title" content="Cove for Mac | PDFs, photos, Markdown and SVGs in one window">
-  <meta property="og:description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
-  <meta property="og:image" content="https://aoe-234.github.io/cove/screenshots/social.jpg">
-  <meta property="og:image:width" content="1200">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="A tide chart in Cove with its water level label circled in coral ink and the word unit written beside it.">
-  <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" type="image/png" href="screenshots/cove-icon.png">
-  <script>
-    const root = document.documentElement, system = matchMedia('(prefers-color-scheme:dark)');
-    root.classList.add('js');
-    let theme;
-    try { theme = localStorage.getItem('cove-site-theme') } catch {}
-    root.dataset.theme = ['dark', 'light'].includes(theme) ? theme : system.matches ? 'dark' : 'light';
-    // Fetch the heading font early. Browsers refuse this for a page opened from a folder, where it loads anyway.
-    if (location.protocol.startsWith('http')) document.head.append(Object.assign(document.createElement('link'),
-      { rel: 'preload', as: 'font', type: 'font/woff2', crossOrigin: '', href: 'fonts/source-serif-4-560.woff2' }));
-  </script>
-  <style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Cove for Mac | PDFs, photos, Markdown and SVGs in one window</title>
+<meta name="description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
+<meta name="theme-color" content="#f8f4ee">
+<link rel="canonical" href="https://aoe-234.github.io/cove/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Cove">
+<meta property="og:url" content="https://aoe-234.github.io/cove/">
+<meta property="og:title" content="Cove for Mac | PDFs, photos, Markdown and SVGs in one window">
+<meta property="og:description" content="Open one file and work through the whole folder on Mac. Mark up PDFs, compare distant pages, sharpen blurry scans and view photos, Markdown and SVGs.">
+<meta property="og:image" content="https://aoe-234.github.io/cove/screenshots/social.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="A tide chart in Cove with its water level label circled in coral ink and the word unit written beside it.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" href="screenshots/cove-icon.png">
+<script>
+const root = document.documentElement, system = matchMedia('(prefers-color-scheme:dark)');
+root.classList.add('js');
+let theme;
+try { theme = localStorage.getItem('cove-site-theme') } catch {}
+root.dataset.theme = ['dark', 'light'].includes(theme) ? theme : system.matches ? 'dark' : 'light';
+// Fetch the heading font early. Browsers refuse this for a page opened from a folder, where it loads anyway.
+if (location.protocol.startsWith('http')) document.head.append(Object.assign(document.createElement('link'),
+{ rel: 'preload', as: 'font', type: 'font/woff2', crossOrigin: '', href: 'fonts/source-serif-4-560.woff2' }));
+</script>
+<style>
 @font-face{font-family:"Cove Serif";font-weight:560;font-display:swap;src:url("fonts/source-serif-4-560.woff2") format("woff2")}
 @font-face{font-family:"Cove Serif Fallback";font-weight:560;src:local("Georgia");size-adjust:92.1%;ascent-override:112.5%;descent-override:36.4%;line-gap-override:0%}
 @property --glow{syntax:"<number>";inherits:true;initial-value:0}
@@ -752,7 +752,7 @@ li+li>.finding{min-height:2.84em}
 .rates button{height:44px}.folder-bar button:not(.place)::before{display:none}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
-  </style>
+</style>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -806,7 +806,7 @@ li+li>.finding{min-height:2.84em}
 <a class="more-links" href="#sharpen">Sharpen</a>
 <a class="more-links" href="#compare">Preview vs. Cove</a>
 <a href="#download">Download</a>
-<button type="button" class="look" id="look" aria-label="Switch to dark mode"><svg class="i"><use href="#i-moon"/></svg></button>
+<button class="look" id="look" aria-label="Switch to dark mode"><svg class="i"><use href="#i-moon"/></svg></button>
 </nav>
 </header>
 <main id="main">
@@ -814,7 +814,7 @@ li+li>.finding{min-height:2.84em}
 <div class="opening">
 <h1 id="promise"><span>Open one file.</span> <span>Work through the folder.</span></h1>
 <p class="lead">A native Mac app for PDFs, iPhone photos, Markdown and SVGs, built so you can step through a mixed folder in one window.</p>
-<a class="button" id="get" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.0-arm64.dmg">Download for Mac</a>
+<a class="button" id="get" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.1-arm64.dmg">Download for Mac</a>
 <a class="quiet" id="get-windows" href="https://github.com/AOE-234/cove-windows/releases">Download for Windows (beta)</a>
 </div>
 <div class="desk">
@@ -827,38 +827,38 @@ li+li>.finding{min-height:2.84em}
 <div class="bar">
 <div class="side-a">
 <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
-<button type="button" class="tool wide-only" data-do="side" aria-pressed="true" title="Folder Sidebar" aria-label="Folder Sidebar"><svg class="i"><use href="#i-side"/></svg></button>
-<span class="for-ink zooms"><button type="button" class="tool" data-do="out" title="Zoom Out" aria-label="Zoom Out"><svg class="i"><use href="#i-out"/></svg></button><button type="button" class="tool" data-do="in" title="Zoom In" aria-label="Zoom In"><svg class="i"><use href="#i-in"/></svg></button></span>
-<span class="for-ink big-only"><button type="button" class="tool" data-do="undo" title="Undo (⌘Z)" aria-label="Undo last stroke"><svg class="i"><use href="#i-undo"/></svg></button><button type="button" class="tool" data-do="redo" title="Redo (⇧⌘Z)" aria-label="Redo"><svg class="i"><use href="#i-redo"/></svg></button></span>
-<span class="stepper" id="text-size"><button type="button" data-do="smaller" aria-label="Smaller text">−</button><output>16 pt</output><button type="button" data-do="larger" aria-label="Larger text">+</button></span>
+<button class="tool wide-only" data-do="side" aria-pressed="true" title="Folder Sidebar" aria-label="Folder Sidebar"><svg class="i"><use href="#i-side"/></svg></button>
+<span class="for-ink zooms"><button class="tool" data-do="out" title="Zoom Out" aria-label="Zoom Out"><svg class="i"><use href="#i-out"/></svg></button><button class="tool" data-do="in" title="Zoom In" aria-label="Zoom In"><svg class="i"><use href="#i-in"/></svg></button></span>
+<span class="for-ink big-only"><button class="tool" data-do="undo" title="Undo (⌘Z)" aria-label="Undo last stroke"><svg class="i"><use href="#i-undo"/></svg></button><button class="tool" data-do="redo" title="Redo (⇧⌘Z)" aria-label="Redo"><svg class="i"><use href="#i-redo"/></svg></button></span>
+<span class="stepper" id="text-size"><button data-do="smaller" aria-label="Smaller text">−</button><output>16 pt</output><button data-do="larger" aria-label="Larger text">+</button></span>
 </div>
 <div class="mid">
-<button type="button" class="title" id="title" aria-haspopup="true" aria-expanded="false" aria-controls="folder-menu"><b>1 Survey.pdf</b><small>Page 1 of 96</small><svg class="i"><use href="#i-down"/></svg></button>
-<div class="find wide-only" id="find-box" role="search"><svg class="i"><use href="#i-find"/></svg><input id="find" type="text" placeholder="Search" aria-label="Search this file" autocomplete="off" spellcheck="false" enterkeyhint="search"><output id="found" class="num" aria-live="polite"></output><button type="button" data-do="next" title="Next match (Return)" aria-label="Next match" hidden><svg class="i"><use href="#i-down"/></svg></button><button type="button" data-do="clear" title="Clear" aria-label="Clear search" hidden><svg class="i"><use href="#i-close"/></svg></button></div>
+<button class="title" id="title" aria-haspopup="true" aria-expanded="false" aria-controls="folder-menu"><b>1 Survey.pdf</b><small>Page 1 of 96</small><svg class="i"><use href="#i-down"/></svg></button>
+<div class="find wide-only" id="find-box" role="search"><svg class="i"><use href="#i-find"/></svg><input id="find" type="text" placeholder="Search" aria-label="Search this file" autocomplete="off" spellcheck="false" enterkeyhint="search"><output id="found" class="num" aria-live="polite"></output><button data-do="next" title="Next match (Return)" aria-label="Next match" hidden><svg class="i"><use href="#i-down"/></svg></button><button data-do="clear" title="Clear" aria-label="Clear search" hidden><svg class="i"><use href="#i-close"/></svg></button></div>
 </div>
 <div class="side-b">
-<span class="swatches" id="backdrops" role="group" aria-label="Backdrop"><button type="button" data-back="warm" title="Warm" aria-label="Warm backdrop"><i class="dot warm"></i></button><button type="button" data-back="white" title="White" aria-label="White backdrop"><i class="dot white"></i></button><button type="button" data-back="dark" title="Dark" aria-label="Dark backdrop"><i class="dot dark"></i></button><button type="button" data-back="check" title="Checkerboard" aria-label="Checkerboard backdrop"><i class="dot check"></i></button></span>
-<button type="button" class="tool big-only for-ink" data-do="width" aria-pressed="true" title="Fit Width" aria-label="Fit Width"><svg class="i"><use href="#i-wide"/></svg></button>
-<button type="button" class="tool big-only for-ink" data-do="whole" aria-pressed="false" title="Fit Page" aria-label="Fit Page"><svg class="i"><use href="#i-whole"/></svg></button>
-<button type="button" class="tool big-only for-ink" data-do="markup" aria-pressed="true" title="Markup" aria-label="Markup tools"><svg class="i"><use href="#i-markup"/></svg></button>
-<button type="button" class="tool" data-tool="laser" aria-pressed="false" title="Laser Pointer (L)" aria-label="Laser Pointer (L): point without marking the file"><svg class="i"><use href="#i-laser"/></svg></button>
-<button type="button" class="tool" id="more" aria-haspopup="true" aria-expanded="false" aria-controls="more-menu" title="More" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button>
+<span class="swatches" id="backdrops" role="group" aria-label="Backdrop"><button data-back="warm" title="Warm" aria-label="Warm backdrop"><i class="dot warm"></i></button><button data-back="white" title="White" aria-label="White backdrop"><i class="dot white"></i></button><button data-back="dark" title="Dark" aria-label="Dark backdrop"><i class="dot dark"></i></button><button data-back="check" title="Checkerboard" aria-label="Checkerboard backdrop"><i class="dot check"></i></button></span>
+<button class="tool big-only for-ink" data-do="width" aria-pressed="true" title="Fit Width" aria-label="Fit Width"><svg class="i"><use href="#i-wide"/></svg></button>
+<button class="tool big-only for-ink" data-do="whole" aria-pressed="false" title="Fit Page" aria-label="Fit Page"><svg class="i"><use href="#i-whole"/></svg></button>
+<button class="tool big-only for-ink" data-do="markup" aria-pressed="true" title="Markup" aria-label="Markup tools"><svg class="i"><use href="#i-markup"/></svg></button>
+<button class="tool" data-tool="laser" aria-pressed="false" title="Laser Pointer (L)" aria-label="Laser Pointer (L): point without marking the file"><svg class="i"><use href="#i-laser"/></svg></button>
+<button class="tool" id="more" aria-haspopup="true" aria-expanded="false" aria-controls="more-menu" title="More" aria-label="More"><svg class="i"><use href="#i-more"/></svg></button>
 </div>
 </div>
 <div class="strip" id="strip" role="group" aria-label="Markup">
-<button type="button" class="tool" data-tool="cursor" title="Cursor (V)" aria-label="Cursor (V)"><svg class="i"><use href="#i-cursor"/></svg></button>
+<button class="tool" data-tool="cursor" title="Cursor (V)" aria-label="Cursor (V)"><svg class="i"><use href="#i-cursor"/></svg></button>
 <i class="strip-gap" aria-hidden="true"></i>
-<button type="button" class="tool" data-tool="pen" title="Pen (P)" aria-label="Pen (P): draw in coral ink"><svg class="i"><use href="#i-pen"/></svg>Pen</button>
+<button class="tool" data-tool="pen" title="Pen (P)" aria-label="Pen (P): draw in coral ink"><svg class="i"><use href="#i-pen"/></svg>Pen</button>
 <span style="position:relative">
-<button type="button" class="tool" id="eraser" aria-haspopup="true" aria-expanded="false" aria-controls="erasers-menu" title="Eraser (E or X). Press again for its two kinds"><svg class="i"><use href="#i-eraser"/></svg>Eraser<svg class="i caret"><use href="#i-down"/></svg></button>
+<button class="tool" id="eraser" aria-haspopup="true" aria-expanded="false" aria-controls="erasers-menu" title="Eraser (E or X). Press again for its two kinds"><svg class="i"><use href="#i-eraser"/></svg>Eraser<svg class="i caret"><use href="#i-down"/></svg></button>
 <div class="menu" id="erasers-menu" role="menu" aria-label="Eraser" hidden>
-<button type="button" class="item" role="menuitemradio" data-tool="circle"><svg class="i"><use href="#i-eraser"/></svg><span>Circle Eraser<small>Erase where you drag</small></span><svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" role="menuitemradio" data-tool="stroke"><svg class="i"><use href="#i-stroke"/></svg><span>Stroke Eraser<small>Erase whole strokes</small></span><svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-tool="circle"><svg class="i"><use href="#i-eraser"/></svg><span>Circle Eraser<small>Erase where you drag</small></span><svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-tool="stroke"><svg class="i"><use href="#i-stroke"/></svg><span>Stroke Eraser<small>Erase whole strokes</small></span><svg class="i tickmark"><use href="#i-tick"/></svg></button>
 </div>
 </span>
 <i class="strip-gap small-only" aria-hidden="true"></i>
-<button type="button" class="tool small-only" data-do="undo" aria-label="Undo last stroke"><svg class="i"><use href="#i-undo"/></svg></button>
-<button type="button" class="tool small-only" data-do="redo" aria-label="Redo"><svg class="i"><use href="#i-redo"/></svg></button>
+<button class="tool small-only" data-do="undo" aria-label="Undo last stroke"><svg class="i"><use href="#i-undo"/></svg></button>
+<button class="tool small-only" data-do="redo" aria-label="Redo"><svg class="i"><use href="#i-redo"/></svg></button>
 </div>
 <div class="rooms">
 <div class="folder-side" role="group" aria-label="Files in Marram Bay"><div class="head">Marram Bay<small class="tally"></small></div><div class="rows-here"></div></div>
@@ -875,10 +875,10 @@ li+li>.finding{min-height:2.84em}
 <i class="rub" aria-hidden="true"></i>
 </div>
 <div class="folder-bar" role="group" aria-label="Folder Bar">
-<button type="button" class="back" data-step="-1" aria-label="Previous file in folder" title="Previous file (⌥← in Cove)"><svg class="i"><use href="#i-left"/></svg></button>
-<button type="button" class="place" id="place" aria-haspopup="true" aria-expanded="false" aria-controls="folder-menu" title="Files in this folder"><svg class="i"><use href="#i-folder"/></svg><span>File 1 of 4</span></button>
-<button type="button" class="check" id="check" aria-pressed="false"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i></button>
-<button type="button" class="ahead" data-step="1" aria-label="Next file in folder" title="Next file (⌥→ in Cove)"><svg class="i"><use href="#i-right"/></svg></button>
+<button class="back" data-step="-1" aria-label="Previous file in folder" title="Previous file (⌥← in Cove)"><svg class="i"><use href="#i-left"/></svg></button>
+<button class="place" id="place" aria-haspopup="true" aria-expanded="false" aria-controls="folder-menu" title="Files in this folder"><svg class="i"><use href="#i-folder"/></svg><span>File 1 of 4</span></button>
+<button class="check" id="check" aria-pressed="false"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i></button>
+<button class="ahead" data-step="1" aria-label="Next file in folder" title="Next file (⌥→ in Cove)"><svg class="i"><use href="#i-right"/></svg></button>
 </div>
 </div>
 </div>
@@ -886,30 +886,30 @@ li+li>.finding{min-height:2.84em}
 <div class="head"><svg class="i"><use href="#i-folder"/></svg>Marram Bay<small class="tally"></small></div>
 <div class="rows-here"></div>
 <hr>
-<button type="button" class="item" id="options" aria-expanded="false" aria-controls="folder-options">Folder Options<svg class="i turn" style="margin-left:auto"><use href="#i-down"/></svg></button>
+<button class="item" id="options" aria-expanded="false" aria-controls="folder-options">Folder Options<svg class="i turn" style="margin-left:auto"><use href="#i-down"/></svg></button>
 <div id="folder-options" hidden>
-<button type="button" class="switch" role="switch" data-do="ticks" aria-checked="true">Show Checkmarks<i></i></button>
-<button type="button" class="switch under-it" role="switch" data-do="skip" aria-checked="false" title="Jump past files you ticked off">Skip Checked Files<i></i></button>
+<button class="switch" role="switch" data-do="ticks" aria-checked="true">Show Checkmarks<i></i></button>
+<button class="switch under-it" role="switch" data-do="skip" aria-checked="false" title="Jump past files you ticked off">Skip Checked Files<i></i></button>
 </div>
 </div>
 <div class="menu" id="more-menu" role="group" aria-label="More" hidden>
 <div class="for-paper" id="papers" role="group" aria-label="Paper">
 <p class="menu-head">Paper</p>
-<button type="button" class="item" role="menuitemradio" data-paper-pick="original"><i class="paper-dot" style="background:#fff"></i>Original<svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" role="menuitemradio" data-paper-pick="night"><i class="paper-dot" style="background:#151b24"></i>Night<svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" role="menuitemradio" data-paper-pick="hearth"><i class="paper-dot" style="background:#2b2622"></i>Hearth<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-paper-pick="original"><i class="paper-dot" style="background:#fff"></i>Original<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-paper-pick="night"><i class="paper-dot" style="background:#151b24"></i>Night<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-paper-pick="hearth"><i class="paper-dot" style="background:#2b2622"></i>Hearth<svg class="i tickmark"><use href="#i-tick"/></svg></button>
 </div>
-<div class="small-only for-size" role="group" aria-label="Text size"><button type="button" class="item" data-do="larger"><svg class="i"><use href="#i-size"/></svg>Larger text</button><button type="button" class="item" data-do="smaller"><svg class="i"><use href="#i-size"/></svg>Smaller text</button></div>
+<div class="small-only for-size" role="group" aria-label="Text size"><button class="item" data-do="larger"><svg class="i"><use href="#i-size"/></svg>Larger text</button><button class="item" data-do="smaller"><svg class="i"><use href="#i-size"/></svg>Smaller text</button></div>
 <div class="small-only for-back" role="group" aria-label="Backdrop">
-<button type="button" class="item" role="menuitemradio" data-back="warm"><i class="dot warm"></i>Warm<svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" role="menuitemradio" data-back="white"><i class="dot white"></i>White<svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" role="menuitemradio" data-back="dark"><i class="dot dark"></i>Dark<svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" role="menuitemradio" data-back="check"><i class="dot check"></i>Checkerboard<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-back="warm"><i class="dot warm"></i>Warm<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-back="white"><i class="dot white"></i>White<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-back="dark"><i class="dot dark"></i>Dark<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-back="check"><i class="dot check"></i>Checkerboard<svg class="i tickmark"><use href="#i-tick"/></svg></button>
 </div>
 </div>
 </div>
 <div class="under">
-<p class="reply small live"><span id="reply" role="status">Someone wrote “unit?” on this chart. The answer is in this folder. Step through the files, or pick up the pen.</span><button type="button" class="quiet" id="show-skip" hidden>Show me the switch</button><button type="button" class="quiet" id="reset" aria-label="Reset sample marks" hidden>Reset</button></p>
+<p class="reply small live"><span id="reply" role="status">Someone wrote “unit?” on this chart. The answer is in this folder. Step through the files, or pick up the pen.</span><button class="quiet" id="show-skip" hidden>Show me the switch</button><button class="quiet" id="reset" aria-label="Reset sample marks" hidden>Reset</button></p>
 <p class="small facts num"><span><span class="f">Free, open source, no account<i> · </i></span><span class="f keep">Apple Silicon<i class="or-line"> · </i>macOS&nbsp;26+</span></span> <span>One-time approval on first launch. <a class="keep" href="#install">Install guide</a> <a class="real live" href="screenshots/folder-survey-light.webp" data-alt="A tide chart in Cove with its water level label circled in coral ink and the word unit written beside it." aria-label="Enlarge screenshot of the real Cove window" title="Enlarge screenshot"><svg class="i"><use href="#i-grow"/></svg></a></span></p>
 </div>
 </div>
@@ -932,19 +932,19 @@ li+li>.finding{min-height:2.84em}
 <figcaption>Pages 6 and 84 of the same PDF, side by side in Cove.</figcaption>
 </figure>
 <div class="cove live" id="split" role="group" aria-label="Split View in Cove">
-<div class="bar split-bar"><div class="side-a"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><button type="button" class="tool lit" id="split-button" aria-haspopup="true" aria-expanded="false" aria-controls="split-menu" title="Split View Options" aria-label="Split View Options"><svg class="i"><use href="#i-split"/></svg></button></div><p class="title"><b>1 Survey.pdf</b><small id="split-place">Page 6 of 96</small></p><div class="side-b"></div></div>
+<div class="bar split-bar"><div class="side-a"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><button class="tool lit" id="split-button" aria-haspopup="true" aria-expanded="false" aria-controls="split-menu" title="Split View Options" aria-label="Split View Options"><svg class="i"><use href="#i-split"/></svg></button></div><p class="title"><b>1 Survey.pdf</b><small id="split-place">Page 6 of 96</small></p><div class="side-b"></div></div>
 <div class="panes" id="panes">
 <div class="pane" id="pane-a" tabindex="0" role="region" aria-label="Left pane: Page 6, Shoreline diagram"><div class="leafs"></div></div>
 <div class="grip" id="grip" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Drag to resize left and right panes" aria-valuemin="25" aria-valuemax="75" aria-valuenow="42" title="Drag divider to resize"><i></i></div>
 <div class="pane" id="pane-b" tabindex="0" role="region" aria-label="Right pane: Page 84, Reading the shoreline diagram"><div class="leafs"></div></div>
 </div>
 <div class="menu" id="split-menu" role="group" aria-label="Split View" hidden>
-<button type="button" class="item" role="menuitemradio" data-split="row"><svg class="i"><use href="#i-split"/></svg>Side by Side<svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" role="menuitemradio" data-split="column"><svg class="i"><use href="#i-stack"/></svg>Top &amp; Bottom<svg class="i tickmark"><use href="#i-tick"/></svg></button>
-<button type="button" class="item" data-split="swap"><svg class="i"><use href="#i-swap"/></svg>Swap Panes</button>
+<button class="item" role="menuitemradio" data-split="row"><svg class="i"><use href="#i-split"/></svg>Side by Side<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" role="menuitemradio" data-split="column"><svg class="i"><use href="#i-stack"/></svg>Top &amp; Bottom<svg class="i tickmark"><use href="#i-tick"/></svg></button>
+<button class="item" data-split="swap"><svg class="i"><use href="#i-swap"/></svg>Swap Panes</button>
 <hr>
-<button type="button" class="switch" role="switch" data-split="link" aria-checked="true">Link Scrolling<i></i></button>
-<div class="rates" id="rates" role="group" aria-label="Speed of page 84"><span>Page 84</span><button type="button" data-rate=".5">0.5×</button><button type="button" data-rate="1">1×</button><button type="button" data-rate="2">2×</button></div>
+<button class="switch" role="switch" data-split="link" aria-checked="true">Link Scrolling<i></i></button>
+<div class="rates" id="rates" role="group" aria-label="Speed of page 84"><span>Page 84</span><button data-rate=".5">0.5×</button><button data-rate="1">1×</button><button data-rate="2">2×</button></div>
 </div>
 </div>
 <div class="after live"><p class="small" id="split-says" role="status">Scroll either page, or drag the bar between them.</p><p class="small keep num">78 pages apart <a class="real" href="screenshots/split-view-light.webp" data-alt="A shoreline diagram on page 6 and its explanation on page 84, both from the same PDF." aria-label="Enlarge screenshot of Split View" title="Enlarge screenshot"><svg class="i"><use href="#i-grow"/></svg></a></p></div>
@@ -963,7 +963,7 @@ li+li>.finding{min-height:2.84em}
 <div class="said">
 <h2 id="scan-title">Make blurry scanned charts readable again.</h2>
 <p>Zooming a low-resolution scan only makes the blur bigger. Right-click a supported figure in Cove to sharpen it up to 4× on screen, or sharpen the whole page. Your original stays untouched.</p>
-<p class="small still">Your original stays untouched. <strong>Save Enhanced Copy</strong> writes a separate verified PDF.</p>
+<p class="small still">Your original stays untouched. <strong>Save Enhanced Copy</strong> writes a separate PDF.</p>
 </div>
 <figure class="still"><picture><source media="(prefers-color-scheme:dark)" srcset="screenshots/sharpen-before-dark.webp"><img src="screenshots/sharpen-before-light.webp" width="2200" height="1360" alt="The same scanned chart before sharpening, with blurry coastlines and labels." loading="lazy"></picture><figcaption>Original</figcaption></figure>
 <figure class="still"><picture><source media="(prefers-color-scheme:dark)" srcset="screenshots/sharpen-after-dark.webp"><img src="screenshots/sharpen-after-light.webp" width="2200" height="1360" alt="A small scanned chart of the bay after sharpening, with crisp coastlines and labels." loading="lazy"></picture><figcaption>Sharpened</figcaption></figure>
@@ -976,28 +976,28 @@ li+li>.finding{min-height:2.84em}
 <div class="sharp" hidden><div class="plane"><img id="after" width="2200" height="1360" alt="The same scanned chart after sharpening, with crisp coastlines and labels."></div></div>
 <i class="edge" hidden></i>
 </div>
-<button type="button" class="hit" id="hit" aria-haspopup="menu" aria-label="Blurry chart. Open its menu"></button>
+<button class="hit" id="hit" aria-haspopup="menu" aria-label="Blurry chart. Open its menu"></button>
 <input type="range" class="wipe" id="wipe" min="0" max="100" step=".1" value="50" aria-label="Compare the figure before and after sharpening" hidden>
 <div class="grab" id="grab" title="Drag to compare" hidden><i><svg class="i"><use href="#i-both"/></svg></i></div>
 <div class="glass" id="glass" tabindex="-1" role="img" aria-label="Loupe. The left half shows the original, the right half shows it sharpened."><div></div><div></div><span>magnified 4×</span></div>
-<div class="failed" id="failed" hidden><p>That picture didn’t load.</p><button type="button" class="quiet">Try again</button></div>
+<div class="failed" id="failed" hidden><p>That picture didn’t load.</p><button class="quiet">Try again</button></div>
 </div>
 <div class="menu scan-menu" id="scan-menu" role="menu" aria-label="Chart">
-<button type="button" class="item" role="menuitem" data-scan="copy"><svg class="i"><use href="#i-copy"/></svg>Copy Image</button>
-<button type="button" class="item first" role="menuitem" data-scan="sharpen"><svg class="i"><use href="#i-sharpen"/></svg>Sharpen Image</button>
-<button type="button" class="item" role="menuitem" data-scan="restore" hidden><svg class="i"><use href="#i-restore"/></svg>Restore Original Image</button>
-<button type="button" class="item" role="menuitem" data-scan="save" hidden><svg class="i"><use href="#i-save"/></svg>Save Enhanced Copy</button>
+<button class="item" role="menuitem" data-scan="copy"><svg class="i"><use href="#i-copy"/></svg>Copy Image</button>
+<button class="item first" role="menuitem" data-scan="sharpen"><svg class="i"><use href="#i-sharpen"/></svg>Sharpen Image</button>
+<button class="item" role="menuitem" data-scan="restore" hidden><svg class="i"><use href="#i-restore"/></svg>Restore Original Image</button>
+<button class="item" role="menuitem" data-scan="save" hidden><svg class="i"><use href="#i-save"/></svg>Save Enhanced Copy</button>
 </div>
 </div>
 <div class="chart-foot">
 <p id="scan-says" role="status">This is how the scan looks. Choose Sharpen Image to clear it up.</p>
 <div class="ends" id="ends" role="group" aria-label="Ways to look">
-<button type="button" data-end="100"><span class="mark">Show original</span></button>
-<button type="button" data-end="50"><span class="mark">Compare</span></button>
-<button type="button" data-end="0"><span class="mark">Show sharpened</span></button>
-<button type="button" id="loupe" aria-pressed="false"><span class="mark">Loupe</span></button>
+<button data-end="100"><span class="mark">Show original</span></button>
+<button data-end="50"><span class="mark">Compare</span></button>
+<button data-end="0"><span class="mark">Show sharpened</span></button>
+<button id="loupe" aria-pressed="false"><span class="mark">Loupe</span></button>
 </div>
-<p class="small safe">Save Enhanced Copy writes a separate verified PDF. <a class="quiet" href="screenshots/sharpen-after-light.webp" data-alt="A small scanned chart of the bay after sharpening, with crisp coastlines and labels.">Enlarge screenshot</a></p>
+<p class="small safe">Save Enhanced Copy writes a separate PDF. <a class="quiet" href="screenshots/sharpen-after-light.webp" data-alt="A small scanned chart of the bay after sharpening, with crisp coastlines and labels.">Enlarge screenshot</a></p>
 </div>
 </div>
 </section>
@@ -1033,7 +1033,7 @@ li+li>.finding{min-height:2.84em}
 <li data-job="notes"><h3>Read and edit Markdown</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Doesn’t open Markdown. Export notes as a PDF first to read them in Preview.</p></div><div><h4>Cove</h4><p>Open the .md file directly and edit offline with a formatting bar, live tables, checklists, Mermaid diagrams and LaTeX math.</p><a class="try" href="#folder-notes">Open 3&nbsp;Notes.md above</a></div></li>
 <li data-job="logo"><h3>Inspect a white SVG logo</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Doesn’t open SVGs. Export a transparent PNG, then change the window background.</p></div><div><h4>Cove</h4><p>Open .svg and .svgz files over a dark backdrop, or over checkerboard, white or warm ones. Drawing saves a marked-up PNG copy and leaves the SVG untouched.</p><a class="try" href="#folder-svg">Open 4&nbsp;Mark.svg above</a></div></li>
 <li class="swap" data-job="photo"><h3>Quick look at an iPhone photo or RAW</h3><p class="verdict">Preview is enough</p><div><h4>Apple Preview</h4><p>Already opens HEIC, HEIF, AVIF, WebP, PNG, JPEG, TIFF and supported camera RAW, with crop, rotate, color adjust and resize.</p></div><div><h4>Cove</h4><p>Keep Preview for occasional single photos. Use Cove when photos travel inside mixed folders with PDFs and notes, or to remove the location from a JPEG or HEIC photo.</p><a class="try" href="#folder-photo">Open 2&nbsp;Shore.HEIC above</a></div></li>
-<li data-job="forms"><h3>Fill forms, sign, or redact a PDF</h3><p class="verdict">Both handle this</p><div><h4>Apple Preview</h4><p>Handles window tabs, PDF forms, signatures, Live Text selection and permanent redaction out of the box.</p></div><div><h4>Cove</h4><p>Handles these too, and checks each saved PDF before replacing the original. Neither app rewrites existing body text inside a PDF.</p><a class="try" href="#files">See file safeguards</a></div></li>
+<li data-job="forms"><h3>Fill forms, sign, or redact a PDF</h3><p class="verdict">Both handle this</p><div><h4>Apple Preview</h4><p>Handles window tabs, PDF forms, signatures, Live Text selection and redaction out of the box.</p></div><div><h4>Cove</h4><p>Handles these too, and checks each saved PDF before replacing the original. Neither app rewrites existing body text inside a PDF.</p><a class="try" href="#files">See file safeguards</a></div></li>
 </ul>
 </div>
 <div class="fit" id="fit">
@@ -1042,13 +1042,13 @@ li+li>.finding{min-height:2.84em}
 <div><dt>Accessibility</dt><dd>Cove does not support VoiceOver yet in this release.</dd></div>
 <div><dt>First launch</dt><dd>Independent Mac app without a paid Apple Developer ID yet, so macOS asks for a one-time approval in System Settings. <a class="keep" href="#install">See 3-step install guide</a></dd></div>
 </dl>
-<p class="small">What works in both apps: window tabs, HEIC and supported camera RAW photos, PDF forms, signatures and permanent redaction. Neither app rewrites the original body text of a PDF.</p>
+<p class="small">What works in both apps: window tabs, HEIC and supported camera RAW photos, PDF forms, signatures and redaction. Neither app rewrites the original body text of a PDF.</p>
 </div>
 </section>
 <section class="page files gap" id="files" aria-labelledby="files-title">
 <h2 id="files-title"><span>Cove checks every PDF</span> <span>before replacing it.</span></h2>
-<button type="button" class="save live" id="save">Save</button>
-<p class="proof-says live"><span id="proof-says" role="status">Press Save and watch the new copy being checked first.</span> <button type="button" class="quiet" id="save-bad" hidden>Try a copy that lost a mark</button></p>
+<button class="save live" id="save">Save</button>
+<p class="proof-says live"><span id="proof-says" role="status">Press Save and watch the new copy being checked first.</span> <button class="quiet" id="save-bad" hidden>Try a copy that lost a mark</button></p>
 <ol class="proof" id="proof">
 <li><svg class="proof-mark" viewBox="0 0 96 80" aria-hidden="true"><path class="yes" d="M8 46C16 52 24 62 30 72 42 46 62 22 90 8"/><path class="no" d="M22 16C38 32 54 48 74 68M72 14C54 32 38 48 20 70"/></svg><p class="finding num" id="counted">Pages, notes and form entries match</p><h3>Verified before replacing</h3><p>Every saved PDF is reopened and checked for page count, notes and form entries before it replaces your original.</p></li>
 <li><svg class="proof-mark" viewBox="0 0 96 80" aria-hidden="true"><path class="yes" d="M8 46C16 52 24 62 30 72 42 46 62 22 90 8"/><path class="no" d="M22 16C38 32 54 48 74 68M72 14C54 32 38 48 20 70"/></svg><p class="finding">Still the same file on disk</p><h3>External-change guard</h3><p>If another app replaces the file on disk while you work, Cove stops saving over it so you can export your edits separately.</p></li>
@@ -1096,7 +1096,7 @@ li+li>.finding{min-height:2.84em}
 <div class="page">
 <div class="promise">
 <h2 class="close-line" id="last-title"><span class="keep">Try Cove</span> <span class="keep">on a folder</span> <span class="keep">of your own.</span></h2>
-<a class="button num" id="quick" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.0-arm64.dmg">Download Cove 1.0.0 for Mac</a>
+<a class="button num" id="quick" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.1-arm64.dmg">Download Cove 1.0.1 for Mac</a>
 <p class="small facts num"><span class="f">Free, open source, no account<i> · </i></span><span class="f keep">Apple Silicon (M1 or newer)<i class="or-line"> · </i>macOS&nbsp;26+</span> <span>No VoiceOver support yet.</span></p>
 <p class="trust">Cove is independent and doesn’t yet have a paid Apple Developer ID, so macOS asks you to approve it once. After that, it opens like any other Mac app. Only continue if you trust the download.</p>
 <div class="rows">
@@ -1104,7 +1104,7 @@ li+li>.finding{min-height:2.84em}
 <summary>Opening Cove for the first time</summary>
 <div class="answer">
 <ol>
-<li>Open <strong>Cove-1.0.0-arm64.dmg</strong>, drag <strong>Cove.app</strong> into <strong>Applications</strong> and open it there. Click <strong>Done</strong> on the warning.</li>
+<li>Open <strong>Cove-1.0.1-arm64.dmg</strong>, drag <strong>Cove.app</strong> into <strong>Applications</strong> and open it there. Click <strong>Done</strong> on the warning.</li>
 <li>Open <strong>System Settings → Privacy &amp; Security</strong>. Scroll to <strong>Security</strong> and click <strong class="keep">Open Anyway</strong> beside Cove.</li>
 <li>Click <strong>Open</strong> and enter your Mac login password if asked.</li>
 </ol>
@@ -1114,22 +1114,23 @@ li+li>.finding{min-height:2.84em}
 <details id="check-download">
 <summary>Verify the download</summary>
 <div class="answer">
-<p>Save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.0-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code> and check it with:</p>
-<div class="command"><code>shasum -a 256 -c Cove-1.0.0-arm64.dmg.sha256</code><button type="button" class="copy" aria-live="polite">Copy</button></div>
+<p>Save the <a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.1-arm64.dmg.sha256">SHA-256 checksum file</a> in the same folder as the download (usually Downloads), open Terminal, run <code>cd ~/Downloads</code> and check it with:</p>
+<div class="command"><code>shasum -a 256 -c Cove-1.0.1-arm64.dmg.sha256</code><button class="copy" aria-live="polite">Copy</button></div>
 <p>If you have the <a href="https://cli.github.com/">GitHub CLI</a> installed and signed in (<code>gh auth login</code>), you can also check the <a href="https://cli.github.com/manual/gh_attestation_verify">signed GitHub build record</a> from that folder:</p>
-<div class="command"><code>gh attestation verify Cove-1.0.0-arm64.dmg -R AOE-234/cove</code><button type="button" class="copy" aria-live="polite">Copy</button></div>
+<div class="command"><code>gh attestation verify Cove-1.0.1-arm64.dmg -R AOE-234/cove</code><button class="copy" aria-live="polite">Copy</button></div>
 </div>
 </details>
 <details id="changelog">
 <summary>Updates and what’s new</summary>
 <div class="answer">
+<p>Cove 1.0.1 includes recommended security fixes for opening PDFs, stronger redaction, faster repeat Find, smoother Markdown Split editing, and everyday reliability fixes. If you password-protected exports, redacted private files, or shared single pages from a private PDF, read What’s new in Cove 1.0.1 below and act.</p>
 <p>Cove checks each update before installing it. Restart when you’re ready, or let the update install automatically the next time you quit.</p>
-<p class="links"><a href="https://github.com/AOE-234/cove/releases/tag/v1.0.0">What’s new in Cove 1.0.0</a> <a href="https://github.com/AOE-234/cove/releases">All releases</a></p>
+<p class="links"><a href="https://github.com/AOE-234/cove/releases/tag/v1.0.1">What’s new in Cove 1.0.1</a> <a href="https://github.com/AOE-234/cove/releases">All releases</a></p>
 </div>
 </details>
 </div>
 </div>
-<div class="yours live" id="yours"><div class="sheet" id="last-page" aria-hidden="true"></div><button type="button" class="quiet" id="last-undo" hidden>Undo</button></div>
+<div class="yours live" id="yours"><div class="sheet" id="last-page" aria-hidden="true"></div><button class="quiet" id="last-undo" hidden>Undo</button></div>
 </div>
 </section>
 </main>
@@ -1145,8 +1146,8 @@ li+li>.finding{min-height:2.84em}
 </ul>
 <p class="small">Built on prev by Scramble Tools LLC and MuPDF by Artifex Software. Licensed under <span class="keep">AGPL-3.0-or-later</span>.</p>
 </footer></div>
-<dialog id="zoom" aria-label="Enlarged screenshot"><button type="button">Close</button><p role="status" hidden>That picture didn’t load.</p><img alt=""></dialog>
-  <script>
+<dialog id="zoom" aria-label="Enlarged screenshot"><button>Close</button><p role="status" hidden>That picture didn’t load.</p><img alt=""></dialog>
+<script>
 const ART = {"bands":[["#3F7F8A","M0 0l5021 0 0 2357-56-50-99-96-39-32-58-40-116-65-59-39-49-38-87-78-38-21-20-5-19-1-19 3-20 7-19 11-39 35-60 68-37 37-174 158-39 44-39 55-42 74-105 214-99 174-83 194-29 58-127 215-63 95-2683 0-122-125-59-49-38-24-39-17-136-36-58-25-24-15-34-28-78-78-32-29-45-33-39-22 0-2853Z"],["#5D98A0","M0 0l5021 0 0 1895-155-222-109-180-47-58-43-39-57-39-38-19-36-15-58-16-58-5-39 3-39 7-39 13-25 13-30 19-22 19-39 43-39 59-144 267-51 97-40 116-27 58-28 39-101 116-56 78-46 77-75 136-101 155-100 174-45 60-39 43-38 35-59 40-58 28-155 66-58 21-58 15-116 19-39 10-30 12-28 16-32 23-85 78-38 31-39 26-37 20-585 0-95-30-59-15-174-24-58-18-58-29-175-106-58-29-97-43-58-32-174-127-233-140-194-129-77-48-86-44-166-73-78-44 0-2403Z"],["#83B2B7","M0 0l5021 0 0 1434-67-77-39-39-30-25-45-33-52-33-97-50-91-33-83-18-97-6-117 4-58 9-58 19-54 30-47 39-51 58-41 59-45 77-72 139-82 152-38 77-30 78-23 97-12 39-32 58-47 58-111 116-68 78-177 236-39 41-39 28-19 10-39 13-155 25-136 40-136 32-58 18-47 22-50 30-135 106-58 39-39 21-39 17-58 17-58 6-58-4-59-13-155-44-58-13-77-9-155-2-39-7-24-8-34-16-78-45-58-29-136-52-192-91-195-69-59-27-58-35-61-43-46-39-40-39-106-116-193-179-77-60-194-127 0-1941Z"],["#A9CCCD","M0 0l5021 0 0 1139-121-53-99-39-91-28-77-18-97-14-116-8-136-3-78 6-58 12-41 14-56 29-38 28-43 40-53 58-59 76-42 60-46 77-87 163-58 101-58 91-78 111-22 38-13 39-6 97-14 39-13 19-35 39-75 58-93 60-78 43-97 40-504 177-368 119-77 21-78 16-97 10-97 3-97 0-97-6-97-12-116-20-97-22-71-22-51-19-41-20-35-19-55-39-36-39-46-77-27-39-49-58-55-58-77-65-48-32-107-64-58-43-58-57-97-117-58-55-58-42-79-49-76-41-136-66 0-1579Z"],["#CBE0DF","M0 0l5021 0 0 1000-136-38-78-19-77-14-116-16-194-19-175-12-77 2-58 9-59 17-38 17-39 23-49 39-37 38-50 62-86 113-50 71-135 223-67 94-69 77-165 155-36 39-30 39-20 38-5 20 2 19 8 20 25 38 8 20 2 19-5 20-12 19-17 19-26 22-58 36-85 39-167 68-214 79-232 74-272 77-77 19-78 15-77 10-97 7-78 2-58-3-77-10-42-8-65-20-39-19-22-19-8-20 2-19 9-20 41-58 7-19-3-19-15-20-25-19-189-117-59-27-116-41-39-19-58-37-141-108-71-58-160-155-91-78-118-83-233-150-155-119 0-1315Z"],["#F1E2C4","M0 0l5021 0 0 852-214-7-213-12-155-18-213-36-58-5-39 1-39 3-58 12-78 28-58 33-26 21-32 32-39 46-271 357-147 186-47 46-116 99-136 134-39 32-38 25-39 20-58 26-20 5-19 11-194 86-77 30-59 17-213 37-58 16-155 52-97 21-78 10-77 5-78-5-58-11-213-57-78-28-58-28-116-63-136-62-77-41-43-28-48-39-39-39-51-58-65-58-297-222-116-80-155-91-136-97-97-61 0-1097ZM2658 2171l56-10 58-4 39 4 24 10 1 19-17 20-27 19-75 39-146 58-178 58-338 93-58 11-78 9-58 3-39-2-39-5-38-13-11-18 9-20 22-19 18-12 59-30 58-24 77-22 194-29 97-22 129-35 181-58 80-20Z"],["#E3DDB9","M0 0l5021 0 0 670-117 43-77 19-97 13-116 3-97-9-78-15-77-22-136-46-58-15-58-9-59-1-38 5-39 9-58 21-20 10-58 59-66 79-108 153-78 102-116 145-136 157-60 63-114 101-97 90-39 33-39 27-77 40-136 55-174 79-58 21-39 12-194 38-213 50-156 27-96 11-59-2-38-6-39-9-58-19-117-46-58-29-116-66-182-96-70-46-271-193-229-168-96-59-160-83-58-33-291-199 0-964Z"],["#CFD6B0","M0 0l4175 0-25 78-31 135-16 39-12 19-31 39-86 87-107 126-126 138-45 56-114 155-161 194-67 72-136 134-272 224-38 24-39 19-155 58-155 71-48 18-49 14-175 27-197 56-113 23-77 8-78-2-77-13-59-15-50-20-46-23-136-84-116-67-59-39-135-105-78-48-155-71-171-86-275-119-97-51-63-44-73-58-91-77-141-126 0-766ZM4679 0l342 0 0 468-117 10-11 7-35 38-31 25-58 33-39 14-39 10-58 9-39 1-39-2-58-10-62-21-77-39-57-39-43-39-29-39-14-38-1-20 3-19 9-19 15-20 24-19 38-20 52-19 65-18 77-16 97-15 13-9 9-20 34-58 17-38 9-39 3-39Z"],["#B7C79F","M0 0l3892 0-105 174-89 175-48 77-200 250-38 40-155 147-59 44-132 82-120 89-38 23-117 59-116 77-58 31-39 14-116 32-78 25-97 37-155 67-77 26-78 15-58 5-58-3-58-11-155-50-97-41-58-32-214-135-58-32-58-26-100-35-134-38-76-16-175-29-96-25-59-22-38-19-42-25-53-39-60-56-56-60-196-247-78-94 0-454Z"],["#9DB48D","M171 0l3399 0-120 185-52 67-64 70-58 57-57 47-79 56-64 41-52 29-58 26-58 19-155 45-92 36-68 39-131 96-39 22-39 19-271 102-78 20-38 4-39 1-116-6-97-2-78-8-58-15-58-21-155-75-39-16-39-11-39-6-38-2-59 4-213 36-97 12-97 2-97-9-38-9-39-13-39-18-39-25-38-33-28-29-30-39-26-39-38-77-26-78-13-78-13-174-8-39-11-39-21-47-30-49-31-39-39-39Z"]],"sea":"M5021 2128l-161-131-60-59-43-58-66-120-34-54-43-51-39-33-39-25-39-19-58-16-58 2-58 23-58 46-59 68-96 146-71 150-23 38-31 39-111 116-55 78-133 252-104 174-112 236-78 131-40 60-57 61-58 38-213 85-88 29M1177 3334l-150-60-105-56-50-37-205-176-105-75-77-38-162-62-182-116-141-66M5021 1645l-65-75-90-136-46-58-71-62-97-58-97-38-58-12-58-5-77 2-59 9-58 17-39 18-38 26-39 37-37 47-35 58-191 368-31 78-33 116-30 58-157 194-137 213-83 117-80 120-45 54-46 39-45 27-58 25-116 41-97 30-194 35-78 24-77 44-136 116-58 41-78 35-77 14-58 1-58-7-233-62-116-18-194-22-58-15-39-17-155-94-175-81-155-105-174-72-97-52-78-51-174-128-144-97-147-117-155-107M5021 1258l-127-76-106-52-97-39-97-27-116-15-175-2-97 12-77 27-58 37-58 54-69 83-53 78-53 92-206 392-23 58-26 117-15 38-43 59-55 52-156 122-135 119-58 37-58 22-138 35-128 39-215 78-124 58-190 119-58 23-62 13-74 2-77-5-407-62-369-93-252-94-58-25-57-33-46-39-31-39-66-116-52-58-48-39-107-73-56-43-61-59-77-84-58-52-137-96-115-66M5021 1068l-155-56-97-28-117-24-116-15-194-13-116-1-97 13-78 29-57 35-40 34-42 44-64 77-96 136-133 232-72 110-58 74-118 127-30 38-19 39-4 19 1 20 16 58-1 39-19 39-62 58-74 48-97 48-291 110-213 74-465 138-97 22-136 18-174 6-155-13-97-19-78-21-60-24-33-19-21-19-12-20-3-19 3-20 15-58-4-19-12-19-20-20-47-27-116-48-58-34-174-142-196-137-56-53-112-121-82-70-117-76-271-159M5021 930l-233-39-582-61-58 1-58 8-58 15-58 24-39 23-37 29-60 67-169 224-160 237-78 99-58 57-116 101-155 151-59 47-117 84-12 19 12 19 114 39 27 20 6 19-7 19-19 20-59 38-162 78-146 58-170 58-126 39-310 85-116 22-116 11-97 1-78-9-58-17-26-15-12-20 3-19 15-20 102-77 39-39 8-19-6-20-20-19-37-19-47-17-135-30-59-19-58-28-135-78-155-63-78-41-58-39-66-54-144-155-90-77-282-199-155-98-155-122-58-40M2346 2132l-59 20-24 19 5 10 19 7 39-7 39-10 31-19-6-20-44 0","land":"M5021 761l-117 21-77 8-117 4-96-2-156-18-232-55-97-12-39 1-58 8-97 30-39 19-38 26-59 55-135 192-136 180-194 235-252 235-77 61-98 54-271 115-77 29-58 15-194 35-233 65-97 17-97 10-77 1-58-8-78-19-116-39-117-49-292-153-65-39-69-47-180-146-305-230-77-49-193-109-156-107-97-61M5021 569l-39 1-97 57-39 18-58 19-97 19-58 4-58-1-78-11-77-21-84-34-226-107-59-19-38-3-117 103-103 104-48 58-120 165-78 98-116 139-136 149-77 75-194 167-58 44-58 32-155 59-175 85-77 30-427 87-136 23-77 8-58 0-78-14-97-33-77-37-136-82-152-84-184-136-207-117-182-115-70-39-213-104-77-43-97-66-233-181M4025 0l-66 136-150 271-65 97-100 116-116 155-174 201-59 54-135 105-119 106-75 56-97 66-58 32-58 26-175 57-232 56-252 94-117 29-77 7-78-2-77-14-58-20-59-29-218-126-208-143-97-55-252-103-252-76-78-28-58-27-77-46-82-65-306-303M3726 0l-159 273-149 192-45 50-53 47-160 116-78 49-58 30-271 120-59 39-116 103-39 26-38 19-233 73-271 100-59 13-58 6-58-3-77-11-59-14-58-20-97-48-220-133-51-23-39-11-97-14-329-15-97-9-58-11-50-14-47-18-39-21-53-38-44-40-50-57-43-58-48-78-39-77-33-78-58-160-26-53-41-58-69-63","shore":"M5021 852l-233-8-213-13-142-17-207-35-58-5-39 1-58 7-55 13-42 14-39 18-39 24-38 33-27 27-402 523-56 67-39 38-116 99-136 134-58 45-39 23-39 18-58 22-19 11-194 86-97 36-77 19-117 18-58 11-58 16-136 46-77 20-78 13-97 9-77-3-58-8-194-51-78-24-59-24-154-82-136-62-58-30-58-36-39-30-39-37-64-72-71-63-291-217-116-80-155-91-136-97-97-61M2658 2171l95-13 38 0 20 3 24 10 1 19-17 20-27 19-35 20-84 38-102 39-115 39-341 97-80 19-58 10-97 8-77-3-39-8-18-7-12-19 9-20 22-19 31-19 65-32 58-22 78-19 155-22 97-20 135-37 214-66 60-15","ground":[800,785,771,756,742,728,714,700,687,673,660,646,631,616,599,583,567,551,536,522,510,499,490,484,481,480,485,496,511,530,551,574,599,623,647,669,689,705,719,732,745,759,771,784,795,806,816,824,831,836,840,843,845,847,848,849,851,852,853,854,855,856,857,858,860,861,863,866,869,873,878,883,888,895,901,908,915,923,932,941,951,962,974,986,998,1010,1023,1036,1049,1063,1077,1093,1109,1125,1142,1158,1175,1192,1208,1224,1240,1257,1275,1295,1315,1334,1353,1369,1383,1393,1399,1400,1399,1398,1396,1394,1391,1387,1383,1378,1373,1368,1353,1330,1301,1268,1235,1202,1173,1151,1138,1136,1145,1164,1191,1224,1262,1301,1342,1382,1419,1451,1478,1506,1534,1563,1591,1619,1646,1672,1696,1718,1739,1757,1772,1784,1795,1806,1817,1827,1837,1846,1854,1862,1868,1873,1877,1879,1880],"grass":["M88 54q1.0-7.8 5.2-13.1M84 52q1.6-1.0 7.8-16.7M73 49q.7-8.1 3.7-13.4M62 51q-1.0-1.6-5.0-17.7M60 52q-.2-7.6-.8-12.6M94 60q-.1-9.6-.7-16.0M82 51q.3-9.6 1.7-16.0M107 69q1.7-6.6 8.4-11.0M72 49q1.4-5.6 7.0-9.4M60 52q.9-7.2 4.6-12.1M69 49q.3-7.9 1.4-13.2M109 70q1.2-7.4 6.2-12.3M67 50q-.6-9.8-3.2-16.3M41 62q-.7-8.0-3.5-13.3M38 63q-.8-7.9-4.2-13.2","M42 61q.8-8.6 4.1-14.3M75 49q-.9-6.3-4.3-1.6M82 51q-.5-6.4-2.7-1.7M60 52q1.7-6.6 8.6-11.0M64 51q-1.0-9.5-5.0-15.8M70 49q1.7-7.5 8.3-12.6M133 81q-.9-1.1-4.7-16.9M26 69q-.4-8.5-2.1-14.1M93 58q1.6-8.7 7.9-14.5M78 50q1.1-7.5 5.4-12.4M101 65q1.4-11.3 6.9-18.8M110 71q-.1-7.0-.6-11.7M62 51q.1-6.3 .7-1.5M86 53q-.5-11.0-2.5-18.4M82 51q.0-1.1 .1-16.9M21 71q.9-9.4 4.7-15.6M103 66q1.0-11.1 5.0-18.6M52 56q-1.0-8.7-4.8-14.5M44 60q-.1-7.0-.4-11.7M38 63q-.0-11.0-.2-18.4M43 61q1.4-9.5 7.2-15.9M89 56q.0-1.5 .1-17.5M41 62q1.6-8.5 8.1-14.2","M41 61q1.2-11.1 6.1-18.4M53 55q.3-6.9 1.6-11.5M7 78q1.7-8.6 8.5-14.4M91 57q-.1-1.3-.4-17.2M36 64q.3-9.6 1.3-16.1M128 79q-.0-7.5-.2-12.5M46 59q-.3-8.2-1.5-13.6M43 60q-.1-8.3-.7-13.8M42 61q-.9-11.3-4.3-18.9M43 60q-.5-8.4-2.5-13.9M46 59q-.2-8.3-1.1-13.9M87 54q1.2-7.5 6.2-12.5M112 72q1.7-8.5 8.4-14.2M70 49q.9-9.7 4.7-16.2M90 56q-.2-8.7-.8-14.5"],"rose":{"7":[16,16,16,16,16,17,21,31,56,69,73,63,42,23,18,16],"85":[16,16,16,16,16,18,26,42,69,84,85,51,33,21,17,16]},"words":{"0":"The gauge sat on the third marker post, two metres seaward of the high-water line. We read it by eye every ten minutes and checked it against the logger at each turn of the tide.","1":"Wind picked up from the south west after noon. The water stood a little higher than the table predicts, which is what we would expect with an onshore wind over a shallow bay.","2":"Sand on the upper beach was dry and pale to a depth of about four centimetres. Below that it was dark, firm and full of shell, a sign that the last storm had reached the foot of the dunes.","3":"Two of the marker posts leaned after the spring tides. We measured each one again from the brass bolt on the sea wall before taking any new readings.","5":"Grain size falls steadily from the dunes to the bar. The one sample that breaks the pattern came from the mouth of the stream, where coarse sand washes down after rain.","6":"We walked the line from A to B with a level and a five-metre staff, stopping at every change of slope. The crew closed the line to within two centimetres.","7":"Marram grass covers the seaward face of the dunes and holds the crest in place. Bare patches follow the footpath and nowhere else.","8":"Each photograph was taken from the same post with the staff in view, so the pictures can be laid over one another and compared.","10":"Readings taken in the rain are marked in the table. We kept them, since the difference from the logger was no larger than on dry days.","11":"On the ebb the current ran along the beach from west to east. A float released at Station 2 reached Station 5 in twenty-six minutes."},"pages":{"4":{"p":[2,10,0,0,6,5,3,8],"t":["06:00 2.9 12","07:00 2.4 15","08:00 1.8 6","09:00 1.3 14","10:00 0.9 6","11:00 0.8 12","12:00 1.0 12","13:00 1.5 7","14:00 2.0 5"]},"7":{"p":[7,5,6,3,10],"t":["05:00 3.2 6 S","06:00 2.9 17 W","07:00 2.4 9 S","08:00 1.8 14 SW","09:00 1.3 4 NW","10:00 0.9 10 S","11:00 0.8 4 W","12:00 1.0 5 W","13:00 1.5 6 S"]},"85":{"p":[11,1,7,7,5],"t":["07:10 2.3 17 WSW","08:10 1.7 4 WSW","09:10 1.2 11 WSW","10:10 0.9 16 NW","11:10 0.9 12 W","12:10 1.1 16 NW","13:10 1.5 16 NW","14:10 2.0 16 SW","15:10 2.5 11 W"]},"1":{"p":[],"t":["06:20 2.8 17","07:20 2.2 8","08:20 1.6 11","09:20 1.1 11","10:20 0.9 16","11:20 0.9 5","12:20 1.2 4","13:20 1.6 10"]}}};
 const $ = (q, r = document) => r.querySelector(q), $$ = (q, r = document) => [...r.querySelectorAll(q)];
 const clamp = (v, low, high) => Math.min(high, Math.max(low, v));
@@ -1337,7 +1338,7 @@ $('#page-1').innerHTML = PAGES[1]() + INK;
 $('#last-page').innerHTML = PAGES[1]() + INK;
 $('#logo-page').insertAdjacentHTML('beforeend', INK.replace('612 792', '1400 760'));
 $('#notes').innerHTML = `<div><p class="h">Field notes</p><table><tr><th>Tide</th><th>Time</th><th>Level (m)</th></tr>${[['High', '04:20', '3.3'], ['Low', '10:40', '0.8'], ['High', '16:50', '2.8'], ['Low', '22:40', '0.7']].map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table><p>Station 4, Marram Bay, on 14 June. Dry until noon, then a light wind from the south west.</p><p class="h2">Before we leave</p><ul>${[[1, 'Set the gauge to local time'], [1, 'Photograph the marker posts'], [0, 'Add the missing unit to the tide chart'], [0, 'Copy the wind readings']].map(([done, words]) => `<li${done ? ' class="done"' : ''}><i>${done ? icon('tick') : ''}</i>${words}</li>`).join('')}</ul><blockquote>The bar showed for less than an hour at low water. Bring the staff down early next time.</blockquote></div>`;
-for (const box of $$('.rows-here', win)) box.innerHTML = FILES.map((f, i) => `<div class="row"><button type="button" class="name" data-go="${i}">${f.name}${box.closest('.menu') ? `<em>${f.kind}</em>` : ''}</button><button type="button" class="check" data-tick="${i}"><i class="disc">${icon('tick')}</i></button></div>`).join('');
+for (const box of $$('.rows-here', win)) box.innerHTML = FILES.map((f, i) => `<div class="row"><button class="name" data-go="${i}">${f.name}${box.closest('.menu') ? `<em>${f.kind}</em>` : ''}</button><button class="check" data-tick="${i}"><i class="disc">${icon('tick')}</i></button></div>`).join('');
 const photo = $('#photo');
 function loadPhoto(again) {
 if (photo.dataset.state && !again) return;
@@ -1345,7 +1346,7 @@ photo.dataset.state = 'coming';
 const picture = new Image(); picture.alt = 'A photo of a shore at sunset'; picture.draggable = false;
 picture.src = 'screenshots/folder-shore-light.webp' + (again ? '?again=' + again : '');
 picture.decode().then(() => { photo.dataset.state = 'here'; photo.innerHTML = INK.replace('612 792', '1152 533'); photo.prepend(picture); }, () => {
-photo.dataset.state = 'lost'; photo.innerHTML = INK.replace('612 792', '1152 533') + '<div class="lost"><b>2 Shore.HEIC</b><span>That picture didn’t load.</span><button type="button" class="quiet" id="photo-again">Try again</button></div>';
+photo.dataset.state = 'lost'; photo.innerHTML = INK.replace('612 792', '1152 533') + '<div class="lost"><b>2 Shore.HEIC</b><span>That picture didn’t load.</span><button class="quiet" id="photo-again">Try again</button></div>';
 }).then(paint);
 }
 photo.innerHTML = INK.replace('612 792', '1152 533');
@@ -1811,7 +1812,7 @@ menu.addEventListener('click', e => {
 const what = e.target.closest('button')?.dataset.scan;
 if (what === 'sharpen') sharpen(); if (what === 'copy') copy();
 if (what === 'restore') { openMenu(false); become('blurry'); hit.focus({ preventScroll: true }); say(told, 'This is the original scan again. Right-click it to sharpen it.'); }
-if (what === 'save') { openMenu(false); say(told, 'In Cove, this saves a separate verified copy beside your file. Your original PDF stays untouched.'); wipe.focus({ preventScroll: true }); }
+if (what === 'save') { openMenu(false); say(told, 'In Cove, this lets you choose where to save a separate copy. Your original PDF stays untouched.'); wipe.focus({ preventScroll: true }); }
 });
 menu.addEventListener('keydown', e => { const all = $$('button:not([hidden])', menu), i = all.indexOf(document.activeElement), by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); all.at((i + by) % all.length).focus(); } });
 chart.addEventListener('contextmenu', e => { e.preventDefault(); const r = chart.getBoundingClientRect(), keyed = e.button !== 2 && !e.clientX; look(null); openMenu(true, keyed ? r.left + r.width * .6 : e.clientX, keyed ? r.top + r.height * .6 : e.clientY); $('button:not([hidden])', menu).focus({ preventScroll: true }); });
@@ -1979,68 +1980,68 @@ zoomed.showModal();
 });
 $('button', zoomed).onclick = () => zoomed.close();
 zoomed.addEventListener('click', e => { if (e.target === zoomed) zoomed.close(); });
-  </script>
-  <script>
-    (() => {
-      if (location.origin !== 'https://aoe-234.github.io' || location.pathname !== '/cove/' ||
-          window.top !== window || document.prerendering || document.visibilityState === 'prerender' ||
-          navigator.webdriver) return;
+</script>
+<script>
+(() => {
+if (location.origin !== 'https://aoe-234.github.io' || location.pathname !== '/cove/' ||
+window.top !== window || document.prerendering || document.visibilityState === 'prerender' ||
+navigator.webdriver) return;
 
-      function toggle() {
-        if (location.hash !== '#toggle-goatcounter') return false;
-        try {
-          const resume = localStorage.getItem('skipgc') === 't';
-          if (resume) localStorage.removeItem('skipgc');
-          else localStorage.setItem('skipgc', 't');
-          history.replaceState(null, '', location.pathname + location.search);
-          alert(resume ? 'Visit counting is back on for this browser.' : 'Visit counting is off for this browser.');
-        } catch {
-          alert('This browser could not save your choice. This visit won’t count.');
-        }
-        return true;
-      }
-      function enabled() {
-        try { return !localStorage.getItem('skipgc') && location.hash !== '#toggle-goatcounter' }
-        catch { return false }
-      }
-      window.addEventListener('hashchange', toggle);
-      if (toggle() || !enabled()) return;
+function toggle() {
+if (location.hash !== '#toggle-goatcounter') return false;
+try {
+const resume = localStorage.getItem('skipgc') === 't';
+if (resume) localStorage.removeItem('skipgc');
+else localStorage.setItem('skipgc', 't');
+history.replaceState(null, '', location.pathname + location.search);
+alert(resume ? 'Visit counting is back on for this browser.' : 'Visit counting is off for this browser.');
+} catch {
+alert('This browser could not save your choice. This visit won’t count.');
+}
+return true;
+}
+function enabled() {
+try { return !localStorage.getItem('skipgc') && location.hash !== '#toggle-goatcounter' }
+catch { return false }
+}
+window.addEventListener('hashchange', toggle);
+if (toggle() || !enabled()) return;
 
-      function start() {
-        if (document.visibilityState !== 'visible') return;
-        document.removeEventListener('visibilitychange', start);
-        if (!enabled()) return;
-        let referrer = '';
-        try {
-          const from = new URL(document.referrer);
-          if (['http:', 'https:'].includes(from.protocol)) referrer = from.origin;
-        } catch {}
-        const counter = window.goatcounter = {
-          endpoint: 'https://aoe234.goatcounter.com/count', no_onload: true, no_events: true
-        };
-        const script = document.createElement('script');
-        // The reviewed copy of GoatCounter's count.js (ISC) is served from this site, not from its host.
-        script.src = 'count.js';
-        script.referrerPolicy = 'no-referrer';
-        script.onload = () => {
-          if (!counter.get_data || !enabled()) return;
-          // Allow only these fields. The default payload includes screen width and query text.
-          counter.get_data = ({ path, event }) => ({ p: path, e: event, r: referrer });
-          counter.count({ path: '/cove/' });
-          const version = get.href.match(/\/Cove-([\d.]+)-arm64\.dmg$/);
-          if (!version) return;
-          for (const link of [get, quick]) {
-            link.addEventListener('click', () => {
-              if (enabled() && link.href === get.href)
-                counter.count({ path: 'download-dmg-' + version[1], event: true });
-            });
-          }
-        };
-        document.head.append(script);
-      }
-      document.addEventListener('visibilitychange', start);
-      start();
-    })();
-  </script>
+function start() {
+if (document.visibilityState !== 'visible') return;
+document.removeEventListener('visibilitychange', start);
+if (!enabled()) return;
+let referrer = '';
+try {
+const from = new URL(document.referrer);
+if (['http:', 'https:'].includes(from.protocol)) referrer = from.origin;
+} catch {}
+const counter = window.goatcounter = {
+endpoint: 'https://aoe234.goatcounter.com/count', no_onload: true, no_events: true
+};
+const script = document.createElement('script');
+// The reviewed copy of GoatCounter's count.js (ISC) is served from this site, not from its host.
+script.src = 'count.js';
+script.referrerPolicy = 'no-referrer';
+script.onload = () => {
+if (!counter.get_data || !enabled()) return;
+// Allow only these fields. The default payload includes screen width and query text.
+counter.get_data = ({ path, event }) => ({ p: path, e: event, r: referrer });
+counter.count({ path: '/cove/' });
+const version = get.href.match(/\/Cove-([\d.]+)-arm64\.dmg$/);
+if (!version) return;
+for (const link of [get, quick]) {
+link.addEventListener('click', () => {
+if (enabled() && link.href === get.href)
+counter.count({ path: 'download-dmg-' + version[1], event: true });
+});
+}
+};
+document.head.append(script);
+}
+document.addEventListener('visibilitychange', start);
+start();
+})();
+</script>
 </body>
 </html>

@@ -110,6 +110,9 @@ cat > "$app/Contents/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key><true/>
     <key>NSHumanReadableCopyright</key><string>AGPL-3.0-or-later</string>
     <key>NSLocalNetworkUsageDescription</key><string></string>
+    <!-- An Assistant server on the reader's own network has no certificate. -->
+    <key>NSAppTransportSecurity</key>
+    <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -142,7 +145,7 @@ cat > "$app/Contents/Info.plist" <<EOF
         </dict>
         <dict>
             <key>CFBundleTypeName</key><string>Markdown document</string>
-            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>LSItemContentTypes</key><array><string>net.daringfireball.markdown</string></array>
         </dict>
@@ -156,7 +159,10 @@ cat > "$app/Contents/Info.plist" <<EOF
             <key>UTTypeTagSpecification</key>
             <dict>
                 <key>public.filename-extension</key>
-                <array><string>md</string><string>markdown</string></array>
+                <array>
+                    <string>md</string><string>markdown</string>
+                    <string>mdown</string><string>mkd</string><string>mkdn</string>
+                </array>
             </dict>
         </dict>
     </array>
@@ -170,6 +176,12 @@ licenses="$app/Contents/Resources/licenses"
 mkdir -p "$licenses"
 cp "$root/LICENSE" "$licenses/LICENSE-COVE-AGPL-3.0.txt"
 cp "$root/docs/THIRD-PARTY.md" "$licenses/THIRD-PARTY.md"
+# The exact license texts of the fonts and icons inside the program.
+fonts="$root/crates/prev/assets/fonts"
+cp "$fonts/OFL.txt" "$licenses/OFL-RobotoFlex.txt"
+cp "$fonts/OFL-DancingScript.txt" "$fonts/LICENSE-MaterialSymbols.txt" "$licenses/"
+cp "$root/packaging/licenses/"*.txt "$licenses/"
+cp "$root/vendor/scramble-ui/vendor/iced_graphics/LICENSE" "$licenses/LICENSE-iced-MIT.txt"
 
 # Extended attributes would break the signature's seal.
 xattr -cr "$app"
