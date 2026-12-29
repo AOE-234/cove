@@ -61,13 +61,16 @@ jobs:
         with:
           shared-key: mac
 
+      # This part runs the one path the other part leaves out, and nothing else
+      # of that program, so no test runs in both.
       - name: Test the program that draws whole windows
         if: ${{ matrix.part == 'windows' }}
         env:
           RUST_TEST_THREADS: '4'
         run: |
           mkdir -p /private/tmp/cove-ci-tmp
-          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast --test ui_invariants
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast --test ui_invariants -- \
+            app::place_tests::reading_bar_tests::ui_invariants::
 
       # Leaves out only the tests the other part runs, by their full path,
       # so a new test or test program is run here without being named.
