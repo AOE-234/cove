@@ -368,7 +368,9 @@ fn closing_waits_for_what_was_chosen_and_not_for_the_menu() {
         (Some(Pick::AddPages), true),
     ] {
         let dir = test_folder();
-        let mut d = Driver::timed(15);
+        // The app's own pause before an autosave. With a very short one, a save
+        // can begin just as the window goes, and the window comes back.
+        let mut d = Driver::new();
         let (blue, path) = essay(&mut d, dir.path(), "Blue");
         saved(&mut d, blue);
         let leaf = dir.path().join("Leaf.png");
