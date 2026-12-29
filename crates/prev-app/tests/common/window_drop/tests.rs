@@ -308,7 +308,11 @@ fn tab_and_multi_tab_window_drops_join_target_windows() {
     assert!(s.driver.pdf(s.source).unwrap().is_typing());
     draw_target_row(&s);
     let on_row = s.on_target(Point::new(200.0, 70.0));
-    s.move_on(on_row);
+    s.move_to(on_row);
+    // Its time on the tab bar starts later, so that a slow frame cannot choose it.
+    let drop = s.driver.prev.window_drop.as_mut().unwrap();
+    drop.spot.as_mut().unwrap().1 += LIMIT;
+    next_drag_frame(&mut s.driver);
     assert_eq!(s.driver.prev.windows[&s.target].strip.incoming(), Some(c));
     assert!(!s.driver.prev.window_drop.as_ref().unwrap().chosen);
     s.let_go();
