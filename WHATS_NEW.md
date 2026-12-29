@@ -1,3 +1,20 @@
+## Cove 1.0.3
+
+- **PDFs open, scroll, and mark faster.** When you open a PDF without a table of contents, the first page no longer waits while Cove looks for headings, and after a very fast scroll through heavy pages, the page in front of you comes first. With the Notes sidebar open, clicking a note is faster, and drawing a stroke stays quick even with 300 notes in the document.
+- **Long Markdown notes and photo folders keep up.** In long Markdown notes, scrolling, typing in Split, and pressing Return near the top are quicker, and the first letter after a pause appears at once. In a folder of photos, Cove prepares the next photo ahead so Next shows it right away, and pressing Next or Previous twice quickly counts both.
+- **Start and saved tabs open sooner.** Previews of your recent files on the Start screen appear faster, and when you open Cove without opening a file, your tabs from last time reopen a little sooner.
+- **Find in Markdown Split keeps the page in step.** When you search a Markdown note in Split, the page beside the editor scrolls to the match and highlights the current one just as in Preview. If the match is in something the page doesn't show, such as a link's address, the page goes to that paragraph without marking a current match.
+- **Typed signatures keep the same letter height and the whole last letter.** Typed signatures are now placed with the same letter height no matter how short or long the name is, without cutting off the end of the last letter, while any size you set by hand stays. Earlier typed signatures stay as they are until you type them again, and drawn or photographed signatures are unchanged.
+- **Drop several pictures from the web at once.** Dropping more than one web picture together, including alongside files, now brings all of them in order instead of only the first. In Markup, each lands a little beside the last.
+- **Changing the bookmarks file keeps note folders and updates open PDFs.** When you choose another bookmarks file in Settings, Cove copies your bookmarks and note folders there. If a bookmarks file is already there, Cove uses its bookmarks as they are, leaves your old file untouched, and joins both sets of note folders. Open PDFs update right away, and adding, renaming, or removing a bookmark leaves the rest as they are.
+- **Very large PDF pages can be exported as pictures.** Exporting PDF pages as images now works with much larger pages.
+- **Typing in another tab is no longer left out.** If you are still typing in another tab or window of the same PDF, Print, Export, Copy Pages, and dragging the title or pages out stop and tell you to finish there first, while Combine Files brings those words along. Print also waits for an Undo or Redo pressed a moment before.
+- **Edited photos keep their captions, comments, and print size.** Saving an edited JPEG or PNG keeps those details. Separately, Remove Location is more thorough.
+- **Photos in Markup follow the text-recognition setting.** A photo in Markup is now read for text only when "Recognize text in scanned pages" is on in Settings, so Find won't match words in the photo while it is off, though Find outside Markup still reads it. Separately, if you add a mark to a photo while Share is preparing a copy, that mark is included too.
+- **One damaged entry no longer hides your lists.** A damaged entry no longer makes your list of bookmarks, note folders, or signatures look empty.
+- **Close Other Tabs asks about one tab at a time.** When several other tabs need an answer before closing, Cove asks about them one by one.
+- **HTML in Markdown handles < and > inside quotes.** HTML in a Markdown note with `<` or `>` inside quotes now shows right.
+
 ## Cove 1.0.2
 
 - **Undo and Redo wait while pages change.** If you press Undo or Redo while pages are being added, deleted, moved, or turned, Cove remembers one press and carries it out as soon as the pages are ready instead of ignoring it.

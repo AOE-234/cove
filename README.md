@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.2-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
-  <sub>v1.0.2 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
+  <strong><a href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.3-arm64.dmg">Download Cove for Mac (.dmg)</a></strong><br />
+  <sub>v1.0.3 · Apple Silicon (M1 or newer) · macOS 26+</sub><br />
   <sub>GitHub builds current releases automatically from the public code in this project.</sub>
 </p>
 
@@ -33,7 +33,7 @@
 
 Cove doesn’t yet have the Developer ID that comes with Apple’s $99 annual membership, so your Mac asks you to [approve it once](https://support.apple.com/en-us/102445).
 
-1. Open the downloaded **Cove-1.0.2-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
+1. Open the downloaded **Cove-1.0.3-arm64.dmg** file, drag **Cove.app** into **Applications**, and open it. Click **Done** on the warning.
 2. Open **System Settings → Privacy & Security**, scroll to **Security**, and click **Open Anyway** beside Cove.
 3. Click **Open** and enter your Mac login password if asked. After that, your Mac remembers Cove.
 
@@ -69,18 +69,18 @@ Your documents stay on your Mac as you read and edit. Cove has no accounts, no t
 <details>
 <summary>Check the download in Terminal (optional)</summary>
 
-Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.2-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
+Save the [SHA-256 checksum file](https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.3-arm64.dmg.sha256) in the same folder as the disk image (usually Downloads), open Terminal, and move to that folder (for example, `cd ~/Downloads`).
 
 1. Check that the file matches the published checksum using the tool built into macOS:
 
    ```bash
-   shasum -a 256 -c Cove-1.0.2-arm64.dmg.sha256
+   shasum -a 256 -c Cove-1.0.3-arm64.dmg.sha256
    ```
 
 2. Optional: if you have the [GitHub CLI](https://cli.github.com/) installed and signed in (`gh auth login`), check the [signed GitHub build record](https://cli.github.com/manual/gh_attestation_verify):
 
    ```bash
-   gh attestation verify Cove-1.0.2-arm64.dmg -R AOE-234/cove
+   gh attestation verify Cove-1.0.3-arm64.dmg -R AOE-234/cove
    ```
 
 Starting with `v0.12.1`, each release includes a signed build record from GitHub Actions and a checksum. The earlier `v0.11.0` download was built locally and does not exactly match its public tag.
@@ -117,20 +117,30 @@ Starting with `v0.12.1`, each release includes a signed build record from GitHub
 
 ---
 
-## What's new in 1.0.2
+## What's new in 1.0.3
 
-If you have 1.0.1 (or 0.14.24–1.0.0), Cove downloads this update for you automatically. If you're on an older version, download 1.0.2 and drag it into **Applications** to replace your copy. macOS may ask once more for permission to access your folders.
+If you have 1.0.2 (or 0.14.24–1.0.1), Cove downloads this update for you automatically. If you're on an older version, download 1.0.3 and drag it into **Applications** to replace your copy. macOS may ask once more for permission to access your folders.
 
-- **Undo and Redo wait while pages change.** If you press Undo or Redo while pages are being added, deleted, moved, or turned, Cove remembers one press and carries it out as soon as the pages are ready instead of ignoring it.
-- **Cove quits right after you close a window.** Quitting, logging out, or shutting down your Mac right after closing a window now quits the app instead of rarely reopening that window and staying open. Nothing was lost.
-- **Photos stay in view when you open Markup.** While Markup gets ready on a photo, the photo stays on screen instead of disappearing for a moment on a slow Mac.
-- **Photos in PDFs open a little sooner.** PDF pages with photos, such as phone photos of student work, show up a little sooner.
+- **PDFs open, scroll, and mark faster.** When you open a PDF without a table of contents, the first page no longer waits while Cove looks for headings, and after a very fast scroll through heavy pages, the page in front of you comes first. With the Notes sidebar open, clicking a note is faster, and drawing a stroke stays quick even with 300 notes in the document.
+- **Long Markdown notes and photo folders keep up.** In long Markdown notes, scrolling, typing in Split, and pressing Return near the top are quicker, and the first letter after a pause appears at once. In a folder of photos, Cove prepares the next photo ahead so Next shows it right away, and pressing Next or Previous twice quickly counts both.
+- **Start and saved tabs open sooner.** Previews of your recent files on the Start screen appear faster, and when you open Cove without opening a file, your tabs from last time reopen a little sooner.
+- **Find in Markdown Split keeps the page in step.** When you search a Markdown note in Split, the page beside the editor scrolls to the match and highlights the current one just as in Preview. If the match is in something the page doesn't show, such as a link's address, the page goes to that paragraph without marking a current match.
+- **Typed signatures keep the same letter height and the whole last letter.** Typed signatures are now placed with the same letter height no matter how short or long the name is, without cutting off the end of the last letter, while any size you set by hand stays. Earlier typed signatures stay as they are until you type them again, and drawn or photographed signatures are unchanged.
+- **Drop several pictures from the web at once.** Dropping more than one web picture together, including alongside files, now brings all of them in order instead of only the first. In Markup, each lands a little beside the last.
+- **Changing the bookmarks file keeps note folders and updates open PDFs.** When you choose another bookmarks file in Settings, Cove copies your bookmarks and note folders there. If a bookmarks file is already there, Cove uses its bookmarks as they are, leaves your old file untouched, and joins both sets of note folders. Open PDFs update right away, and adding, renaming, or removing a bookmark leaves the rest as they are.
+- **Very large PDF pages can be exported as pictures.** Exporting PDF pages as images now works with much larger pages.
+- **Typing in another tab is no longer left out.** If you are still typing in another tab or window of the same PDF, Print, Export, Copy Pages, and dragging the title or pages out stop and tell you to finish there first, while Combine Files brings those words along. Print also waits for an Undo or Redo pressed a moment before.
+- **Edited photos keep their captions, comments, and print size.** Saving an edited JPEG or PNG keeps those details. Separately, Remove Location is more thorough.
+- **Photos in Markup follow the text-recognition setting.** A photo in Markup is now read for text only when "Recognize text in scanned pages" is on in Settings, so Find won't match words in the photo while it is off, though Find outside Markup still reads it. Separately, if you add a mark to a photo while Share is preparing a copy, that mark is included too.
+- **One damaged entry no longer hides your lists.** A damaged entry no longer makes your list of bookmarks, note folders, or signatures look empty.
+- **Close Other Tabs asks about one tab at a time.** When several other tabs need an answer before closing, Cove asks about them one by one.
+- **HTML in Markdown handles < and > inside quotes.** HTML in a Markdown note with `<` or `>` inside quotes now shows right.
 
 **What you should do if you used Cove 1.0.0 (or earlier):**
-- **Password-protected PDFs exported in Cove:** Export them again from the original with a password in Cove 1.0.2 and replace the old files (re-saving does not help, and sent copies stay weak, though passwords were never given away). Files locked by other apps are not affected.
+- **Password-protected PDFs exported in Cove:** Export them again from the original with a password in Cove 1.0.3 and replace the old files (re-saving does not help, and sent copies stay weak, though passwords were never given away). Files locked by other apps are not affected.
 - **Redacted PDFs you shared or kept:** Redact them again from the original and replace or re-share the old copies, because earlier versions could leave markup, form answers, screen-reader text, off-screen pages, letters beside a mark, or words in background patterns, see-through masks, or text shown only as blank space.
 - **Any chosen pages taken from a private PDF:** If you exported, dragged, copied, or moved one or more pages from a PDF with private pages, make the copy again from the original and replace or re-share it; earlier versions could carry unseen images from other pages (exporting pages as pictures was not affected).
-- **PDFs where you deleted private pages:** Delete those pages again from the original and replace or re-share the copy, because in some PDFs pictures from deleted pages could remain in the file (opening and saving in 1.0.2 does not clean an old copy).
+- **PDFs where you deleted private pages:** Delete those pages again from the original and replace or re-share the copy, because in some PDFs pictures from deleted pages could remain in the file (opening and saving in 1.0.3 does not clean an old copy).
 - **Clean copies you shared or kept:** Make them again from the original, because earlier versions could still hold words from a removed note where nobody sees them.
 - **Flattened copies:** Compare earlier copies with the original and export again if any picture, word, or answer is missing or wrong, or if hidden notes appeared.
 - **Forms filled in or graded side by side in Split View:** Check those fields for missing or wrong entries.
@@ -161,7 +171,7 @@ The [changelog](CHANGELOG.md) lists everything else.
 
 ## Changelog
 
-See [`CHANGELOG.md`](CHANGELOG.md) for the full 1.0.2 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
+See [`CHANGELOG.md`](CHANGELOG.md) for the full 1.0.3 release notes, or browse [GitHub Releases](https://github.com/AOE-234/cove/releases) for earlier versions.
 
 ---
 
