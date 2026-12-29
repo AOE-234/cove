@@ -174,14 +174,6 @@ typedef struct
 		fz_rect rect;
 	} stack[STACK_SIZE];
 	int tiled;
-
-	/* Cove: what `fz_cove_ready_colors` was asked for. */
-	fz_default_colorspaces *default_cs;
-	struct {
-		fz_colorspace *cs; /* only to compare */
-		int how;
-	} readied[8];
-	int readied_count;
 } fz_list_device;
 
 enum { ISOLATED = 1, KNOCKOUT = 2 };
@@ -771,33 +763,11 @@ fz_unpack_color_params(fz_color_params *color_params, int flags)
 	color_params->opm = (flags >> OPM) & 1;
 }
 
-/* Cove: while a page is read there is time to get its colors ready. */
-static void
-ready_colors(fz_context *ctx, fz_device *dev, fz_colorspace *cs, fz_color_params params, int pictures)
-{
-	fz_list_device *writer = (fz_list_device *)dev;
-	int how = params.ri * 4 + !!params.bp * 2 + pictures;
-	int i;
-
-	if (!ctx->cove_only_drawing || !cs || writer->readied_count == (int)nelem(writer->readied))
-		return;
-	if (cs == fz_device_cmyk(ctx) && writer->default_cs)
-		cs = fz_default_cmyk(ctx, writer->default_cs);
-	for (i = 0; i < writer->readied_count; i++)
-		if (writer->readied[i].cs == cs && writer->readied[i].how == how)
-			return;
-	writer->readied[i].cs = cs;
-	writer->readied[i].how = how;
-	writer->readied_count++;
-	fz_cove_ready_colors(ctx, cs, params, pictures);
-}
-
 static void
 fz_list_fill_path(fz_context *ctx, fz_device *dev, const fz_path *path, int even_odd, fz_matrix ctm,
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_rect rect = fz_bound_path(ctx, path, NULL, ctm);
-	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_append_display_node(
 		ctx,
 		dev,
@@ -819,7 +789,6 @@ fz_list_stroke_path(fz_context *ctx, fz_device *dev, const fz_path *path, const 
 	fz_matrix ctm, fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_rect rect = fz_bound_path(ctx, path, stroke, ctm);
-	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_append_display_node(
 		ctx,
 		dev,
@@ -883,7 +852,6 @@ fz_list_fill_text(fz_context *ctx, fz_device *dev, const fz_text *text, fz_matri
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_text *cloned_text = fz_keep_text(ctx, text);
-	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_try(ctx)
 	{
 		fz_rect rect = fz_bound_text(ctx, text, NULL, ctm);
@@ -914,7 +882,6 @@ fz_list_stroke_text(fz_context *ctx, fz_device *dev, const fz_text *text, const 
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_text *cloned_text = fz_keep_text(ctx, text);
-	ready_colors(ctx, dev, colorspace, color_params, 0);
 	fz_try(ctx)
 	{
 		fz_rect rect = fz_bound_text(ctx, text, stroke, ctm);
@@ -1081,7 +1048,6 @@ static void
 fz_list_fill_image(fz_context *ctx, fz_device *dev, fz_image *image, fz_matrix ctm, float alpha, fz_color_params color_params)
 {
 	fz_image *image2 = fz_keep_image(ctx, image);
-	ready_colors(ctx, dev, image->colorspace, color_params, 1);
 	fz_try(ctx)
 	{
 		fz_rect rect = fz_transform_rect(fz_unit_rect, ctm);
@@ -1112,7 +1078,6 @@ fz_list_fill_image_mask(fz_context *ctx, fz_device *dev, fz_image *image, fz_mat
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
 	fz_image *image2 = fz_keep_image(ctx, image);
-	ready_colors(ctx, dev, colorspace, color_params, 0);
 
 	fz_try(ctx)
 	{
@@ -1358,8 +1323,6 @@ fz_list_set_default_colorspaces(fz_context *ctx, fz_device *dev, fz_default_colo
 {
 	fz_default_colorspaces *default_cs2 = fz_keep_default_colorspaces(ctx, default_cs);
 
-	fz_drop_default_colorspaces(ctx, ((fz_list_device *)dev)->default_cs);
-	((fz_list_device *)dev)->default_cs = fz_keep_default_colorspaces(ctx, default_cs);
 	fz_try(ctx)
 	{
 		fz_append_display_node(
@@ -1526,7 +1489,6 @@ fz_list_drop_device(fz_context *ctx, fz_device *dev)
 	fz_drop_stroke_state(ctx, writer->stroke);
 	fz_drop_path(ctx, writer->path);
 	fz_drop_display_list(ctx, writer->list);
-	fz_drop_default_colorspaces(ctx, writer->default_cs);
 }
 
 fz_device *
@@ -1736,11 +1698,6 @@ fz_rect
 fz_bound_display_list(fz_context *ctx, fz_display_list *list)
 {
 	return list->mediabox;
-}
-
-size_t fz_cove_list_size(const fz_display_list *list)
-{
-	return list->len * sizeof *list->list;
 }
 
 int fz_display_list_is_empty(fz_context *ctx, const fz_display_list *list)

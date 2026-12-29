@@ -49,8 +49,6 @@ enum
 	Structure is public to allow derived classes. Do not
 	access the members directly.
 */
-typedef struct fz_shade_program fz_shade_program;
-
 typedef struct
 {
 	fz_storable storable;
@@ -102,10 +100,6 @@ typedef struct
 	} u;
 
 	fz_compressed_buffer *buffer;
-
-	/* Cove: a function not sampled yet, see pdf-cove.h. */
-	fz_shade_program *program;
-	void (*drop_program)(fz_context *ctx, fz_shade_program *program);
 } fz_shade;
 
 /**

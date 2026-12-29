@@ -298,16 +298,6 @@ fz_open_buffer(fz_context *ctx, fz_buffer *buf)
 	return stm;
 }
 
-const unsigned char *
-fz_cove_static_data(fz_context *ctx, fz_stream *stm, size_t *len)
-{
-	fz_buffer *buf = stm->state;
-	if (stm->next != next_buffer || !buf || !buf->shared)
-		return NULL;
-	*len = buf->len;
-	return buf->data;
-}
-
 fz_stream *
 fz_open_memory(fz_context *ctx, const unsigned char *data, size_t len)
 {

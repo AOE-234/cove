@@ -515,32 +515,8 @@ jpx_threads(size_t size)
 	return (int)fz_minz(size / JPX_BYTES_PER_THREAD, cores);
 }
 
-/* Cove: a JPEG 2000 picture holds itself at half the size, a quarter and so on.
- * Says how many halvings, up to `wanted`, to leave to the decoder. */
-static int
-jpx_reduction(opj_codec_t *codec, const opj_image_t *jpx, int wanted)
-{
-	opj_codestream_info_v2_t *info = NULL;
-	int k;
-
-	/* Halving a picture that starts elsewhere would move it. */
-	if (wanted <= 0 || jpx->x0 != 0 || jpx->y0 != 0)
-		return 0;
-	info = opj_get_cstr_info(codec);
-	if (!info)
-		return 0;
-	if (!info->m_default_tile_info.tccp_info)
-		wanted = 0;
-	for (k = 0; wanted && k < (int)info->nbcomps; k++)
-		wanted = fz_mini(wanted, (int)info->m_default_tile_info.tccp_info[k].numresolutions - 1);
-	opj_destroy_cstr_info(&info);
-	return wanted > 0 && opj_set_decoded_resolution_factor(codec, wanted) ? wanted : 0;
-}
-
-/* `halvings` says how many times the picture may be halved, and then how many
- * times it was. */
 static fz_pixmap *
-jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_t size, size_t stored, fz_colorspace *defcs, int onlymeta, int *halvings)
+jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_t size, size_t stored, fz_colorspace *defcs, int onlymeta)
 {
 	fz_pixmap *img = NULL;
 	opj_dparameters_t params;
@@ -601,8 +577,6 @@ jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_
 		opj_destroy_codec(codec);
 		fz_throw(ctx, FZ_ERROR_LIBRARY, "Failed to read JPX header");
 	}
-
-	*halvings = onlymeta || fz_colorspace_is_indexed(ctx, defcs) ? 0 : jpx_reduction(codec, jpx, *halvings);
 
 	if (!onlymeta)
 	{
@@ -756,9 +730,6 @@ jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_
 		return NULL;
 	}
 
-	w = (w + (1 << *halvings) - 1) >> *halvings;
-	h = (h + (1 << *halvings) - 1) >> *halvings;
-
 	fz_try(ctx)
 	{
 		a = !!a; /* ignore any superfluous alpha channels */
@@ -787,8 +758,8 @@ jpx_read_image(fz_context *ctx, fz_jpxd *state, const unsigned char *data, size_
 	return img;
 }
 
-static fz_pixmap *
-load_jpx(fz_context *ctx, const unsigned char *data, size_t size, size_t stored, fz_colorspace *defcs, int *halvings)
+fz_pixmap *
+fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, size_t stored, fz_colorspace *defcs)
 {
 	fz_jpxd state = { 0 };
 	fz_pixmap *pix = NULL;
@@ -796,7 +767,7 @@ load_jpx(fz_context *ctx, const unsigned char *data, size_t size, size_t stored,
 	fz_try(ctx)
 	{
 		fz_opj_lock(ctx);
-		pix = jpx_read_image(ctx, &state, data, size, stored, defcs, 0, halvings);
+		pix = jpx_read_image(ctx, &state, data, size, stored, defcs, 0);
 	}
 	fz_always(ctx)
 		fz_opj_unlock(ctx);
@@ -806,41 +777,15 @@ load_jpx(fz_context *ctx, const unsigned char *data, size_t size, size_t stored,
 	return pix;
 }
 
-fz_pixmap *
-fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, size_t stored, fz_colorspace *defcs, int *l2factor)
-{
-	int halvings = l2factor ? *l2factor : 0;
-	fz_pixmap *pix = NULL;
-
-	fz_try(ctx)
-		pix = load_jpx(ctx, data, size, stored, defcs, &halvings);
-	fz_catch(ctx)
-	{
-		/* A part of the picture may have fewer sizes than its header says. */
-		if (halvings == 0 || fz_caught(ctx) == FZ_ERROR_SYSTEM || fz_caught(ctx) == FZ_ERROR_LIMIT)
-			fz_rethrow(ctx);
-		fz_ignore_error(ctx);
-	}
-	if (!pix)
-	{
-		halvings = 0;
-		pix = load_jpx(ctx, data, size, stored, defcs, &halvings);
-	}
-	if (l2factor)
-		*l2factor -= halvings;
-	return pix;
-}
-
 void
 fz_load_jpx_info(fz_context *ctx, const unsigned char *data, size_t size, int *wp, int *hp, int *xresp, int *yresp, fz_colorspace **cspacep, fz_colorspace *defcs)
 {
 	fz_jpxd state = { 0 };
-	int halvings = 0;
 
 	fz_try(ctx)
 	{
 		fz_opj_lock(ctx);
-		jpx_read_image(ctx, &state, data, size, 0, defcs, 1, &halvings);
+		jpx_read_image(ctx, &state, data, size, 0, defcs, 1);
 	}
 	fz_always(ctx)
 		fz_opj_unlock(ctx);
@@ -857,7 +802,7 @@ fz_load_jpx_info(fz_context *ctx, const unsigned char *data, size_t size, int *w
 #else /* FZ_ENABLE_JPX */
 
 fz_pixmap *
-fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, size_t stored, fz_colorspace *defcs, int *l2factor)
+fz_load_jpx(fz_context *ctx, const unsigned char *data, size_t size, size_t stored, fz_colorspace *defcs)
 {
 	fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "JPX support disabled");
 }

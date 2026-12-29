@@ -99,8 +99,6 @@ typedef struct
 	int is_embedded;
 	int t3loading;
 
-	/* Cove: loaded while only drawing, and so without what text needs. */
-	int only_drawing;
 	/* Cove: the letters of a Type 3 font that no page has shown yet. */
 	pdf_obj **t3_unread;
 } pdf_font_desc;

@@ -506,8 +506,11 @@ impl Hands {
                 let redo = matches!(step, Step::Redo);
                 let key = if redo { Action::Redo } else { Action::Undo };
                 let doc = self.paper().doc;
-                self.press(doc, key);
-                self.paper().step_back(redo);
+                // Every second time twice, before the first is done.
+                for _ in 0..=number % 2 {
+                    self.press(doc, key);
+                    self.paper().step_back(redo);
+                }
             }
             Step::Save => {
                 let doc = self.paper().doc;

@@ -902,10 +902,7 @@ compressed_image_get_pixmap(fz_context *ctx, fz_image *image_, fz_irect *subarea
 		tile = fz_load_jxr(ctx, image->buffer->buffer->data, image->buffer->buffer->len);
 		break;
 	case FZ_IMAGE_JPX:
-		/* Cove: for one drawing, the decoder makes the picture smaller itself. That
-		 * is not quite the average that fz_subsample_pixmap makes. */
-		tile = fz_load_jpx(ctx, image->buffer->buffer->data, image->buffer->buffer->len, image->buffer->params.stored, image->super.colorspace,
-			ctx->cove_share_images && !image->super.use_colorkey ? l2factor : NULL);
+		tile = fz_load_jpx(ctx, image->buffer->buffer->data, image->buffer->buffer->len, image->buffer->params.stored, image->super.colorspace);
 		if (image->super.use_decode &&
 			!fz_colorspace_is_indexed(ctx, image->super.colorspace) &&
 			!fz_colorspace_is_lab(ctx, image->super.colorspace)
@@ -1024,14 +1021,9 @@ fz_find_image_tile(fz_context *ctx, fz_image *image, fz_image_key *key, fz_matri
 		}
 		key->l2factor--;
 	}
-	/* Cove: whether a finer one is there depends on which strip came first, and
-	 * it gives other pixels. */
-	while (key->l2factor >= 0 && !ctx->cove_share_images);
+	while (key->l2factor >= 0);
 	return NULL;
 }
-
-/* Cove: the largest picture that the strips of a page share, as decoded. */
-#define SHARED_BYTES (128 << 20)
 
 /* Decode the part of the image in key->rect, and keep it in the store. */
 static fz_pixmap *
@@ -1040,13 +1032,12 @@ decode_image_tile(fz_context *ctx, fz_image *image, fz_image_key *key, fz_matrix
 	fz_pixmap *tile;
 	int l2factor_remaining;
 	fz_image_key *keyp = NULL;
-	/* Cove: every strip or tile of a page asks for its picture. One that is too large
-	 * is so each time, so that is only found out once. A JPEG 2000 picture is always
-	 * decoded whole, whatever part of it is asked for. Strips decode some pictures
-	 * smaller than the window does, so each has its own bits. */
+	/* Cove: every tile of a page asks for its picture. One that is too large is so
+	 * each time, so that is only found out once. A JPEG 2000 picture is always
+	 * decoded whole, whatever part of it is asked for. */
 	int whole = fz_compressed_image_type(ctx, image) == FZ_IMAGE_JPX ||
 		(key->rect.x0 == 0 && key->rect.y0 == 0 && key->rect.x1 == image->w && key->rect.y1 == image->h);
-	uint16_t size = whole ? 1 << (l2factor + (ctx->cove_share_images ? 8 : 0)) : 0;
+	uint16_t size = whole ? 1 << l2factor : 0;
 
 	if (__atomic_load_n(&image->cove_refused, __ATOMIC_RELAXED) & size)
 		fz_throw(ctx, FZ_ERROR_LIMIT, "image is too large");
@@ -1183,13 +1174,11 @@ fz_get_pixmap_from_image(fz_context *ctx, fz_image *image, const fz_irect *subar
 	 * rows from the beginning for each crop. Share a bounded RGB or gray
 	 * picture in the existing store. Keep huge images region-based, unless
 	 * their decoder returns the whole picture anyway. */
-	if ((ctx->cove_display || ctx->cove_share_images) && subarea)
+	if (ctx->cove_display && subarea)
 	{
 		fz_compressed_buffer *buf = fz_compressed_image_buffer(ctx, image);
-		int64_t pixels = (int64_t)image->w * image->h;
 		if (buf && (buf->params.type == FZ_IMAGE_JPX ||
-			(image->n <= 3 && pixels <= 10000000) ||
-			(ctx->cove_share_images && (pixels * image->n) >> (2 * l2factor) <= SHARED_BYTES)))
+			(image->n <= 3 && (int64_t)image->w * image->h <= 10000000)))
 		{
 			subarea = NULL;
 			/* A picture with a matte decodes its mask as well. */

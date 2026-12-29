@@ -293,9 +293,10 @@ before these patches.
 ### libjpeg-turbo for JPEG pictures (26 Dec 2026)
 
 `thirdparty/libjpeg-turbo` replaces the IJG library and the changes Cove had
-made to it. It holds the parts Cove needs of libjpeg-turbo 3.2.0, with one
-change of ours, in `src/jdhuff.c` (its quick way also works with restart
-markers), from https://github.com/libjpeg-turbo/libjpeg-turbo/releases (the archive's
+made to it. It holds the parts Cove needs of libjpeg-turbo 3.2.0. Two of its
+files are changed: `src/jdhuff.c` (its quick way also works with restart markers,
+and a second way to read large pictures is added at its end) and `src/jpegint.h`
+(the declaration of that second way). From https://github.com/libjpeg-turbo/libjpeg-turbo/releases (the archive's
 SHA-256 is `6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e`):
 no tools, tests, TurboJPEG interface or code for other processors.
 `scripts/libjpeg-turbo` holds the four headers its own build would write.
@@ -771,28 +772,25 @@ one, draw the same pages with a build from before it and compare every byte.
 - `mupdf/src/system_font.rs` in the Rust wrapper opens the fonts PDFs name most
   by their path in macOS, and asks the system for any other.
 
-### A page in strips in mupdf-sys (26 Dec 2026)
+### A page in tiles in mupdf-sys (26 Dec 2026)
 
-`crates/prev-pdf/src/banded.rs` draws a page in strips on several threads. The
-strips together must have exactly the bytes of the page in one piece, which is
-only so while nothing depends on where a strip begins or which one came first:
+The tiles of a page together must have exactly the bytes of the page in one
+piece, which is only so while nothing depends on where a tile begins or which
+one came first:
 
 - Edges, dashes, gradients and turned pictures are placed by the page
   (`draw-edge.c`, `draw-path.c`, `draw-mesh.c`, `draw-affine.c`, `shade.c`).
-  A clip that a strip cuts down to two edges is not taken for a rectangle.
+  A clip that a tile cuts down to two edges is not taken for a rectangle.
 - `path.c` counts sharp corners and square ends in a stroke's bounds, so a list
   no longer skips lines whose tips show.
-- `cove_share_images` in the context makes strips share one decoded picture and
-  use a smaller copy only at its own size. `fz_convert_pixmap_rows` converts
-  just the rows a strip shows.
+- `fz_convert_pixmap_rows` converts just the rows of a picture that a tile shows.
 
-These changed some edges slightly, in the window's tiles too, and drew some
-corners and dashes that were missing before. The window still draws tiles.
-`pdf_find_and_render/strips.rs` in `prev-pdf` checks all of it.
+These changed some edges slightly and drew some corners and dashes that were
+missing before. `pdf_find_and_render/tiles.rs` in `prev-pdf` checks all of it.
 
 ### Extreme pages in mupdf-sys (26 Dec 2026)
 
-`pdf_find_and_render/patterns.rs` and `strips.rs` in `prev-pdf` check these. All
+`pdf_find_and_render/patterns.rs` and `tiles.rs` in `prev-pdf` check these. All
 of them change what is drawn, and only for such pages:
 
 - `draw-path.c` draws dashes far smaller than a pixel as one paler line.
@@ -814,85 +812,13 @@ of them change what is drawn, and only for such pages:
 - `pdf-lex.c` reads a number with ten or more digits before the point as it is
   written, up to 3.4e38. Only its last 32 bits were used, as in Acrobat.
 
-### Pages measured to the pixel in mupdf-sys (26 Dec 2026)
-
-While `ctx->cove_target` is set, MuPDF records a page for one size only and may
-hand marks to the kernels in `crates/cove-pdf-kernels`, which return finished
-pixels (`include/mupdf/fitz/cove.h` is the contract). A kernel that cannot be
-exact returns 0 and MuPDF draws the mark itself. The window never sets it, so
-nothing in this section changes what the window draws, except the last item.
-
-- `pdf-cove.c` has the hooks: function shadings, crowded fills, large pictures,
-  meshes, deeply nested forms and patterns, and lines with invisible dashes that
-  wait for each other (`pending` in `device.c`, before any other mark is drawn).
-  `pdf-shade.c` does not sample the function of a shading a kernel will take.
-- An image with `cove_exact` holds one sample for each pixel and is copied, not
-  scaled or fitted to the grid.
-- `pdf-cove-content.c` reads page contents of 2 MB or more, compressed, on all
-  threads, also with an ASCII filter around Flate. Other filters are undone
-  first, as long as that takes no more than 512 MB. What is simple (paths, plain
-  text, colors, chains of clips) is drawn there; `pdf-interpret.c` gets the
-  rest, and operators that lead to the same state. Lines keep their true width.
-  MuPDF makes those under 0.2 pixels wider. If the kernel stops halfway,
-  `wrapper/page.c` records the page again from the start, and MuPDF reads all
-  contents (`fz_cove_target.contents`). A file that had to be mended is left to
-  MuPDF, here and for every other stream the kernels read in place.
-- `pdf-cove-page.c` finds a page far down a page tree in object streams, with
-  the boxes and resources it inherits, without loading the nodes on the way. It
-  only runs once `fz_cove_large_files` is set, for a file nobody changed, and
-  gives up on anything unusual. `pdf-page.c` stops earlier when it maps a deep
-  tree. A cross-reference stream with 100,000 entries or more is read and checked
-  on all threads too, from `pdf-xref.c`.
-- `pdf-cove-scene.c` keeps a display list for self-contained Form XObjects
-  made only of paths with explicit RGB fills. The document store owns it.
-  MuPDF still applies the caller's placement and clip on each use. Forms
-  that inherit color, use resources or blend go through the existing reader.
-- After the last 32 KiB no longer depend on an earlier part of a compressed
-  stream, the kernels finish the current block and give the next ones to
-  macOS zlib with that dictionary. Z_BLOCK preserves the exact bit where
-  neighboring pieces must meet. The image reader reuses the decoded bytes.
-  The method of starting in the middle of a compressed stream, and filling in later
-  what an earlier part has to give, is that of rapidgzip. The code is our own.
-- A path of millions of thin lines is measured on the graphics processor
-  (`cove_metal_cover_path`), in 16 by 8 pixel tiles, from 16 rows of
-  224 points in each pixel. The exact
-  area beside every side is summed in fixed units of 2^-20 square pixels
-  so the order of the edges cannot affect the result. This shows what the
-  points missed (`settle` in `coverage.rs`). If it can't, the threads do it.
-- `wrapper/metal/cove_metal_ps4_ranges.c` proves for long tables of rounds that
-  small exact floats or 16-bit integers will do. A pixel that begins outside the
-  proven ranges makes the whole shading run again in 32-bit integers.
-- `wrapper/metal/cove_metal_ps4_compiler.c` leaves a function it can't
-  handle to the threads, or to MuPDF.
-- `wrapper/metal/build-kernels.sh` makes `cove_kernels_metallib.h` from
-  `cove_metal_kernels.metal`. `lattice_top` there finds the last triangle of a
-  large lattice mesh over each pixel; `mesh.rs` colors them. A mesh drawn again
-  in the same place is kept (`fz_cove_target.mesh`).
-- `pdf-cove-exact.c` goes over a page's list once more if a kernel drew any of
-  it. Its text, shapes, lines, gradients and turned small pictures then become
-  finished pixels too, as long as they are few (`MARK`, eight pages of pixels).
-  Clips and opaque shapes wait for each other there, and for the finished
-  picture or gradient on top of them. `pile` in
-  `crates/cove-pdf-kernels/src/vector/pile.rs` measures them together, so that
-  nothing from below shows where two of them meet. A clip that cuts nothing off
-  is left out, except inside a tile or soft mask.
-- There is no target inside the cell of a pattern (`pdf-op-run.c`) and the glyph
-  of a Type 3 font (`font.c`): they are recorded once and shown in many places.
-- `pdf-object.c` keeps real numbers as doubles, with all the digits in the file
-  (`pdf_to_double`). `pdf_to_real` still gives the same float to the last bit.
-  Function shadings use them for their matrix, and `wrapper/page.c` for the scale
-  of the page.
-- The graphics processor draws function shadings with 32-bit floats. Pixels that
-  stand out from those beside them are calculated again with doubles
-  (`shade` in `crates/prev-pdf/src/kernels/colors.rs`).
-- `draw-device.c` rounds flat colors to the nearest level. They were rounded
-  down, so that 0.98 came out as 249, not 250. This changes the window too.
-
 ### Everyday pages in mupdf-sys (26 Dec 2026)
 
-Threads that draw strips of one page used to wait for each other. All of this
-gives the same bytes as before.
+Threads that draw tiles of one page used to wait for each other. All of this
+gives the same bytes as before, except the first item.
 
+- `draw-device.c` rounds flat colors to the nearest level. They were rounded
+  down, so that 0.98 came out as 249, not 250.
 - `font.c` draws letters without the FreeType lock. It keeps each letter's
   outline with its font, up to 2 MB each, at the one size that FreeType loads all
   of them at. Turning, moving, outlining and filling it are done by the same
@@ -906,23 +832,15 @@ gives the same bytes as before.
   changing the number of keys, and `fz_remove_item` takes the size of what it
   removes off the total. A glyph box is published only once it is complete.
   `draw-device.c` remembers the last colors it converted and passes over letters
-  above, below or beside the strip, by the boxes measured when the page was
+  above, below or beside the tile, by the boxes measured when the page was
   recorded. Each lock in `wrapper/context.c` has its own cache line.
-- `load-jpx.c` lets OpenJPEG decode a picture at half its size, a quarter and so
-  on when a page drawn in strips shows it that small (`cove_share_images`). This
-  one does change the pixels a little; the result is as close to other readers as
-  before. The window's tiles, indexed colors and pictures with a color key still
-  decode everything. `dwt.c` and `tcd.c` of OpenJPEG do four or eight values at
-  once with the same results.
-- `cove_only_drawing` in the context is set while a page is recorded for one
-  drawing. `pdf-op-run.c` then leaves out tags, alternative text, languages and
-  the meaning of letters, and `pdf-font.c` and `pdf-type3.c` do not read
-  ToUnicode, except for a font that stands in for another. `pdf_load_font` loads
-  such a font again when somebody wants the text. The window never sets it.
+- `dwt.c` and `tcd.c` of OpenJPEG do four or eight values at once with the same
+  results.
 - `pdf-type3.c` reads a letter of a Type 3 font when a page first shows it, if the
   font says how large its letters are. `pdf-page.c` and `pdf-link.c` find out
   where links go, and whether a page overprints, when somebody asks.
-  `pdf-layer.c` makes the menu of layers then too. These also hold for the window.
+  `pdf-layer.c` makes the menu of layers then too. `pdf-page.c` stops early when it
+  maps a page tree that is very deep, and finds its pages by their counts.
 - `pdf-xref.c` starts looking for an object in the section where it was last
   found, and returns one that is in memory without setting up an error frame. The
   index now notes deleted objects too, so that they stay deleted.
@@ -935,22 +853,11 @@ gives the same bytes as before.
 - `thread.c` of OpenJPEG collects its jobs and shares them out over the threads
   that macOS keeps ready. It used to start threads for each picture and wake one
   for each job. `load-jpx.c` also copies CMYK without a function for each pixel.
-
-- `pdf-cove-fonts.c` unpacks the font files of a page on other cores while the
-  page is read (`pdf-run.c`), and the same file only once. Only for a page that is
-  just drawn, from a file that stays in memory; anything odd is left to
-  `pdf_load_stream`.
 - `mupdf/src/system_font.rs` reads the Mac's own font files where they are instead
   of copying them, and knows where the East Asian ones are. If one has another
   name than expected, macOS is asked as before.
-- `banded::warm_up` starts MuPDF and macOS's fonts before a document is opened, as
-  `prepare_gpu` did for the graphics processor.
-- `list-device.c` starts to work out the conversion of a color when a page that is
-  just drawn first uses it (`fz_cove_ready_colors` in `colorspace.c`), on other
-  cores. The recorder waits for these jobs even on error. Page drawing also
-  waits for the calculator compiler and all workers drawing strips.
 - `draw-scale-simple.c`, `draw-device.c`: a picture that is tilted on the page is
-  scaled down only for the rows that a strip shows. Every strip scaled all of it.
+  scaled down only for the rows that a tile shows. Every tile scaled all of it.
 - `image.c`, `draw-unpack.c`: a picture that was mixed with a background color
   beforehand (Matte) is left alone where its mask is opaque, eight pixels at a
   time, and gets its place for transparency sixteen pixels at a time.
@@ -985,7 +892,7 @@ readers.
 - `draw-device.c` draws a line of width 0 one pixel wide, which ISO 32000 calls
   the thinnest line of the device (perf_paths_hairlines). It was a fifth of a
   pixel, and faint. Other thin lines are as before. `path.c` leaves room for
-  that pixel and the sharp corners it makes, or a strip lost their tips.
+  that pixel and the sharp corners it makes, or a tile lost their tips.
 
 ### Reading a document does not change it (28 Dec 2026)
 
@@ -1168,3 +1075,21 @@ None of this changes a pixel. The tests are in `shape_edges.rs` and
 - `colorspace.c` tells color profiles apart by half of a SHA-256, which the
   processor has instructions for, instead of an MD5. MuPDF only compares them.
 - `pdf-font.c` goes over the widths of a font once, not twice.
+
+### Large JPEG pictures (28 Dec 2026)
+
+- `fitz/filter-dct-rows.c` (new): one thread reads the packed values of a large
+  baseline JPEG in order, with libjpeg's code, and the thread that wants the
+  picture turns finished rows of them into pixels meanwhile. At most 16 rows and
+  4 MB are held, and count toward the picture's budget. No part of the data is
+  ever begun by guess. Showing, printing, saving and export all read JPEGs so, from
+  16,384 blocks on; progressive and arithmetic-coded pictures keep the old way.
+- `jdhuff.c`: a second way to read the values, added at the end; none of the
+  library's own lines changed for it, and only `filter-dct-rows.c` calls it
+  (`jpeg_read_large`, declared in `jpegint.h`). Its tables give up to two values at
+  one look. Data with FF FF 00, which no valid file has, is left to the old way:
+  libjpeg reads it in two ways, depending on how many bits it had taken ahead.
+
+`tests/mupdf_large_jpegs.rs` compares both ways, and the old one with a sum from
+before, on whole, cut-off, damaged and half-read pictures of every sampling and
+color kind, and draws many tiles of one page at once.

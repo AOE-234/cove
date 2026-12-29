@@ -4145,8 +4145,8 @@ fz_paint_image_imp(fz_context *ctx,
 	}
 
 	/* Cove: worked out anew at the start of each row and at every column that
-	 * is a multiple of reach, so that no pixel depends on where the tile or
-	 * strip begins. A step loses its fraction, so a small picture made much
+	 * is a multiple of reach, so that no pixel depends on where the tile
+	 * begins. A step loses its fraction, so a small picture made much
 	 * larger has a shorter reach: at most a quarter of a pixel is lost. */
 	drift = fz_max(fabsf(ctm.a - fa), fabsf(ctm.b - fb));
 	while (reach > 1 && drift * reach > fz_max(fabsf(ctm.a), fabsf(ctm.b)) / 4)

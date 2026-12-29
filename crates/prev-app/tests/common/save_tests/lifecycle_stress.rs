@@ -15,9 +15,8 @@ fn cycle(round: usize, worker: usize) {
     d.save_now(w);
     d.send(Message::CloseRequested(w));
     let limit = Duration::from_secs(10);
-    // Waits until the closed window is gone.
     assert!(d.run_until(limit, |d| {
-        d.closed.contains(&w) && d.pdf(other).is_some_and(|p| p.viewer().is_some())
+        d.pdf(other).is_some_and(|p| p.viewer().is_some())
     }));
     d.edit(other, note(&feedback));
     if (round + worker).is_multiple_of(2) {

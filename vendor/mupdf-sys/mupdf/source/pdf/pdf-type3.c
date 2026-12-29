@@ -130,8 +130,7 @@ pdf_load_type3_font(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb,
 		fontdesc->encoding = pdf_new_identity_cmap(ctx, 0, 1);
 		fontdesc->size += pdf_cmap_size(ctx, fontdesc->encoding);
 
-		if (!fontdesc->only_drawing)
-			pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
+		pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
 
 		/* Use the glyph index as ASCII when we can't figure out a proper encoding */
 		if (fontdesc->cid_to_ucs_len == 256)

@@ -66,19 +66,6 @@ fz_disable_device(fz_context *ctx, fz_device *dev)
 	dev->end_metatext = NULL;
 }
 
-/* Cove: marks that wait to be drawn together go before any other mark, clip
- * or group. Layers, structure and text for reading aloud show nothing. */
-static inline void
-flush_pending(fz_context *ctx, fz_device *dev)
-{
-	fz_cove_pending *pending = dev->pending;
-	if (pending)
-	{
-		dev->pending = NULL;
-		dev->draw_pending(ctx, dev, pending);
-	}
-}
-
 void
 fz_close_device(fz_context *ctx, fz_device *dev)
 {
@@ -87,8 +74,7 @@ fz_close_device(fz_context *ctx, fz_device *dev)
 
 	fz_try(ctx)
 	{
-		flush_pending(ctx, dev);
-		if (dev->close_device)
+			if (dev->close_device)
 			dev->close_device(ctx, dev);
 	}
 	fz_always(ctx)
@@ -110,8 +96,6 @@ fz_drop_device(fz_context *ctx, fz_device *dev)
 	{
 		if (dev->close_device)
 			fz_warn(ctx, "dropping unclosed device");
-		if (dev->pending)
-			dev->drop_pending(ctx, dev->pending);
 		if (dev->drop_device)
 			dev->drop_device(ctx, dev);
 		fz_free(ctx, dev->container);
@@ -179,7 +163,6 @@ void
 fz_fill_path(fz_context *ctx, fz_device *dev, const fz_path *path, int even_odd, fz_matrix ctm,
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	if (dev->fill_path)
 	{
 		fz_try(ctx)
@@ -196,7 +179,6 @@ void
 fz_stroke_path(fz_context *ctx, fz_device *dev, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm,
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	if (dev->stroke_path)
 	{
 		fz_try(ctx)
@@ -212,7 +194,6 @@ fz_stroke_path(fz_context *ctx, fz_device *dev, const fz_path *path, const fz_st
 void
 fz_clip_path(fz_context *ctx, fz_device *dev, const fz_path *path, int even_odd, fz_matrix ctm, fz_rect scissor)
 {
-	flush_pending(ctx, dev);
 	fz_rect bbox = fz_bound_path(ctx, path, NULL, ctm);
 	bbox = fz_intersect_rect(bbox, scissor);
 	push_clip_stack(ctx, dev, bbox, fz_device_container_stack_is_clip);
@@ -232,7 +213,6 @@ fz_clip_path(fz_context *ctx, fz_device *dev, const fz_path *path, int even_odd,
 void
 fz_clip_stroke_path(fz_context *ctx, fz_device *dev, const fz_path *path, const fz_stroke_state *stroke, fz_matrix ctm, fz_rect scissor)
 {
-	flush_pending(ctx, dev);
 	fz_rect bbox = fz_bound_path(ctx, path, stroke, ctm);
 	bbox = fz_intersect_rect(bbox, scissor);
 	push_clip_stack(ctx, dev, bbox, fz_device_container_stack_is_clip);
@@ -253,7 +233,6 @@ void
 fz_fill_text(fz_context *ctx, fz_device *dev, const fz_text *text, fz_matrix ctm,
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	if (dev->fill_text)
 	{
 		fz_try(ctx)
@@ -270,7 +249,6 @@ void
 fz_stroke_text(fz_context *ctx, fz_device *dev, const fz_text *text, const fz_stroke_state *stroke, fz_matrix ctm,
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	if (dev->stroke_text)
 	{
 		fz_try(ctx)
@@ -286,7 +264,6 @@ fz_stroke_text(fz_context *ctx, fz_device *dev, const fz_text *text, const fz_st
 void
 fz_clip_text(fz_context *ctx, fz_device *dev, const fz_text *text, fz_matrix ctm, fz_rect scissor)
 {
-	flush_pending(ctx, dev);
 	fz_rect bbox = fz_bound_text(ctx, text, NULL, ctm);
 	bbox = fz_intersect_rect(bbox, scissor);
 	push_clip_stack(ctx, dev, bbox, fz_device_container_stack_is_clip);
@@ -306,7 +283,6 @@ fz_clip_text(fz_context *ctx, fz_device *dev, const fz_text *text, fz_matrix ctm
 void
 fz_clip_stroke_text(fz_context *ctx, fz_device *dev, const fz_text *text, const fz_stroke_state *stroke, fz_matrix ctm, fz_rect scissor)
 {
-	flush_pending(ctx, dev);
 	fz_rect bbox = fz_bound_text(ctx, text, stroke, ctm);
 	bbox = fz_intersect_rect(bbox, scissor);
 	push_clip_stack(ctx, dev, bbox, fz_device_container_stack_is_clip);
@@ -326,7 +302,6 @@ fz_clip_stroke_text(fz_context *ctx, fz_device *dev, const fz_text *text, const 
 void
 fz_ignore_text(fz_context *ctx, fz_device *dev, const fz_text *text, fz_matrix ctm)
 {
-	flush_pending(ctx, dev);
 	if (dev->ignore_text)
 	{
 		fz_try(ctx)
@@ -342,7 +317,6 @@ fz_ignore_text(fz_context *ctx, fz_device *dev, const fz_text *text, fz_matrix c
 void
 fz_pop_clip(fz_context *ctx, fz_device *dev)
 {
-	flush_pending(ctx, dev);
 	pop_clip_stack(ctx, dev, fz_device_container_stack_is_clip);
 
 	if (dev->pop_clip)
@@ -360,7 +334,6 @@ fz_pop_clip(fz_context *ctx, fz_device *dev)
 void
 fz_fill_shade(fz_context *ctx, fz_device *dev, fz_shade *shade, fz_matrix ctm, float alpha, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	if (dev->fill_shade)
 	{
 		fz_try(ctx)
@@ -376,7 +349,6 @@ fz_fill_shade(fz_context *ctx, fz_device *dev, fz_shade *shade, fz_matrix ctm, f
 void
 fz_fill_image(fz_context *ctx, fz_device *dev, fz_image *image, fz_matrix ctm, float alpha, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	if (image->colorspace == NULL)
 		fz_throw(ctx, FZ_ERROR_ARGUMENT, "argument to fill image must be a color image");
 	if (dev->fill_image)
@@ -395,7 +367,6 @@ void
 fz_fill_image_mask(fz_context *ctx, fz_device *dev, fz_image *image, fz_matrix ctm,
 	fz_colorspace *colorspace, const float *color, float alpha, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	if (dev->fill_image_mask)
 	{
 		fz_try(ctx)
@@ -411,7 +382,6 @@ fz_fill_image_mask(fz_context *ctx, fz_device *dev, fz_image *image, fz_matrix c
 void
 fz_clip_image_mask(fz_context *ctx, fz_device *dev, fz_image *image, fz_matrix ctm, fz_rect scissor)
 {
-	flush_pending(ctx, dev);
 	fz_rect bbox = fz_transform_rect(fz_unit_rect, ctm);
 	bbox = fz_intersect_rect(bbox, scissor);
 	push_clip_stack(ctx, dev, bbox, fz_device_container_stack_is_clip);
@@ -431,7 +401,6 @@ fz_clip_image_mask(fz_context *ctx, fz_device *dev, fz_image *image, fz_matrix c
 void
 fz_begin_mask(fz_context *ctx, fz_device *dev, fz_rect area, int luminosity, fz_colorspace *colorspace, const float *bc, fz_color_params color_params)
 {
-	flush_pending(ctx, dev);
 	push_clip_stack(ctx, dev, area, fz_device_container_stack_is_mask);
 
 	if (dev->begin_mask)
@@ -449,7 +418,6 @@ fz_begin_mask(fz_context *ctx, fz_device *dev, fz_rect area, int luminosity, fz_
 void
 fz_end_mask_tr(fz_context *ctx, fz_device *dev, fz_function *fn)
 {
-	flush_pending(ctx, dev);
 	pop_push_clip_stack(ctx, dev, fz_device_container_stack_is_mask, fz_device_container_stack_is_clip);
 
 	if (dev->end_mask)
@@ -473,7 +441,6 @@ fz_end_mask(fz_context *ctx, fz_device *dev)
 void
 fz_begin_group(fz_context *ctx, fz_device *dev, fz_rect area, fz_colorspace *cs, int isolated, int knockout, int blendmode, float alpha)
 {
-	flush_pending(ctx, dev);
 	push_clip_stack(ctx, dev, area, fz_device_container_stack_is_group);
 
 	if (dev->begin_group)
@@ -491,7 +458,6 @@ fz_begin_group(fz_context *ctx, fz_device *dev, fz_rect area, fz_colorspace *cs,
 void
 fz_end_group(fz_context *ctx, fz_device *dev)
 {
-	flush_pending(ctx, dev);
 	pop_clip_stack(ctx, dev, fz_device_container_stack_is_group);
 
 	if (dev->end_group)
@@ -521,7 +487,6 @@ fz_begin_tile_id(fz_context *ctx, fz_device *dev, fz_rect area, fz_rect view, fl
 int
 fz_begin_tile_tid(fz_context *ctx, fz_device *dev, fz_rect area, fz_rect view, float xstep, float ystep, fz_matrix ctm, int id, int doc_id)
 {
-	flush_pending(ctx, dev);
 	int result = 0;
 
 	push_clip_stack(ctx, dev, area, fz_device_container_stack_is_tile);
@@ -550,7 +515,6 @@ fz_begin_tile_tid(fz_context *ctx, fz_device *dev, fz_rect area, fz_rect view, f
 void
 fz_end_tile(fz_context *ctx, fz_device *dev)
 {
-	flush_pending(ctx, dev);
 	pop_clip_stack(ctx, dev, fz_device_container_stack_is_tile);
 
 	if (dev->end_tile)
@@ -568,7 +532,6 @@ fz_end_tile(fz_context *ctx, fz_device *dev)
 void
 fz_render_flags(fz_context *ctx, fz_device *dev, int set, int clear)
 {
-	flush_pending(ctx, dev);
 	if (dev->render_flags)
 	{
 		fz_try(ctx)
@@ -584,7 +547,6 @@ fz_render_flags(fz_context *ctx, fz_device *dev, int set, int clear)
 void
 fz_set_default_colorspaces(fz_context *ctx, fz_device *dev, fz_default_colorspaces *default_cs)
 {
-	flush_pending(ctx, dev);
 	if (dev->set_default_colorspaces)
 	{
 		fz_try(ctx)

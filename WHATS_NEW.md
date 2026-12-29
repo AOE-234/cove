@@ -1,3 +1,10 @@
+## Cove 1.0.2
+
+- **Undo and Redo wait while pages change.** If you press Undo or Redo while pages are being added, deleted, moved, or turned, Cove remembers one press and carries it out as soon as the pages are ready instead of ignoring it.
+- **Cove quits right after you close a window.** Quitting, logging out, or shutting down your Mac right after closing a window now quits the app instead of rarely reopening that window and staying open. Nothing was lost.
+- **Photos stay in view when you open Markup.** While Markup gets ready on a photo, the photo stays on screen instead of disappearing for a moment on a slow Mac.
+- **Photos in PDFs open a little sooner.** PDF pages with photos, such as phone photos of student work, show up a little sooner.
+
 ## Cove 1.0.1
 
 ### In brief

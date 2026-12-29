@@ -887,9 +887,6 @@ struct fz_context
 #if FZ_ENABLE_ICC
 	int icc_enabled;
 	int cove_display; /* Only while replaying a page for the viewer. */
-	int cove_share_images; /* Only while drawing one strip of a page among others. */
-	struct fz_cove_target *cove_target; /* Only while recording a page for one size, see cove.h. */
-	int cove_only_drawing; /* The same, also inside the letters of Type 3 fonts: nobody will ask for the text. */
 #endif
 	int throw_on_repair;
 	fz_recent_glyphs *recent_glyphs; /* Cove: made when first needed. */

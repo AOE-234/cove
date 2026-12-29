@@ -4,8 +4,8 @@ use std::ptr::NonNull;
 use mupdf_sys::*;
 
 use crate::{
-    context, link::LinkDestination, non_null, Device, DisplayList, Error, IRect, Link, Matrix,
-    Pixmap, Rect, TextPage,
+    context, link::LinkDestination, non_null, Device, DisplayList, Error, Link, Matrix, Pixmap,
+    Rect, TextPage,
 };
 
 /// A page of a PDF. It keeps its document open.
@@ -44,27 +44,6 @@ impl Page {
                 context(),
                 self.inner.as_ptr(),
                 annotations
-            ))
-        }
-        .and_then(|inner| unsafe { DisplayList::from_raw(inner) })
-    }
-
-    /// The same for drawing the page once: `ctm` maps the list to pixels, of
-    /// which `area` holds the page. Marks that MuPDF draws slowly or coarsely
-    /// come as finished pixels from `kernels` (see `mupdf/fitz/cove.h`).
-    pub fn to_display_list_for(
-        &self,
-        kernels: &'static fz_cove_kernels,
-        ctm: &Matrix,
-        area: IRect,
-    ) -> Result<DisplayList, Error> {
-        unsafe {
-            ffi_try!(mupdf_page_to_display_list_for(
-                context(),
-                self.inner.as_ptr(),
-                kernels,
-                ctm.into(),
-                area.into()
             ))
         }
         .and_then(|inner| unsafe { DisplayList::from_raw(inner) })

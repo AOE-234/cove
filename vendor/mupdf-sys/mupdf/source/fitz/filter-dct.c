@@ -32,6 +32,8 @@ typedef void * backing_store_ptr;
 #include "jmemcust.h"
 #endif
 
+#include "filter-dct-rows.h"
+
 typedef struct
 {
 	fz_stream *chain;
@@ -49,6 +51,7 @@ typedef struct
 	struct jpeg_source_mgr srcmgr;
 	struct jpeg_error_mgr errmgr;
 	struct jpeg_progress_mgr progress;
+	fz_dct_rows *rows; /* Cove: if it is read on two threads */
 	size_t used, budget; /* Cove: memory for this picture, and the most it may take */
 	jmp_buf jb;
 	char msg[JMSG_LENGTH_MAX];
@@ -319,6 +322,7 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 			state->scanline = Memento_label(fz_malloc(ctx, state->stride), "dct_scanline");
 			state->rp = state->scanline;
 			state->wp = state->scanline;
+			state->rows = fz_new_dct_rows(cinfo);
 		}
 
 		p = take_scanline(state, p, ep);
@@ -352,6 +356,7 @@ next_dctd(fz_context *ctx, fz_stream *stm, size_t max)
 	}
 	fz_catch(ctx)
 	{
+		fz_stop_dct_rows(state->rows);
 		if (cinfo->src)
 			state->curr_stm->rp = state->curr_stm->wp - cinfo->src->bytes_in_buffer;
 		fz_rethrow(ctx);
@@ -370,6 +375,8 @@ close_dctd(fz_context *ctx, void *state_)
 
 	if (state->init)
 	{
+		fz_drop_dct_rows(&state->cinfo, state->rows);
+
 		/* We call jpeg_abort rather than the more usual
 		 * jpeg_finish_decompress here. This has the same effect,
 		 * but doesn't spew warnings if we didn't read enough data etc.

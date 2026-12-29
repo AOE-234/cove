@@ -23,7 +23,6 @@
 #include "mupdf/fitz.h"
 #include "pdf-annot-imp.h"
 #include "pdf-imp.h"
-#include "pdf-cove.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -1456,7 +1455,7 @@ pdf_read_new_xref(fz_context *ctx, pdf_document *doc)
 	int gen, num = 0;
 	int64_t ofs, stm_ofs;
 	int size, w0, w1, w2;
-	int t, done = 0;
+	int t;
 	int64_t work = 0;
 
 	fz_var(trailer);
@@ -1525,22 +1524,9 @@ pdf_read_new_xref(fz_context *ctx, pdf_document *doc)
 
 		index = pdf_dict_get(ctx, trailer, PDF_NAME(Index));
 
-		if (!index)
-		{
-			const int widths[3] = { w0, w1, w2 };
-			validate_object_number_range(ctx, 0, size, "xref subsection");
-			done = size > 0 && pdf_cove_read_table(ctx, doc, trailer, stm_ofs, widths, size, pdf_xref_find_subsection(ctx, doc, 0, size, &work));
-			if (done)
-				doc->last_xref_was_old_style = 0;
-		}
-		if (!done)
-			stm = pdf_open_stream_with_offset(ctx, doc, num, trailer, stm_ofs);
+		stm = pdf_open_stream_with_offset(ctx, doc, num, trailer, stm_ofs);
 
-		if (done)
-		{
-			/* Cove: all of it was read at once. */
-		}
-		else if (!index)
+		if (!index)
 		{
 			pdf_read_new_xref_section(ctx, doc, stm, 0, size, w0, w1, w2, &work);
 		}
@@ -1830,8 +1816,7 @@ pdf_load_xref(fz_context *ctx, pdf_document *doc)
 
 	/* broken pdfs where object offsets are out of range */
 	xref_len = pdf_xref_len(ctx, doc);
-	if (!pdf_cove_check_table(ctx, doc))
-		pdf_xref_entry_map(ctx, doc, check_xref_entry_offsets, (void *)(intptr_t)xref_len);
+	pdf_xref_entry_map(ctx, doc, check_xref_entry_offsets, (void *)(intptr_t)xref_len);
 }
 
 static void

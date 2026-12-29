@@ -1,10 +1,9 @@
 use mupdf::{Matrix, pdf::PdfDocument};
-use prev_pdf::banded::draw_page_with;
 
 use crate::common::{assemble_pdf, stream_object};
 use crate::harness::render_page;
 
-fn pixels(patterns: &[(String, String)]) -> Vec<[u8; 3]> {
+fn pixels(patterns: &[(String, String)]) -> Vec<[u8; 4]> {
     let mut objects = vec![
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
@@ -17,10 +16,7 @@ fn pixels(patterns: &[(String, String)]) -> Vec<[u8; 3]> {
         let entries = format!("/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 2 {entries}");
         stream_object(&entries, content.as_bytes())
     }));
-    let doc = PdfDocument::from_bytes(&assemble_pdf(&objects)).unwrap();
-    let page = doc.load_page(0).unwrap();
-    let picture = draw_page_with(&page, &Matrix::IDENTITY, 1).unwrap();
-    picture.strips[0].as_chunks().0.to_vec()
+    render_page(&assemble_pdf(&objects), 90, 60)
 }
 
 fn cell(matrix: &str, resources: &str) -> String {
@@ -29,9 +25,9 @@ fn cell(matrix: &str, resources: &str) -> String {
     )
 }
 
-fn assert_all_near(pixels: &[[u8; 3]], color: [u8; 3], by: u8) {
+fn assert_all_near(pixels: &[[u8; 4]], color: [u8; 3], by: u8) {
     assert_eq!(pixels.len(), 90 * 60);
-    let far = |p: &&[u8; 3]| p.iter().zip(color).any(|(a, b)| a.abs_diff(b) > by);
+    let far = |p: &&[u8; 4]| p.iter().zip(color).any(|(a, b)| a.abs_diff(b) > by);
     assert_eq!(
         pixels.iter().find(far),
         None,
@@ -46,9 +42,8 @@ fn a_turned_pattern_leaves_no_gaps() {
     assert_all_near(&pixels(&[(cell(matrix, ""), full)]), [0, 102, 204], 4);
 }
 
-/// A line of text, as a page in strips, a tile of the window and MuPDF by itself
-/// show it. `cell` is what the pattern `P` repeats, and what the soft mask of `M` is.
-fn line(text: &str, cell: &str) -> [Vec<[u8; 3]>; 3] {
+/// A line of text, as the window and MuPDF by itself show it. `cell` is what the pattern `P` repeats, and what the soft mask of `M` is.
+fn line(text: &str, cell: &str) -> [Vec<[u8; 3]>; 2] {
     let pattern = "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 \
         /BBox [0 0 9 9] /XStep 9 /YStep 9 /Resources << /Font << /F 6 0 R >> >>";
     let bytes = assemble_pdf(&[
@@ -69,12 +64,10 @@ fn line(text: &str, cell: &str) -> [Vec<[u8; 3]>; 3] {
     ]);
     let doc = PdfDocument::from_bytes(&bytes).unwrap();
     let page = doc.load_page(0).unwrap();
-    let strips = draw_page_with(&page, &Matrix::IDENTITY, 1).unwrap().strips;
     let plain = page.to_pixmap(&Matrix::IDENTITY).unwrap();
     let n = plain.samples().len() / (150 * 100);
     let first = |pixel: &[u8]| [pixel[0], pixel[1], pixel[2]];
     [
-        strips.concat().chunks(3).map(first).collect(),
         render_page(&bytes, 150, 100)
             .iter()
             .map(|p| first(p))

@@ -280,6 +280,9 @@ pub struct Editing {
     pub(in crate::pdf) field_size: f32,
     pub(in crate::pdf) choice_open: bool,
     pub(in crate::pdf) pending_tab: Option<iced::widget::Id>,
+    /// Undo, or Redo if true, pressed while the pages change: done after that.
+    /// Only one, so that nobody who presses on takes back more than they saw.
+    pub(in crate::pdf) pressed_early: Option<bool>,
     /// An area chosen with the rectangular selection tool.
     pub area: Option<(usize, Rect)>,
     /// The annotation being moved, drawn from its own images so the page
@@ -486,6 +489,7 @@ impl Default for Editing {
             field_size: 0.,
             choice_open: false,
             pending_tab: None,
+            pressed_early: None,
             area: None,
             lift: None,
             lift_kept: None,

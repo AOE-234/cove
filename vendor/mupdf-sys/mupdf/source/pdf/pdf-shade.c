@@ -23,8 +23,6 @@
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
 
-#include "pdf-cove.h"
-
 /* Sample various functions into lookup tables */
 
 static void
@@ -354,23 +352,6 @@ pdf_load_type7_shade(fz_context *ctx, pdf_document *doc, fz_shade *shade, pdf_ob
 
 /* Load all of the shading dictionary parameters, then switch on the shading type. */
 
-void
-pdf_sample_function_based_shading(fz_context *ctx, fz_shade *shade, pdf_obj *dict)
-{
-	pdf_obj *obj = pdf_dict_get(ctx, dict, PDF_NAME(Function));
-	pdf_function *func;
-
-	if (pdf_is_array(ctx, obj))
-		obj = pdf_array_get(ctx, obj, 0);
-	func = pdf_load_function(ctx, obj, 2, fz_colorspace_n(ctx, shade->colorspace));
-	fz_try(ctx)
-		pdf_load_function_based_shading(ctx, NULL, shade, dict, 1, &func);
-	fz_always(ctx)
-		pdf_drop_function(ctx, func);
-	fz_catch(ctx)
-		fz_rethrow(ctx);
-}
-
 /* Cove: a function that wants other inputs than the shading has can not be drawn. */
 static pdf_function *
 load_shading_function(fz_context *ctx, pdf_obj *obj, int in, int out)
@@ -437,11 +418,7 @@ pdf_load_shading_dict(fz_context *ctx, pdf_document *doc, pdf_obj *dict, fz_matr
 			shade->bbox = pdf_to_rect(ctx, obj);
 
 		obj = pdf_dict_get(ctx, dict, PDF_NAME(Function));
-		if (type == 1 && pdf_cove_load_shade(ctx, shade, dict))
-		{
-			/* Sampled only if it has to be. */
-		}
-		else if (pdf_is_dict(ctx, obj))
+		if (pdf_is_dict(ctx, obj))
 		{
 			funcs = 1;
 
@@ -485,10 +462,7 @@ pdf_load_shading_dict(fz_context *ctx, pdf_document *doc, pdf_obj *dict, fz_matr
 		shade->type = type;
 		switch (type)
 		{
-		case 1:
-			if (!shade->program)
-				pdf_load_function_based_shading(ctx, doc, shade, dict, funcs, func);
-			break;
+		case 1: pdf_load_function_based_shading(ctx, doc, shade, dict, funcs, func); break;
 		case 2: pdf_load_linear_shading(ctx, doc, shade, dict, funcs, func); break;
 		case 3: pdf_load_radial_shading(ctx, doc, shade, dict, funcs, func); break;
 		case 4: pdf_load_type4_shade(ctx, doc, shade, dict, funcs, func); break;
@@ -520,7 +494,7 @@ fz_shade_size(fz_context *ctx, fz_shade *s)
 		return 0;
 	if (s->function_stride)
 		f = sizeof(float) * s->function_stride * 256;
-	if (s->type == FZ_FUNCTION_BASED && !s->program)
+	if (s->type == FZ_FUNCTION_BASED)
 		return sizeof(*s) + sizeof(float) * s->u.f.xdivs * s->u.f.ydivs * fz_colorspace_n(ctx, s->colorspace) + f;
 	return sizeof(*s) + fz_compressed_buffer_size(s->buffer) + f;
 }

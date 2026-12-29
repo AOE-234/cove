@@ -1,4 +1,8 @@
-use super::*;
+use std::fmt::Write;
+
+use crate::common::stream_object;
+use crate::harness::{open_doc, render_pixel};
+use crate::random::Rng;
 
 #[test]
 fn pages_deep_in_the_tree_are_the_ones_asked_for() {
@@ -6,7 +10,7 @@ fn pages_deep_in_the_tree_are_the_ones_asked_for() {
     let mut rng = Rng::new(8);
     let mut numbers: Vec<usize> = (10..10 + 2 * PAGES).collect();
     for i in (1..numbers.len()).rev() {
-        numbers.swap(i, rng.below(i + 1));
+        numbers.swap(i, rng.usize(i + 1));
     }
     let (nodes, pages) = numbers.split_at(PAGES);
     let mut objects = vec![(1, format!("<< /Type /Catalog /Pages {} 0 R >>", nodes[0]))];
@@ -14,12 +18,12 @@ fn pages_deep_in_the_tree_are_the_ones_asked_for() {
     let (mut size, mut turn) = ((100, 200), 0);
     for i in 0..PAGES {
         let mut own = String::new();
-        if i == 0 || rng.below(300) == 0 {
-            size = (100 + rng.below(300), 200 + rng.below(300));
+        if i == 0 || rng.usize(300) == 0 {
+            size = (100 + rng.usize(300), 200 + rng.usize(300));
             let _ = write!(own, "/MediaBox [0 0 {} {}] ", size.0, size.1);
         }
-        if rng.below(500) == 0 {
-            turn = 90 * rng.below(4);
+        if rng.usize(500) == 0 {
+            turn = 90 * rng.usize(4);
             let _ = write!(own, "/Rotate {turn} ");
         }
         if i == 0 {
@@ -88,21 +92,28 @@ fn pages_deep_in_the_tree_are_the_ones_asked_for() {
     pdf.extend(stream_object(&dict, table.as_flattened()));
     pdf.extend(format!("\nendobj\nstartxref\n{at}\n%%EOF\n").into_bytes());
 
-    warm_up();
-    let doc = PdfDocument::from_static(pdf.leak()).unwrap();
-    assert_eq!(doc.page_count().unwrap() as usize, PAGES);
+    let (_dir, document) = open_doc(&pdf);
+    assert_eq!(document.page_count().unwrap(), PAGES);
     for i in [0, 1, 40, 700, 1499, 2998, 2999, 3] {
-        let page = doc.load_pdf_page(i as i32).unwrap();
-        let bounds = page.bounds().unwrap();
+        let page = document.display(i).unwrap();
+        let size = page.size();
         assert_eq!(
-            (bounds.width() as usize, bounds.height() as usize),
+            (size.width as usize, size.height as usize),
             boxes[i],
             "page {i}"
         );
-        assert!(
-            drawn(&page).contains(&127) || drawn(&page).contains(&128),
-            "page {i}"
+        // A square in one corner, half as dark as its ink.
+        let (right, bottom) = (boxes[i].0 as i32 - 20, boxes[i].1 as i32 - 20);
+        let corners = [(20, 20), (right, 20), (20, bottom), (right, bottom)];
+        let gray = corners.map(|(x, y)| render_pixel(&*page, x, y)[0]);
+        assert_eq!(
+            gray.iter().filter(|gray| **gray == 255).count(),
+            3,
+            "page {i}: {gray:?}"
         );
-        assert!(!drawn(&page).contains(&0), "page {i}");
+        assert!(
+            gray.iter().any(|gray| [127, 128].contains(gray)),
+            "page {i}: {gray:?}"
+        );
     }
 }

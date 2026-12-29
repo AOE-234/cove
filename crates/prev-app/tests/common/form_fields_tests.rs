@@ -242,9 +242,8 @@ fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
         let task = driver.prev.shortcut(doc, Action::Redo);
         driver.add(task);
         driver.run_for(Duration::from_millis(100));
-        // Redo is on offer again only when the pages are back.
-        assert!(driver.run_until(LIMIT, |d| settled(d, id, 4)));
     }
+    assert!(driver.run_until(LIMIT, |d| settled(d, id, 4)));
     assert!(driver.run_until(LIMIT, |d| {
         page_fields(d, id)
             .iter()
@@ -255,6 +254,69 @@ fn an_added_student_undone_and_saved_leaves_no_trace_and_redo_brings_it_back() {
     let mut values: Vec<String> = qpdf_fields(&ada).into_iter().map(|(_, _, v)| v).collect();
     values.sort();
     assert_eq!(values, ["Ada-one", "Ada-two", "Bo-two", "Bo-typed"]);
+}
+
+/// The document's worker is held, so the pages are still changing when a key is
+/// pressed again. One more press counts, and Undo and Redo take each other back.
+#[test]
+fn quick_undo_and_redo_pressed_again_while_the_pages_change_still_count() {
+    use Action::{Redo, Undo};
+    isolate_stores();
+    let dir = crate::app::test_folder();
+    let ada = std::fs::canonicalize(dir.path()).unwrap().join("Ada.pdf");
+    std::fs::write(&ada, graded("Ada", ["none", "Ada-two"])).unwrap();
+    let (mut driver, id) = Driver::timed(15).with_file(&ada);
+    let doc = driver.prev.doc(id);
+    let still = |driver: &mut Driver| {
+        assert!(driver.run_until(LIMIT, |d| {
+            let viewer = d.viewer(id);
+            !viewer.has_edits_in_flight() && !viewer.page_change_pending()
+        }));
+    };
+    let grade = |d: &Driver| page_fields(d, id)[0][0].value.clone();
+    let press = |driver: &mut Driver, keys: &[Action]| {
+        let release = prev_test_kit::save::hold_document(&driver.viewer(id).handle, LIMIT);
+        for key in keys {
+            let task = driver.prev.shortcut(doc, *key);
+            driver.add(task);
+        }
+        release();
+        still(driver);
+        grade(driver)
+    };
+    // Turned, then graded 80, graded 90 and turned again.
+    for value in ["", "80", "90", ""] {
+        if value.is_empty() {
+            driver.page_action(doc, pdf_window::PageAction::RotateRight);
+        } else {
+            let field = Box::new(page_fields(&driver, id)[0][0].clone());
+            let (page, value) = (0, value.into());
+            driver.edit(id, AgentEdit::Field { page, field, value });
+        }
+        still(&mut driver);
+    }
+    let shown: Vec<_> = [
+        &[Undo, Undo][..],
+        &[Redo],
+        &[Redo],
+        &[Undo, Undo, Undo, Undo],
+        &[Redo],
+        &[Redo],
+        &[Undo, Undo, Redo],
+        &[Undo],
+        &[Undo],
+        &[Undo],
+        &[Redo, Redo],
+    ]
+    .iter()
+    .map(|keys| press(&mut driver, keys))
+    .collect();
+    let right = [
+        "80", "90", "90", "80", "90", "90", "90", "80", "none", "none", "80",
+    ];
+    assert_eq!(shown, right);
+    save_and_wait(&mut driver, id, doc);
+    assert!(qpdf_fields(&ada).iter().any(|(_, _, value)| value == "80"));
 }
 
 #[test]

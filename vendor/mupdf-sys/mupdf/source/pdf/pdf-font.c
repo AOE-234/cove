@@ -22,7 +22,6 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
-#include "pdf-cove.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -597,7 +596,7 @@ pdf_load_embedded_font(fz_context *ctx, pdf_document *doc, pdf_font_desc *fontde
 
 	fz_var(buf);
 
-	buf = pdf_cove_load_font_file(ctx, doc, stmref);
+	buf = pdf_load_stream(ctx, stmref);
 
 	fz_try(ctx)
 	{
@@ -719,7 +718,6 @@ pdf_new_font_desc(fz_context *ctx)
 	fontdesc->dvmtx.w = -1000;
 
 	fontdesc->is_embedded = 0;
-	fontdesc->only_drawing = ctx->cove_only_drawing;
 
 	return fontdesc;
 }
@@ -1111,8 +1109,7 @@ pdf_load_simple_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj 
 
 		fz_try(ctx)
 		{
-			if (!fontdesc->only_drawing)
-				pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
+			pdf_load_to_unicode(ctx, doc, fontdesc, estrings, NULL, pdf_dict_get(ctx, dict, PDF_NAME(ToUnicode)));
 		}
 		fz_catch(ctx)
 		{
@@ -1222,13 +1219,7 @@ pdf_load_hail_mary_font(fz_context *ctx, pdf_document *doc)
 	pdf_font_desc *existing;
 
 	if ((fontdesc = fz_find_item(ctx, pdf_drop_font_imp, &hail_mary_store_key, &hail_mary_store_type)) != NULL)
-	{
-		if (!fontdesc->only_drawing || ctx->cove_only_drawing)
-			return fontdesc;
-		/* Cove: now somebody wants the text. */
-		pdf_drop_font(ctx, fontdesc);
-		fz_remove_item(ctx, pdf_drop_font_imp, &hail_mary_store_key, &hail_mary_store_type);
-	}
+		return fontdesc;
 
 	/* FIXME: Get someone with a clue about fonts to fix this */
 	fontdesc = pdf_load_simple_font(ctx, doc, NULL, PDF_NAME(FontFile));
@@ -1411,9 +1402,7 @@ load_cid_font(fz_context *ctx, pdf_document *doc, pdf_obj *dict, pdf_obj *encodi
 				fontdesc->to_ttf_cmap = pdf_load_system_cmap(ctx, "Adobe-Korea1-UCS2");
 		}
 
-		/* Cove: a font that stands in for another finds its letters with this. */
-		if (!fontdesc->only_drawing || fontdesc->font->flags.ft_substitute)
-			pdf_load_to_unicode(ctx, doc, fontdesc, NULL, collection, to_unicode);
+		pdf_load_to_unicode(ctx, doc, fontdesc, NULL, collection, to_unicode);
 
 		/* If we have an identity encoding, we're supposed to use the glyph ids directly.
 		 * If we only have a substitute font, that won't work.
@@ -1731,14 +1720,6 @@ pdf_make_width_table(fz_context *ctx, pdf_font_desc *fontdesc)
 			font->width_table[i] = font->width_default;
 }
 
-int
-pdf_cove_font_is_loaded(fz_context *ctx, pdf_obj *dict)
-{
-	pdf_font_desc *fontdesc = pdf_find_item(ctx, pdf_drop_font_imp, dict);
-	pdf_drop_font(ctx, fontdesc);
-	return fontdesc != NULL;
-}
-
 pdf_font_desc *
 pdf_load_font(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, pdf_obj *dict)
 {
@@ -1755,11 +1736,7 @@ pdf_load_font(fz_context *ctx, pdf_document *doc, pdf_resource_stack *rdb, pdf_o
 			pdf_drop_font(ctx, fontdesc);
 			fz_throw(ctx, FZ_ERROR_SYNTAX, "recursive type3 font");
 		}
-		if (!fontdesc->only_drawing || ctx->cove_only_drawing)
-			return fontdesc;
-		/* Cove: now somebody wants the text. */
-		pdf_drop_font(ctx, fontdesc);
-		pdf_remove_item(ctx, pdf_drop_font_imp, dict);
+		return fontdesc;
 	}
 
 	subtype = pdf_dict_get(ctx, dict, PDF_NAME(Subtype));

@@ -22,7 +22,7 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
-#include "pdf-cove.h"
+#include "pdf-imp.h"
 
 #include <string.h>
 

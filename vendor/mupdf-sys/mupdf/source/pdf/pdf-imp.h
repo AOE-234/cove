@@ -35,6 +35,18 @@ pdf_obj *pdf_lookup_mcid_in_mcids(fz_context *ctx, int id, pdf_obj *mcids);
 fz_irect pdf_redacted_pixels(fz_quad q, fz_matrix ctm, int w, int h);
 
 void pdf_set_filter_caller(fz_context *ctx, pdf_processor *proc, pdf_cycle_list *cycle_up, pdf_processor *caller);
+/* Marks an object on a walk, and says whether it was marked before. The first
+ * call makes the marks. */
+int pdf_walked_before(fz_context *ctx, pdf_document *doc, pdf_mark_bits **marks, pdf_obj *obj);
+
+/* pdf_dict_get_inheritable for a page. */
+pdf_obj *pdf_cove_page_get_inheritable(fz_context *ctx, pdf_page *page, pdf_obj *key);
+
+/* Adds the entries of a new dictionary as they are read. After the last one,
+ * pdf_cove_dict_added makes it what pdf_dict_put would have. */
+void pdf_cove_dict_add(fz_context *ctx, pdf_obj *dict, pdf_obj *key, pdf_obj *val);
+void pdf_cove_dict_added(fz_context *ctx, pdf_obj *dict);
+
 int pdf_xref_has_room(pdf_document *doc, int64_t limit);
 int pdf_match_tag_text(const char *text, size_t len, int uni);
 

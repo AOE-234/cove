@@ -22,7 +22,7 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
-#include "pdf-cove.h"
+#include "pdf-imp.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -72,11 +72,10 @@ struct pdf_obj
 typedef struct
 {
 	pdf_obj super;
-	signed char off; /* Cove: how many floats MuPDF's one is after the nearest to `d`. */
 	union
 	{
 		int64_t i;
-		double d;
+		float f;
 	} u;
 } pdf_obj_num;
 
@@ -184,40 +183,15 @@ pdf_new_int(fz_context *ctx, int64_t i)
 	return &obj->super;
 }
 
-/* Neighbouring floats have neighbouring numbers. */
-static int64_t
-float_order(float f)
-{
-	int32_t bits;
-	memcpy(&bits, &f, sizeof bits);
-	return bits < 0 ? (int64_t)INT32_MIN - bits : bits;
-}
-
-static float
-num_to_float(const pdf_obj_num *num)
-{
-	float f = num->u.d;
-	return num->off ? nextafterf(f, num->off > 0 ? INFINITY : -INFINITY) : f;
-}
-
 pdf_obj *
 pdf_new_real(fz_context *ctx, float f)
 {
-	return pdf_new_exact_real(ctx, f, f);
-}
-
-pdf_obj *
-pdf_new_exact_real(fz_context *ctx, float f, double exact)
-{
 	pdf_obj_num *obj;
-	int64_t off;
 	obj = Memento_label(fz_malloc(ctx, sizeof(pdf_obj_num)), "pdf_obj(real)");
 	obj->super.refs = 1;
 	obj->super.kind = PDF_REAL;
 	obj->super.flags = 0;
-	off = float_order(f) - float_order(exact);
-	obj->off = off >= -1 && off <= 1 ? off : 0;
-	obj->u.d = off >= -1 && off <= 1 ? exact : f;
+	obj->u.f = f;
 	return &obj->super;
 }
 
@@ -393,7 +367,7 @@ int pdf_to_int(fz_context *ctx, pdf_obj *obj)
 	if (obj->kind == PDF_INT)
 		return (int)NUM(obj)->u.i;
 	if (obj->kind == PDF_REAL)
-		return (int)floorf(num_to_float(NUM(obj)) + 0.5);
+		return (int)floorf(NUM(obj)->u.f + 0.5);
 	return 0;
 }
 
@@ -405,7 +379,7 @@ int pdf_to_int_default(fz_context *ctx, pdf_obj *obj, int def)
 	if (obj->kind == PDF_INT)
 		return (int)NUM(obj)->u.i;
 	if (obj->kind == PDF_REAL)
-		return (int)floorf(num_to_float(NUM(obj)) + 0.5);
+		return (int)floorf(NUM(obj)->u.f + 0.5);
 	return def;
 }
 
@@ -417,7 +391,7 @@ int64_t pdf_to_int64(fz_context *ctx, pdf_obj *obj)
 	if (obj->kind == PDF_INT)
 		return NUM(obj)->u.i;
 	if (obj->kind == PDF_REAL)
-		return (int64_t)floorf(num_to_float(NUM(obj)) + 0.5);
+		return (int64_t)floorf(NUM(obj)->u.f + 0.5);
 	return 0;
 }
 
@@ -427,19 +401,7 @@ float pdf_to_real(fz_context *ctx, pdf_obj *obj)
 	if (obj < PDF_LIMIT)
 		return 0;
 	if (obj->kind == PDF_REAL)
-		return num_to_float(NUM(obj));
-	if (obj->kind == PDF_INT)
-		return NUM(obj)->u.i;
-	return 0;
-}
-
-double pdf_to_double(fz_context *ctx, pdf_obj *obj)
-{
-	RESOLVE(obj);
-	if (obj < PDF_LIMIT)
-		return 0;
-	if (obj->kind == PDF_REAL)
-		return NUM(obj)->u.d;
+		return NUM(obj)->u.f;
 	if (obj->kind == PDF_INT)
 		return NUM(obj)->u.i;
 	return 0;
@@ -451,7 +413,7 @@ float pdf_to_real_default(fz_context *ctx, pdf_obj *obj, float def)
 	if (obj < PDF_LIMIT)
 		return def;
 	if (obj->kind == PDF_REAL)
-		return num_to_float(NUM(obj));
+		return NUM(obj)->u.f;
 	if (obj->kind == PDF_INT)
 		return NUM(obj)->u.i;
 	return def;
@@ -623,9 +585,9 @@ do_objcmp(fz_context *ctx, pdf_obj *a, pdf_obj *b, int check_streams)
 		return NUM(a)->u.i - NUM(b)->u.i;
 
 	case PDF_REAL:
-		if (num_to_float(NUM(a)) < num_to_float(NUM(b)))
+		if (NUM(a)->u.f < NUM(b)->u.f)
 			return -1;
-		if (num_to_float(NUM(a)) > num_to_float(NUM(b)))
+		if (NUM(a)->u.f > NUM(b)->u.f)
 			return 1;
 		return 0;
 

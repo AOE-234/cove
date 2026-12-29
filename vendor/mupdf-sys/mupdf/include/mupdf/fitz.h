@@ -73,7 +73,6 @@ extern "C" {
 
 #include "mupdf/fitz/transition.h"
 #include "mupdf/fitz/glyph-cache.h"
-#include "mupdf/fitz/cove.h"
 
 /* Document */
 #include "mupdf/fitz/link.h"

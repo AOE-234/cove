@@ -53,9 +53,6 @@ pdf_obj *pdf_parse_stm_obj(fz_context *ctx, pdf_document *doc, fz_stream *f, pdf
 pdf_obj *pdf_parse_ind_obj(fz_context *ctx, pdf_document *doc, fz_stream *f, int *num, int *gen, int64_t *stm_ofs, int *try_repair);
 pdf_obj *pdf_parse_journal_obj(fz_context *ctx, pdf_document *doc, fz_stream *stm, int *onum, fz_buffer **ostm, int *newobj);
 
-/* Cove: the real number read last, with the digits that `f` has no room for. */
-pdf_obj *pdf_new_lexed_real(fz_context *ctx, const pdf_lexbuf *buf);
-
 /*
 	print a lexed token to a buffer, growing if necessary
 */

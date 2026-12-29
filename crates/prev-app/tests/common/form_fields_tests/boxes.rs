@@ -1050,7 +1050,8 @@ fn the_page_beside_a_short_note_is_free() {
 }
 
 /// Waits until a box held by the pointer would follow it, which it does once
-/// the page without it is drawn.
+/// the page without it is drawn. So these tests do not notice that a box not
+/// yet chosen, or just moved, starts late on a slow Mac.
 fn follow(app: &mut AppHarness) {
     wait_for(app, |app| {
         let lift = app.viewer().edit.lift.as_ref();

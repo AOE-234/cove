@@ -1193,7 +1193,7 @@ draw_glyph(unsigned char *colorbv, fz_pixmap *dst, fz_glyph *glyph,
 	}
 }
 
-/* Cove: whether a letter reaches none of these pixels. Each strip of a page
+/* Cove: whether a letter reaches none of these pixels. Each tile of a page
  * goes through all its letters. Their boxes were measured with the outlines
  * when the page was recorded. `margin` is in pixels. */
 static int
@@ -1930,7 +1930,7 @@ fz_transform_pixmap(fz_context *ctx, fz_draw_device *dev, const fz_pixmap *image
 	/* Downscale, non rectilinear case */
 	if (dx > 0 && dy > 0)
 	{
-		/* Cove: one tile or strip shows only some rows, and reads no others. */
+		/* Cove: one tile shows only some rows, and reads no others. */
 		fz_irect area = clip ? find_src_area_required(*ctm, dx, dy, *clip) : fz_empty_irect;
 		if (fz_is_empty_irect(area))
 			area.y0 = 0, area.y1 = dy;
@@ -1960,7 +1960,7 @@ convert_pixmap_for_painting(fz_context *ctx, fz_pixmap *pixmap, fz_matrix ctm, f
 	}
 	else
 	{
-		/* Cove: of a tall picture one tile or strip shows only some rows. */
+		/* Cove: of a tall picture one tile shows only some rows. */
 		fz_irect area = find_src_area_required(ctm, pixmap->w, pixmap->h, clip);
 		if (fz_is_empty_irect(area))
 			area.y0 = 0, area.y1 = pixmap->h;
@@ -2078,9 +2078,7 @@ fz_draw_fill_image(fz_context *ctx, fz_device *devp, fz_image *image, fz_matrix 
 	if (color_params.op == 0)
 		eop = NULL;
 
-	if (image->cove_exact)
-		local_ctm = fz_make_matrix(image->w, 0, 0, image->h, roundf(local_ctm.e), roundf(local_ctm.f));
-	else if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
+	if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
 		local_ctm = fz_gridfit_matrix(devp->flags & FZ_DEVFLAG_GRIDFIT_AS_TILED, local_ctm);
 
 	src_area = find_src_area_required(local_ctm, image->w, image->h, clip);
@@ -2128,7 +2126,7 @@ fz_draw_fill_image(fz_context *ctx, fz_device *devp, fz_image *image, fz_matrix 
 		if (conversion_required && !after)
 			pixmap = convert_pixmap_for_painting(ctx, pixmap, local_ctm, clip, model, src_cs, state->dest, color_params, dev, &eop);
 
-		if (!image->cove_exact && !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
+		if (!(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
 		{
 			int gridfit = alpha == 1.0f && !(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3);
 			fz_pixmap *scaled = fz_transform_pixmap(ctx, dev, pixmap, &local_ctm, state->dest->x, state->dest->y, dx, dy, gridfit, &clip);
@@ -2161,7 +2159,7 @@ fz_draw_fill_image(fz_context *ctx, fz_device *devp, fz_image *image, fz_matrix 
 				pixmap = convert_pixmap_for_painting(ctx, pixmap, local_ctm, clip, model, src_cs, state->dest, color_params, dev, &eop);
 		}
 
-		fz_paint_image(ctx, state->dest, &state->scissor, state->shape, state->group_alpha, pixmap, local_ctm, alpha * 255, !image->cove_exact && !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES), eop);
+		fz_paint_image(ctx, state->dest, &state->scissor, state->shape, state->group_alpha, pixmap, local_ctm, alpha * 255, !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES), eop);
 
 		if (state->blendmode & FZ_BLEND_KNOCKOUT && alpha != 1)
 			fz_knockout_end(ctx, dev);
@@ -2294,9 +2292,7 @@ fz_draw_clip_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 		return;
 	}
 
-	if (image->cove_exact)
-		local_ctm = fz_make_matrix(image->w, 0, 0, image->h, roundf(local_ctm.e), roundf(local_ctm.f));
-	else if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
+	if (!(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3))
 		local_ctm = fz_gridfit_matrix(devp->flags & FZ_DEVFLAG_GRIDFIT_AS_TILED, local_ctm);
 
 	src_area = find_src_area_required(local_ctm, image->w, image->h, clip);
@@ -2363,7 +2359,7 @@ fz_draw_clip_image_mask(fz_context *ctx, fz_device *devp, fz_image *image, fz_ma
 		state[1].blendmode |= FZ_BLEND_ISOLATED;
 		state[1].scissor = bbox;
 
-		if (!image->cove_exact && !(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
+		if (!(devp->hints & FZ_DONT_INTERPOLATE_IMAGES) && ctx->tuning->image_scale(ctx->tuning->image_scale_arg, dx, dy, pixmap->w, pixmap->h))
 		{
 			int gridfit = !(dev->flags & FZ_DRAWDEV_FLAGS_TYPE3);
 			scaled = fz_transform_pixmap(ctx, dev, pixmap, &local_ctm, state->dest->x, state->dest->y, dx, dy, gridfit, &clip);

@@ -443,6 +443,7 @@ struct Markup {
     /// Marked-up exports in flight to disk.
     exporting: usize,
     shown: bool,
+    made: Instant,
 }
 
 impl Markup {

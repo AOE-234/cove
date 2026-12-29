@@ -494,6 +494,38 @@ fn first_typed_photo_grade_reaches_export_close_export_and_print() {
 }
 
 #[test]
+fn quit_pressed_as_a_saved_window_goes_away_still_quits() {
+    for system in [false, true] {
+        let (_first, a) = form_in_folder();
+        let (_second, b) = form_in_folder();
+        let (mut d, w) = Driver::new().with_file(&a);
+        let other = d.open(&b);
+        d.edit(w, note("Mine"));
+        d.send(Message::CloseRequested(w));
+        wait_for(&mut d, "the close asked of the Mac", |d| {
+            d.prev.closing.is_empty()
+        });
+        assert!(d.prev.windows.contains_key(&w));
+        // Nothing the document thread is asked now is answered in time.
+        let release = d.block_pdf_worker(w, LIMIT);
+        if system {
+            system_quit(&mut d);
+        } else {
+            d.quit(other);
+        }
+        wait_for(&mut d, "the window gone", |d| d.closed.contains(&w));
+        release();
+        wait_for(&mut d, "Quit", |d| {
+            d.exited || d.prev.system_quit_replies == [true]
+        });
+        assert_eq!(d.tabs(other).len(), 1);
+        assert_eq!(d.prev.windows.len(), 1, "the closed window came back");
+        assert_eq!(notes_on_disk(&a), ["Mine"]);
+        assert!(notes_on_disk(&b).is_empty());
+    }
+}
+
+#[test]
 fn menu_quit_can_stop_waiting_for_a_closed_windows_last_write() {
     let (_first, a) = form_in_folder();
     let (_second, b) = form_in_folder();

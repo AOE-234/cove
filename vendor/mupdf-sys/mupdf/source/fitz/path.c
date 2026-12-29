@@ -162,11 +162,6 @@ fz_drop_path(fz_context *ctx, const fz_path *pathc)
 	}
 }
 
-int fz_cove_path_steps(const fz_path *path)
-{
-	return path->packed == FZ_PATH_UNPACKED ? path->cmd_len : 0;
-}
-
 int fz_packed_path_size(const fz_path *path)
 {
 	switch (path->packed)

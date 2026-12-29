@@ -2077,8 +2077,6 @@ fz_prepare_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 {
 	fz_device *dev;
 	fz_rect d1_rect;
-	/* Cove: a glyph is not on the page yet, so there are no pixels for it. */
-	fz_cove_target *target = ctx->cove_target;
 
 	/* We've not already loaded this one! */
 	assert(font->t3lists[gid] == NULL);
@@ -2096,7 +2094,6 @@ fz_prepare_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 			FZ_DEVFLAG_LINEWIDTH_UNDEFINED |
 			FZ_DEVFLAG_DASH_PATTERN_UNDEFINED;
 
-	ctx->cove_target = NULL;
 	fz_try(ctx)
 	{
 		font->t3run(ctx, font->t3doc, font->t3resources, font->t3procs[gid], dev, fz_identity, NULL, NULL, NULL, NULL);
@@ -2106,7 +2103,6 @@ fz_prepare_t3_glyph(fz_context *ctx, fz_font *font, int gid)
 	}
 	fz_always(ctx)
 	{
-		ctx->cove_target = target;
 		fz_drop_device(ctx, dev);
 	}
 	fz_catch(ctx)

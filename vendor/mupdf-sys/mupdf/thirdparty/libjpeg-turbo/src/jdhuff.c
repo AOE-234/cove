@@ -8,6 +8,10 @@
  * libjpeg-turbo Modifications:
  * Copyright (C) 2009-2011, 2016, 2018-2019, 2022, D. R. Commander.
  * Copyright (C) 2018, Matthias Räncker.
+ * Cove Modifications:
+ * Copyright (C) 2026, the Cove authors.
+ * Changed: the quick way with restart markers, and all from
+ * jpeg_read_large()'s tables on at the end.
  * For conditions of distribution and use, see the accompanying README.ijg
  * file.
  *
@@ -834,5 +838,311 @@ jinit_huff_decoder(j_decompress_ptr cinfo)
   /* Mark tables unallocated */
   for (i = 0; i < NUM_HUFF_TBLS; i++) {
     entropy->dc_derived_tbls[i] = entropy->ac_derived_tbls[i] = NULL;
+  }
+}
+
+
+/* Cove: a second way to read the same values, for large baseline pictures. All
+ * that follows is only used after jpeg_read_large(), and nothing before it was
+ * changed for it.
+ */
+
+/* One look at a table gives the next value of a block, or the next two,
+ * as most take few bits together with their codes. An entry holds, from the
+ * lowest bit on, how many bits it takes, whether it is of any use
+ * (VALUES_LONG: the bits are too few for one value) or ends the block, where in
+ * the block the first and the second value go and the next one after them, and
+ * the two values. Where there is no second value, it is a zero for a place that
+ * is zero anyway.
+ */
+#define VALUES_LOOKAHEAD  11
+#define VALUES_BITS(entry)  ((entry) & 63)
+#define VALUES_LONG  64
+#define VALUES_END  128
+#define VALUES_FIRST(entry)  ((entry) >> 8 & 0xFF)
+#define VALUES_SECOND(entry)  ((entry) >> 16 & 0xFF)
+#define VALUES_NEXT(entry)  ((entry) >> 24 & 0xFF)
+#define FIRST_VALUE(entry)  ((int)(short)((entry) >> 32))
+#define SECOND_VALUE(entry)  ((int)(short)((entry) >> 48))
+
+LOCAL(void)
+make_values_table(boolean isDC, d_derived_tbl *codes, uint64_t *entry)
+{
+  unsigned int i;
+
+  for (i = 0; i < (1 << VALUES_LOOKAHEAD); i++, entry++) {
+    int used = 0, place = 0, found = 0;
+    int places[2] = { 0, 0 }, values[2] = { 0, 0 };
+    uint64_t end = 0;
+
+    while (found < 2) {
+      unsigned int bits = (i << used) & ((1 << VALUES_LOOKAHEAD) - 1);
+      int code = codes->lookup[bits >> (VALUES_LOOKAHEAD - HUFF_LOOKAHEAD)];
+      int length = code >> HUFF_LOOKAHEAD, size = code & 15;
+      int zeros = code >> 4 & 15;
+
+      if (length > HUFF_LOOKAHEAD || used + length + size > VALUES_LOOKAHEAD)
+        break;
+      used += length + size;
+      if (!isDC && size == 0 && zeros != 15) {
+        end = VALUES_END;
+        break;
+      }
+      if (size) {
+        int value = (bits >> (VALUES_LOOKAHEAD - length - size)) & ((1 << size) - 1);
+        values[found] = value < 1 << (size - 1) ? value - (1 << size) + 1 : value;
+      }
+      places[found++] = place + zeros;
+      place += zeros + 1;
+      if (isDC)
+        break;
+    }
+    if (found < 2)
+      places[1] = place;
+    if (found == 0)
+      places[0] = place;
+    *entry = used == 0 ? VALUES_LONG :
+      (uint64_t)used | end | places[0] << 8 | places[1] << 16 |
+      (uint64_t)place << 24 |
+      (uint64_t)(unsigned short)values[0] << 32 |
+      (uint64_t)(unsigned short)values[1] << 48;
+  }
+}
+
+
+typedef struct {
+  huff_entropy_decoder huff;    /* first, as cinfo->entropy points to it */
+  uint64_t *dc_values[NUM_HUFF_TBLS];
+  uint64_t *ac_values[NUM_HUFF_TBLS];
+} large_entropy_decoder;
+
+typedef large_entropy_decoder *large_entropy_ptr;
+
+_Static_assert(sizeof(large_entropy_decoder) + 2 * NUM_HUFF_TBLS *
+               (sizeof(uint64_t) << VALUES_LOOKAHEAD) <=
+               JPEG_LARGE_TABLES * sizeof(JBLOCK), "room for all tables");
+
+/* The next bits of the data, from the highest one on. Those after
+ * the first `count` are zero, or what the next bytes have there anyway.
+ */
+typedef struct {
+  const JOCTET *in;
+  uint64_t bits;
+  int count;
+  boolean marker;               /* zeros follow, as the data ends at a marker */
+} value_reader;
+
+LOCAL(void)
+refill_by_bytes(value_reader *reader)
+{
+  while (reader->count < 56) {
+    uint64_t c = *reader->in;
+    if (c != 0xFF)
+      reader->in++;
+    else if (reader->in[1] == 0)
+      reader->in += 2;
+    else {
+      reader->marker = TRUE;
+      c = 0;
+    }
+    reader->bits |= c << (56 - reader->count);
+    reader->count += 8;
+  }
+}
+
+/* There are at least 56 bits then. */
+#define REFILL(reader) { \
+  uint64_t next; \
+  memcpy(&next, (reader).in, 8); \
+  next = __builtin_bswap64(next); \
+  if (next & ~(next + 0x0101010101010101) & 0x8080808080808080) \
+    refill_by_bytes(&(reader));         /* one of them could be 0xFF */ \
+  else { \
+    (reader).bits |= next >> (reader).count; \
+    (reader).in += (63 - (reader).count) >> 3; \
+    (reader).count |= 56; \
+  } \
+}
+
+#define TAKE(reader, n)  ((reader).bits <<= (n), (reader).count -= (n))
+
+/* The next code and its value, which take up to 32 bits together. Returns the
+ * zeros before it, or -1 at the end of the block.
+ */
+LOCAL(int)
+read_value(value_reader *reader, d_derived_tbl *codes, boolean isDC, int *value)
+{
+  int symbol = codes->lookup[reader->bits >> (64 - HUFF_LOOKAHEAD)];
+  int length = symbol >> HUFF_LOOKAHEAD, size, zeros;
+
+  if (length > HUFF_LOOKAHEAD) {
+    while ((JLONG)(reader->bits >> (64 - length)) > codes->maxcode[length])
+      length++;
+    symbol = length > 16 ? 0 : codes->pub->huffval[
+      (int)((JLONG)(reader->bits >> (64 - length)) + codes->valoffset[length]) & 0xFF];
+  }
+  TAKE(*reader, length);
+  size = symbol & 15;
+  zeros = symbol >> 4 & 15;
+  *value = 0;
+  if (size) {
+    int bits = (int)(reader->bits >> (64 - size));
+    *value = HUFF_EXTEND(bits, size);
+    TAKE(*reader, size);
+  } else if (!isDC && zeros != 15)
+    return -1;
+  return zeros;
+}
+
+
+#if defined(__has_feature)
+#if __has_feature(undefined_behavior_sanitizer)
+__attribute__((no_sanitize("signed-integer-overflow"),
+               no_sanitize("unsigned-integer-overflow")))
+#endif
+#endif
+LOCAL(boolean)
+read_mcu(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
+{
+  large_entropy_ptr large = (large_entropy_ptr)cinfo->entropy;
+  huff_entropy_ptr entropy = &large->huff;
+  value_reader reader;
+  savable_state state = entropy->saved;
+  JBLOCK unused;
+  int blkn;
+
+  reader.in = cinfo->src->next_input_byte;
+  reader.count = entropy->bitstate.bits_left;
+  reader.marker = FALSE;
+  if (reader.count > 63)
+    return FALSE;
+  reader.bits = reader.count ?
+    (uint64_t)entropy->bitstate.get_buffer << (64 - reader.count) : 0;
+
+  for (blkn = 0; blkn < cinfo->blocks_in_MCU; blkn++) {
+    int ci = cinfo->MCU_membership[blkn];
+    jpeg_component_info *compptr = cinfo->cur_comp_info[ci];
+    d_derived_tbl *codes = entropy->dc_cur_tbls[blkn];
+    const uint64_t *table = large->dc_values[compptr->dc_tbl_no];
+    JCOEF *block = MCU_data ? *MCU_data[blkn] : unused;
+    uint64_t entry;
+    int k = 1, value, zeros, looks;
+
+    REFILL(reader)
+    entry = table[reader.bits >> (64 - VALUES_LOOKAHEAD)];
+    if (entry & VALUES_LONG)
+      read_value(&reader, codes, TRUE, &value);
+    else {
+      TAKE(reader, VALUES_BITS(entry));
+      value = FIRST_VALUE(entry);
+    }
+    if (entropy->dc_needed[blkn]) {
+      /* About an overflow, see decode_mcu_slow(). */
+      state.last_dc_val[ci] += value;
+      block[0] = (JCOEF)state.last_dc_val[ci];
+    }
+
+    codes = entropy->ac_cur_tbls[blkn];
+    table = large->ac_values[compptr->ac_tbl_no];
+    if (!entropy->ac_needed[blkn])
+      block = unused;
+    do {
+      REFILL(reader)
+      for (looks = 0; looks < 56 / VALUES_LOOKAHEAD; looks++) {
+        int next;
+        entry = table[reader.bits >> (64 - VALUES_LOOKAHEAD)];
+        next = k + (int)VALUES_NEXT(entry);
+        /* A block that is full has no code for its end. */
+        if ((entry & VALUES_LONG) || next >= DCTSIZE2) {
+          REFILL(reader)
+          zeros = read_value(&reader, codes, FALSE, &value);
+          if (zeros < 0)
+            goto block_done;
+          k += zeros;
+          block[jpeg_natural_order[k]] = (JCOEF)value;
+          if (++k >= DCTSIZE2)
+            goto block_done;
+          break;
+        }
+        TAKE(reader, VALUES_BITS(entry));
+        block[jpeg_natural_order[k + VALUES_FIRST(entry)]] = (JCOEF)FIRST_VALUE(entry);
+        block[jpeg_natural_order[k + VALUES_SECOND(entry)]] = (JCOEF)SECOND_VALUE(entry);
+        k = next;
+        if (entry & VALUES_END)
+          goto block_done;
+      }
+    } while (TRUE);
+block_done:;
+  }
+
+  if (reader.marker)
+    return FALSE;
+
+  cinfo->src->bytes_in_buffer -= reader.in - cinfo->src->next_input_byte;
+  cinfo->src->next_input_byte = reader.in;
+  entropy->bitstate.bits_left = reader.count;
+  entropy->bitstate.get_buffer = reader.bits >> 1 >> (63 - reader.count);
+  entropy->saved = state;
+  return TRUE;
+}
+
+
+/* The bytes that must be there before read_mcu(), as it does not look for the
+ * end: a block takes up to 64 codes of 16 bits with 15 bits after each, and all
+ * bytes may be 0xFF with a zero after it. Once for all blocks come the bits that
+ * the reader holds, and the 8 bytes that it looks at.
+ */
+#define MOST_BLOCK_BYTES  (DCTSIZE2 * (16 + 15) / 8)
+#define READER_BYTES  16
+_Static_assert(2 * MOST_BLOCK_BYTES <= BUFSIZE &&
+               2 * (MOST_BLOCK_BYTES + 8) + 8 <= BUFSIZE + READER_BYTES,
+               "decode_mcu_large() could read past the data");
+
+/* Takes the place of decode_mcu(), which still does all that is not usual. */
+METHODDEF(boolean)
+decode_mcu_large(j_decompress_ptr cinfo, JBLOCKROW *MCU_data)
+{
+  huff_entropy_ptr entropy = (huff_entropy_ptr)cinfo->entropy;
+
+  if ((cinfo->restart_interval && entropy->restarts_to_go <= 1) ||
+      cinfo->src->bytes_in_buffer <
+        BUFSIZE * (size_t)cinfo->blocks_in_MCU + READER_BYTES ||
+      cinfo->unread_marker != 0 || entropy->pub.insufficient_data)
+    return decode_mcu(cinfo, MCU_data);
+
+  if (!read_mcu(cinfo, MCU_data) && !decode_mcu_slow(cinfo, MCU_data))
+    return FALSE;
+  if (cinfo->restart_interval)
+    entropy->restarts_to_go--;
+  return TRUE;
+}
+
+
+/* See jpegint.h. */
+GLOBAL(void)
+jpeg_read_large(j_decompress_ptr cinfo, void *room)
+{
+  large_entropy_ptr large = (large_entropy_ptr)room;
+  uint64_t *table = (uint64_t *)(large + 1);
+  int ci;
+
+  memset(large, 0, sizeof(*large));
+  large->huff = *(huff_entropy_ptr)cinfo->entropy;
+  large->huff.pub.decode_mcu = decode_mcu_large;
+  cinfo->entropy = &large->huff.pub;
+
+  for (ci = 0; ci < cinfo->comps_in_scan; ci++) {
+    int dc = cinfo->cur_comp_info[ci]->dc_tbl_no;
+    int ac = cinfo->cur_comp_info[ci]->ac_tbl_no;
+    if (large->dc_values[dc] == NULL) {
+      make_values_table(TRUE, large->huff.dc_derived_tbls[dc], table);
+      large->dc_values[dc] = table;
+      table += 1 << VALUES_LOOKAHEAD;
+    }
+    if (large->ac_values[ac] == NULL) {
+      make_values_table(FALSE, large->huff.ac_derived_tbls[ac], table);
+      large->ac_values[ac] = table;
+      table += 1 << VALUES_LOOKAHEAD;
+    }
   }
 }

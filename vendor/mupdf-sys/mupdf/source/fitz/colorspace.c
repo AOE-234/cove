@@ -33,7 +33,6 @@
 
 #include <CoreGraphics/CoreGraphics.h>
 #include <CommonCrypto/CommonDigest.h>
-#include <dispatch/dispatch.h>
 #include <Accelerate/Accelerate.h>
 
 /* The viewer's Metal layer is untagged. Only embedded wide RGB needs a
@@ -1027,67 +1026,6 @@ fz_find_icc_link(fz_context *ctx,
 }
 
 #endif
-
-typedef struct
-{
-	fz_context *ctx;
-	fz_colorspace *cs;
-	fz_color_params params;
-	int pictures;
-} ready_job;
-
-static void
-ready_colors(void *job_)
-{
-	ready_job *job = job_;
-	fz_context *ctx = job->ctx;
-	fz_icc_link *link = NULL;
-
-	fz_var(link);
-
-	fz_try(ctx)
-		link = fz_find_icc_link(ctx, job->cs, 0, fz_device_rgb(ctx), 0, NULL, job->params, !job->pictures, job->pictures, 0);
-	fz_always(ctx)
-	{
-		fz_drop_icc_link(ctx, link);
-		fz_drop_colorspace(ctx, job->cs);
-		fz_free(ctx, job);
-	}
-	fz_catch(ctx)
-		fz_ignore_error(ctx); /* It is tried again, and reported, when it is needed. */
-	fz_drop_context(ctx);
-}
-
-void
-fz_cove_ready_colors(fz_context *ctx, fz_colorspace *cs, fz_color_params params, int pictures)
-{
-	ready_job *job;
-
-	if (!ctx->cove_target || !ctx->cove_target->color_jobs)
-		return;
-	if (cs->type == FZ_COLORSPACE_INDEXED)
-		cs = cs->u.indexed.base;
-	if (cs->type == FZ_COLORSPACE_SEPARATION)
-		cs = cs->u.separation.base;
-	/* Nothing to do for the first, and very little for the second. */
-	if (!ctx->icc_enabled || (params.ri & FZ_RI_IN_SOFTMASK) || cs->type == FZ_COLORSPACE_INDEXED || cs->type == FZ_COLORSPACE_SEPARATION ||
-		!memcmp(cs->u.icc.md5, fz_device_rgb(ctx)->u.icc.md5, 16) || cs == fz_device_gray(ctx))
-		return;
-	job = fz_malloc_no_throw(ctx, sizeof *job);
-	if (!job)
-		return;
-	job->ctx = fz_clone_context(ctx);
-	if (!job->ctx)
-	{
-		fz_free(ctx, job);
-		return;
-	}
-	job->ctx->cove_target = NULL;
-	job->cs = fz_keep_colorspace(ctx, cs);
-	job->params = params;
-	job->pictures = pictures;
-	dispatch_group_async_f(ctx->cove_target->color_jobs, dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), job, ready_colors);
-}
 
 /* Color conversions */
 

@@ -1,4 +1,25 @@
-use super::*;
+use crate::common::{assemble_pdf, stream_object};
+use crate::harness::render_page;
+
+fn one_page(size: usize, resources: &str, content: &str, others: &[Vec<u8>]) -> Vec<u8> {
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {size} {size}] /Contents 4 0 R \
+             /Resources << {resources} >> >>"
+        )
+        .into_bytes(),
+        stream_object("", content.as_bytes()),
+    ];
+    objects.extend_from_slice(others);
+    assemble_pdf(&objects)
+}
+
+const WHITE: [u8; 4] = [255; 4];
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
 
 #[test]
 fn reused_forms_keep_the_callers_clip_placement_and_inherited_ink() {
@@ -11,15 +32,10 @@ fn reused_forms_keep_the_callers_clip_placement_and_inherited_ink() {
             stream_object("", b"q 1 0 0 rg 0 0 10 20 re W n /F Do Q 0 0 1 rg 1 0 0 1 30 0 cm /F Do"),
             stream_object("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", form.as_bytes()),
         ]);
-        let doc = PdfDocument::from_static(pdf.leak()).unwrap();
-        let page = doc.load_page(0).unwrap();
-        for _ in 0..2 {
-            let row = drawn(&page);
-            let rgb = |x: usize| &row[3 * x..3 * x + 3];
-            assert_eq!(rgb(5), if ink == "q" { [255, 0, 0] } else { [0, 255, 0] });
-            assert_eq!(rgb(15), [255; 3]);
-            assert_eq!(rgb(35), if ink == "q" { [0, 0, 255] } else { [0, 255, 0] });
-        }
+        let row = render_page(&pdf, 60, 20);
+        assert_eq!(row[5], if ink == "q" { RED } else { GREEN });
+        assert_eq!(row[15], WHITE);
+        assert_eq!(row[35], if ink == "q" { BLUE } else { GREEN });
     }
 }
 
@@ -34,13 +50,11 @@ fn nested_groups_obey_visibility_and_inherit_both_inks_and_line_width() {
         stream_object("/Type /XObject /Subtype /Form /BBox [0 0 30 30] /Group << /S /Transparency /I true >> /Resources << >>", b"5 5 20 20 re f 5 5 20 20 re S"),
         b"<< /Type /OCG /Name (hidden) >>".to_vec(),
     ]);
-    let doc = PdfDocument::from_bytes(&pdf).unwrap();
-    let pixels = drawn(&doc.load_page(0).unwrap());
-    let mid = &pixels.as_chunks::<3>().0[15 * 90..];
-    assert_eq!(mid[15], [255; 3]);
-    assert_eq!(mid[45], [255, 0, 0]);
-    assert_eq!(mid[33], [0, 0, 255]);
-    assert_eq!(mid[75], [0, 255, 0]);
+    let mid = &render_page(&pdf, 90, 30)[15 * 90..];
+    assert_eq!(mid[15], WHITE);
+    assert_eq!(mid[45], RED);
+    assert_eq!(mid[33], BLUE);
+    assert_eq!(mid[75], GREEN);
 }
 
 #[test]
@@ -50,19 +64,16 @@ fn disjoint_clips_never_paint_the_gap_or_hand_it_back_as_a_clip() {
         "0 0 m 30 0 l 15 30 l h W n 0 0 30 30 re f",
         "0 0 0 1 k 0 0 30 30 re f",
     ] {
-        let content = format!(
-            "{} q 0 0 10 10 re W n 20 20 10 10 re W n {end} Q 1 0 0 rg 0 0 2 2 re f",
-            "0 g ".repeat(530_000)
-        );
-        let doc = one_page(30, "", "", content.as_bytes());
-        let pixels = drawn(&doc.load_page(0).unwrap());
-        assert_eq!(pixels.as_chunks::<3>().0[15 * 30 + 15], [255; 3], "{end}");
-        assert_eq!(pixels.as_chunks::<3>().0[29 * 30], [255, 0, 0]);
+        let content =
+            format!("q 0 0 10 10 re W n 20 20 10 10 re W n {end} Q 1 0 0 rg 0 0 2 2 re f");
+        let pixels = render_page(&one_page(30, "", &content, &[]), 30, 30);
+        assert_eq!(pixels[15 * 30 + 15], WHITE, "{end}");
+        assert_eq!(pixels[29 * 30], RED);
     }
 }
 
 #[test]
-fn long_runs_honor_the_default_rgb_and_gray_profiles() {
+fn plain_colors_go_by_the_default_profiles_of_the_page() {
     for (space, profile, ink) in [
         (
             "RGB",
@@ -77,14 +88,8 @@ fn long_runs_honor_the_default_rgb_and_gray_profiles() {
     ] {
         let resources = format!("/ColorSpace << /Default{space} [/{profile}] >>");
         let mark = format!("{ink} 0 0 20 20 re f");
-        let render = |content: &str| {
-            let doc = one_page(20, &resources, "", content.as_bytes());
-            drawn(&doc.load_page(0).unwrap())
-        };
-        let reference = render(&mark);
-        assert!(reference[0] > 160, "{space} {:?}", &reference[..3]);
-        let long = render(&format!("{}{mark}", "1 w ".repeat(530_000)));
-        assert_eq!(&long[..3], &reference[..3], "{space}");
+        let shown = render_page(&one_page(20, &resources, &mark, &[]), 20, 20)[0];
+        assert!(shown[0] > 160, "{space} {shown:?}");
     }
 }
 
@@ -94,13 +99,9 @@ fn a_clip_covering_the_page_can_still_cut_each_pattern_cell() {
         "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [-200 0 200 20] /XStep 400 /YStep 20 /Resources << >>",
         b"0 0 300 300 re W n 1 0 0 rg -200 0 400 20 re f",
     );
-    let doc = with_shading(
-        "/Pattern << /C 6 0 R >>",
-        "/S sh 1 g 0 0 300 300 re f /Pattern cs /C scn 0 0 300 300 re f",
-        &[cell],
-    );
-    let image = drawn(&doc.load_page(0).unwrap());
-    let row = &image.as_chunks::<3>().0[150 * 300..];
-    assert_eq!(row[100], [255, 0, 0]);
-    assert_eq!(row[250], [255; 3]);
+    let content = "/Pattern cs /C scn 0 0 300 300 re f";
+    let page = one_page(300, "/Pattern << /C 5 0 R >>", content, &[cell]);
+    let row = &render_page(&page, 300, 300)[150 * 300..];
+    assert_eq!(row[100], RED);
+    assert_eq!(row[250], WHITE);
 }

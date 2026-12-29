@@ -98,15 +98,11 @@ fn main() {
     // Whole folders: a change to a header rebuilds what includes it too.
     println!("cargo:rerun-if-changed=mupdf");
     println!("cargo:rerun-if-changed=wrapper");
-    // The display's colors, see mupdf/source/fitz/colorspace.c, and the kernels
-    // for the graphics processor in wrapper/metal.
-    for framework in [
-        "CoreGraphics",
-        "Accelerate",
-        "CoreFoundation",
-        "Foundation",
-        "Metal",
-    ] {
+    // Another working copy built into the same folder: its files may be older
+    // than the last build and still be different (.cargo/config.toml).
+    println!("cargo:rerun-if-env-changed=COVE_WORKING_COPY");
+    // The display's colors, see mupdf/source/fitz/colorspace.c.
+    for framework in ["CoreGraphics", "Accelerate", "CoreFoundation"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
     // The Mac's own zlib unpacks nearly twice as fast as the one here, which only
@@ -246,19 +242,6 @@ fn main() {
                 .define("MUTEX_pthread", "1");
         },
     );
-    compile(
-        vec![
-            "wrapper/metal/cove_metal.m".into(),
-            "wrapper/metal/cove_metal_ps4_compiler.c".into(),
-            "wrapper/metal/cove_metal_ps4_ranges.c".into(),
-        ],
-        &|build| {
-            build.opt_level(3).flag("-fobjc-arc");
-            if arm64 {
-                build.flag("-mcpu=apple-m1");
-            }
-        },
-    );
     cc::Build::new().objects(objects).compile("mupdf");
 
     bindings();
@@ -266,13 +249,12 @@ fn main() {
 
 fn bindings() {
     let mut builder = bindgen::builder()
-        .header("wrapper/metal/cove_metal.h")
         .clang_arg("-Imupdf/include")
         .allowlist_recursively(false)
         .allowlist_type("FILE")
         .opaque_type("FILE")
         .allowlist_type("cmap_splay")
-        .allowlist_item("(fz|FZ|pdf|PDF|mupdf|cove|COVE)_.*")
+        .allowlist_item("(fz|FZ|pdf|PDF|mupdf)_.*")
         // These take a va_list.
         .blocklist_function("fz_vthrow")
         .blocklist_function("fz_vwarn")

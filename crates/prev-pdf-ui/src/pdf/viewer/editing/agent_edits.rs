@@ -172,6 +172,12 @@ impl PdfViewer {
             EditMessage::Undo | EditMessage::Redo => {
                 let redo = matches!(message, EditMessage::Redo);
                 if !self.undo_state().available(redo) {
+                    let typing = self.edit.text.is_some() || self.edit.typing_field();
+                    if self.page_changes_in_flight > 0 && !typing {
+                        let early = &mut self.edit.pressed_early;
+                        // Undo and Redo, one after the other, change nothing.
+                        *early = early.is_none_or(|first| first == redo).then_some(redo);
+                    }
                     return Task::none();
                 }
                 if let Some(edit) = &mut self.edit.text {

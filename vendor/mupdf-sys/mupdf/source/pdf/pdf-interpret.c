@@ -22,7 +22,6 @@
 
 #include "mupdf/fitz.h"
 #include "pdf-annot-imp.h"
-#include "pdf-cove.h"
 
 #include <string.h>
 #include <math.h>
@@ -1842,19 +1841,6 @@ pdf_obj *pdf_processor_pop_resources(fz_context *ctx, pdf_processor *proc)
 	return res;
 }
 
-/* Cove: some of the contents, which end behind an operator. */
-static void
-process_bytes(fz_context *ctx, pdf_processor *proc, pdf_csi *csi, const unsigned char *data, size_t length)
-{
-	fz_stream *stm = fz_open_memory(ctx, data, length);
-	fz_try(ctx)
-		pdf_process_stream(ctx, proc, csi, stm);
-	fz_always(ctx)
-		fz_drop_stream(ctx, stm);
-	fz_catch(ctx)
-		fz_rethrow(ctx);
-}
-
 void
 pdf_process_raw_contents(fz_context *ctx, pdf_processor *proc, pdf_document *doc, pdf_obj *stmobj, fz_cookie *cookie)
 {
@@ -1873,11 +1859,8 @@ pdf_process_raw_contents(fz_context *ctx, pdf_processor *proc, pdf_document *doc
 	fz_try(ctx)
 	{
 		fz_defer_reap_start(ctx);
-		if (!pdf_cove_read_contents(ctx, proc, &csi, stmobj, process_bytes))
-		{
-			stm = pdf_open_contents_stream(ctx, doc, stmobj);
-			pdf_process_stream(ctx, proc, &csi, stm);
-		}
+		stm = pdf_open_contents_stream(ctx, doc, stmobj);
+		pdf_process_stream(ctx, proc, &csi, stm);
 		pdf_process_end(ctx, proc, &csi);
 	}
 	fz_always(ctx)

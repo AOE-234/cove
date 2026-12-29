@@ -10,6 +10,9 @@
  * Copyright (C) 2015-2017, 2019, 2021-2022, 2024-2026, D. R. Commander.
  * Copyright (C) 2015, Google, Inc.
  * Copyright (C) 2021, Alex Richardson.
+ * Cove Modifications:
+ * Copyright (C) 2026, the Cove authors.
+ * Added: jpeg_read_large() and JPEG_LARGE_TABLES.
  * For conditions of distribution and use, see the accompanying README.ijg
  * file.
  *
@@ -604,6 +607,12 @@ EXTERN(void) j12init_d_post_controller(j_decompress_ptr cinfo,
                                        boolean need_full_buffer);
 EXTERN(void) jinit_input_controller(j_decompress_ptr cinfo);
 EXTERN(void) jinit_marker_reader(j_decompress_ptr cinfo);
+/* Cove: from here on the values of a baseline picture are read through `cinfo`
+ * in a way that is faster, but needs room for its tables: JPEG_LARGE_TABLES
+ * blocks of 64 values. No other copy of `cinfo` is changed.
+ */
+#define JPEG_LARGE_TABLES  1028
+EXTERN(void) jpeg_read_large(j_decompress_ptr cinfo, void *room);
 EXTERN(void) jinit_huff_decoder(j_decompress_ptr cinfo);
 EXTERN(void) jinit_phuff_decoder(j_decompress_ptr cinfo);
 EXTERN(void) jinit_arith_decoder(j_decompress_ptr cinfo);

@@ -92,8 +92,7 @@ fn a_font_with_a_width_for_each_of_its_65536_letters_keeps_them_all() {
     assert_eq!(last, (65_535, 65_535, 65_535 % 999));
 }
 
-/// The font that stands in is one for all files. Drawing leaves out what only
-/// text needs, and search then found nothing.
+/// The font that stands in is one for all files, and a page is drawn before it is searched.
 #[test]
 fn text_in_a_missing_font_is_found_after_the_page_was_drawn() {
     let bytes = assemble_pdf(&[
@@ -104,21 +103,8 @@ fn text_in_a_missing_font_is_found_after_the_page_was_drawn() {
             .to_vec(),
         stream_object("", b"BT /Nope 40 Tf 20 30 Td (abc) Tj ET"),
     ]);
-    let (_dir, document) = open_doc(&bytes);
-    let drawn = || render_page(&bytes, 200, 100);
-    let text = || page_text(&*document.display(0).unwrap());
-    let page = mupdf::pdf::PdfDocument::from_static(bytes.clone().leak()).unwrap();
-    let page = page.load_page(0).unwrap();
-    let only_drawn = || {
-        let drawn = prev_pdf::banded::draw_page(&page, &mupdf::Matrix::IDENTITY).unwrap();
-        drawn.strips.concat()
-    };
-
-    let first = only_drawn();
-    assert!(first.iter().any(|ink| *ink < 40));
-    assert_eq!(text(), "abc");
-    let shown = drawn();
+    let shown = render_page(&bytes, 200, 100);
     assert!(shown.iter().any(|pixel| pixel[0] < 40));
-    assert!(first == only_drawn());
-    assert_eq!(text(), "abc");
+    let (_dir, document) = open_doc(&bytes);
+    assert_eq!(page_text(&*document.display(0).unwrap()), "abc");
 }

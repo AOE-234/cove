@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::common::{assemble_pdf, stream_object};
 use crate::harness::{open_doc, render_page, render_pixel};
-use cove_pdf_kernels::test_rng::Rng;
+use crate::random::Rng;
 
 const WHITE: [u8; 3] = [255, 255, 255];
 const RED: [u8; 3] = [255, 0, 0];
@@ -318,7 +318,7 @@ fn each_channel_of_an_enlarged_picture_looks_as_it_does_by_itself() {
     let mut rng = Rng::new(9);
     for (w, h) in [(1, 1), (2, 3), (3, 2), (7, 5), (40, 30)] {
         let rgb: Vec<[u8; 3]> = (0..w * h)
-            .map(|_| rng.next().to_le_bytes()[..3].try_into().unwrap())
+            .map(|_| rng.next_u64().to_le_bytes()[..3].try_into().unwrap())
             .collect();
         for place in [
             "87 0 0 70.3 6.4 10.7",

@@ -450,6 +450,7 @@ impl ImageWindow {
             discarded_for_quit: None,
             exporting: 0,
             shown: false,
+            made: Instant::now(),
         });
         Task::batch([
             Task::batch([opening, device]).map(wrap(index)),
@@ -474,7 +475,7 @@ impl ImageWindow {
         markup.window.set_pointer_over_outer_sidebar(over_sidebar);
         let mut task = markup.window.update(message);
         self.markup_tools = markup.window.markup_tools();
-        markup.shown |= markup.window.pictured();
+        markup.shown |= markup.takes_over();
         // MuPDF keeps the file open, so it can go now; nothing is left
         // behind however the app ends.
         if opened {

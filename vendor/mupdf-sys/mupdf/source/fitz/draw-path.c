@@ -133,7 +133,7 @@ farthest(fz_point a, fz_point b)
 	return fz_max(fz_abs(a.x - b.x), fz_abs(a.y - b.y));
 }
 
-/* The large parts of a curve can be beside the strip too. */
+/* The large parts of a curve can be beside the tile too. */
 #define LARGE_PARTS 3
 
 static void
@@ -843,7 +843,7 @@ fz_stroke_moveto(fz_context *ctx, void *s_, float x, float y)
 
 /* Cove: -1 for a point so far above what is being drawn that nothing around it
  * reaches that, 1 for one as far below, and 0 for any other. In a page with
- * many lines most of them are beside the strip or tile. */
+ * many lines most of them are beside the tile. */
 static int
 beside(const sctx *s, float x, float y)
 {

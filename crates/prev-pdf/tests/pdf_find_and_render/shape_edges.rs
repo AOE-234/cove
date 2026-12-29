@@ -1,6 +1,6 @@
 use crate::common::{assemble_pdf, stream_object};
 use crate::harness::{open_doc, render_page};
-use cove_pdf_kernels::test_rng::Rng;
+use crate::random::Rng;
 use prev_pdf::geometry::PixelRect;
 use std::fmt::Write;
 
@@ -86,13 +86,13 @@ fn a_shape_covers_the_samples_inside_of_it() {
         (800, 400),
     ] {
         for kind in 0..3 {
-            let (left, top) = (rng.below(500) as i64, rng.below(500) as i64);
+            let (left, top) = (rng.usize(500) as i64, rng.usize(500) as i64);
             let mut at = (left, top);
             let ring = |rng: &mut Rng, at: &mut (i64, i64)| {
                 let point = |i| {
                     let to = (
-                        left + rng.below(reach) as i64 - 200,
-                        top + rng.below(reach) as i64 - 200,
+                        left + rng.usize(reach) as i64 - 200,
+                        top + rng.usize(reach) as i64 - 200,
                     );
                     // Slanted sides, upright ones, or some of each.
                     match (kind, i % 2) {

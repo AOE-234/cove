@@ -22,7 +22,6 @@
 
 #include "mupdf/fitz.h"
 #include "mupdf/pdf.h"
-#include "pdf-cove.h"
 #include "../fitz/image-imp.h"
 
 #include <string.h>
@@ -725,13 +724,7 @@ pdf_load_image_stream(fz_context *ctx, pdf_document *doc, int num, fz_compressio
 
 	fz_try(ctx)
 	{
-		/* Cove: the compressed bytes of a picture, straight from the file. */
-		const unsigned char *raw = n < 2 && params && params->type != FZ_IMAGE_RAW && params->type != FZ_IMAGE_UNKNOWN ?
-			pdf_cove_raw_stream(ctx, doc, num, &len) : NULL;
-		if (raw)
-			buf = fz_new_buffer_from_shared_data(ctx, raw, len);
-		else
-			buf = fz_read_best(ctx, stm, len, truncated, worst_case);
+		buf = fz_read_best(ctx, stm, len, truncated, worst_case);
 	}
 	fz_always(ctx)
 	{

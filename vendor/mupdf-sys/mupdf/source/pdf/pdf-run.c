@@ -22,7 +22,6 @@
 
 #include "mupdf/fitz.h"
 #include "pdf-annot-imp.h"
-#include "pdf-cove.h"
 #include "pdf-imp.h"
 
 /* Cove: the contents, marks and form boxes of one page share what they may take. */
@@ -142,7 +141,6 @@ pdf_run_page_contents_with_usage_imp(fz_context *ctx, pdf_document *doc, pdf_pag
 	fz_try(ctx)
 	{
 		resources = pdf_page_resources(ctx, page);
-		pdf_cove_unpack_fonts(ctx, doc, resources);
 
 		default_cs = pdf_load_default_colorspaces(ctx, doc, page);
 		if (default_cs)
@@ -188,7 +186,7 @@ pdf_run_page_contents_with_usage_imp(fz_context *ctx, pdf_document *doc, pdf_pag
 
 			/* Cove: most programs ask for this layer on every page. Without
 			 * blending, painting through it is the same as painting the page. */
-			if ((colorspace == NULL || (ctx->cove_only_drawing && colorspace == fz_device_rgb(ctx))) && !pdf_resources_blend(ctx, resources, NULL))
+			if (colorspace == NULL && !pdf_resources_blend(ctx, resources, NULL))
 				transparency = 0;
 			else
 				fz_begin_group(ctx, dev, fitzbox, colorspace, 1, 0, 0, 1);
@@ -225,7 +223,6 @@ pdf_run_page_contents_with_usage_imp(fz_context *ctx, pdf_document *doc, pdf_pag
 		pdf_drop_processor(ctx, proc);
 		fz_drop_colorspace(ctx, colorspace);
 		fz_drop_default_colorspaces(ctx, default_cs);
-		pdf_cove_drop_fonts(ctx, doc);
 	}
 	fz_catch(ctx)
 	{

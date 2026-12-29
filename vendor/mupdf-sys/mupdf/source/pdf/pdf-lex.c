@@ -188,7 +188,6 @@ lex_plain_number(fz_stream *f, pdf_lexbuf *buf, int c)
 
 	if (value >= 1000000000 || p == end)
 		return 0;
-	buf->number = (const char *)f->rp - 1;
 	for (c = *p++; c >= '0' && c <= '9'; c = *p++)
 	{
 		if (value < 100000000)
@@ -209,35 +208,6 @@ lex_plain_number(fz_stream *f, pdf_lexbuf *buf, int c)
 	f->rp = (unsigned char *)p - 1;
 	buf->f = neg ? -quotient : quotient;
 	return PDF_TOK_REAL;
-}
-
-/* A number by its first 18 digits, without rounding it to a float. */
-static double
-exact_number(const char *s)
-{
-	int neg = *s == '-', digits = 0, decimals = 0, point = 0;
-	uint64_t value = 0;
-	double exact;
-
-	for (s += neg || *s == '+'; digits < 18 && ((*s >= '0' && *s <= '9') || (*s == '.' && !point)); s++)
-	{
-		if (*s == '.')
-			point = 1;
-		else
-		{
-			value = value * 10 + (*s - '0');
-			digits += value > 0;
-			decimals += point;
-		}
-	}
-	exact = value / pow(10, decimals);
-	return neg ? -exact : exact;
-}
-
-pdf_obj *
-pdf_new_lexed_real(fz_context *ctx, const pdf_lexbuf *buf)
-{
-	return pdf_new_exact_real(ctx, buf->f, exact_number(buf->number));
 }
 
 static int
@@ -310,7 +280,6 @@ end:
 		 * last 32 bits were used, as Acrobat does. The format allows
 		 * numbers up to 3.4e38. */
 		buf->f = fz_atof(buf->scratch);
-		buf->number = buf->scratch;
 		return PDF_TOK_REAL;
 	}
 	else

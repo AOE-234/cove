@@ -585,7 +585,7 @@ impl Prev {
     }
 
     pub fn begin_quit(&mut self) -> Task<Message> {
-        let docs = self.all_docs();
+        let mut docs = self.all_docs();
         // Preserve the prompts on every photo window with unexported edits.
         let mut first = None;
         for &doc in &docs {
@@ -608,11 +608,19 @@ impl Prev {
         let limit = Task::perform(prev::bg::delay(CLOSE_WAIT), move |_| {
             Message::SystemQuitWaitOver(ticket)
         });
+        // A window going away has saved. Asked again, it would still be saving
+        // when it is gone, and come back.
+        docs.retain(|&doc| !self.leaves_saved(doc));
         Task::batch(
             docs.into_iter()
                 .map(|doc| self.wait_for_close(doc, Scope::Quit))
                 .chain([limit]),
         )
+    }
+
+    fn leaves_saved(&self, doc: DocId) -> bool {
+        self.save_state(doc) == SaveState::Saved
+            && (self.locate(doc)).is_some_and(|(id, _)| self.windows[&id].closing_native)
     }
 
     pub(super) fn exit_if_done(&mut self) -> Task<Message> {

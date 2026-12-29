@@ -1,7 +1,10 @@
-use mupdf::{Matrix, pdf::PdfDocument};
-use prev_pdf::banded::draw_page_with;
+//! Each tile of a page shows what the page drawn in one piece shows there.
+
+use prev_pdf::engine::{PageDisplay, page_pixels};
+use prev_pdf::geometry::PixelRect;
 
 use crate::common::{assemble_pdf, stream_object};
+use crate::harness::{open_doc, render_page};
 
 const CONTENT: &[u8] = b"
 q 1 0.7 0.2 rg 10.3 20.7 m 590.1 333.3 l 40 700.9 l f
@@ -13,11 +16,11 @@ q 220 90 -80 190 330 400 cm
 BI /W 3 /H 3 /CS /RGB /BPC 8 /I true /F /AHx ID
 ff0000 00ff00 0000ff ffff00 00ffff ff00ff 101010 808080 f0f0f0> EI Q
 /Half gs 0 0.5 0 rg 300 420 180 77.7 re f
-BT /F1 61 Tf 0.9 0.3 -0.3 0.9 80 500 Tm (Strips of a page) Tj ET Q
+BT /F1 61 Tf 0.9 0.3 -0.3 0.9 80 500 Tm (Tiles of a page) Tj ET Q
 26 w 10 M 100 500 m 100 300 l 160 300 l h S";
 
-fn one_page(content: &[u8]) -> PdfDocument {
-    let pdf = assemble_pdf(&[
+fn one_page(content: &[u8]) -> Vec<u8> {
+    assemble_pdf(&[
         b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
         b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << \
@@ -39,38 +42,61 @@ fn one_page(content: &[u8]) -> PdfDocument {
              /BitsPerComponent 8 /Filter /BrotliDecode",
             b"not a picture",
         ),
-    ]);
-    PdfDocument::from_bytes(&pdf).unwrap()
+    ])
 }
 
-fn assert_strips_have_the_same_bytes(content: &[u8]) {
-    let doc = one_page(content);
-    let page = doc.load_page(0).unwrap();
+fn draw(display: &dyn PageDisplay, scale: f32, area: PixelRect) -> Vec<u8> {
+    display.render(scale, area).unwrap().pixels
+}
+
+/// Draws the page in one piece, and then its tiles, all at once on some threads.
+fn assert_tiles_have_the_same_bytes(content: &[u8]) {
+    let bytes = one_page(content);
     for scale in [0.83, 1.7] {
-        let ctm = Matrix::new_scale(scale, scale);
-        let whole = draw_page_with(&page, &ctm, 1).unwrap();
-        assert_eq!(whole.strips.len(), 1);
-        for threads in [2, 5, 18] {
-            let picture = draw_page_with(&page, &ctm, threads).unwrap();
-            assert_eq!((picture.width, picture.height), (whole.width, whole.height));
-            assert!(picture.strips.len() > threads);
-            let rows = picture.strips.concat();
-            let row = whole.width * 3;
-            let moved = (0..whole.height)
-                .filter(|y| rows[y * row..][..row] != whole.strips[0][y * row..][..row])
-                .collect::<Vec<_>>();
-            assert_eq!(moved, [], "rows at scale {scale} with {threads} threads");
-        }
+        let (_dir, document) = open_doc(&bytes);
+        let display = document.display(0).unwrap();
+        let (width, height) = page_pixels(display.size(), scale);
+        let tiles = |side: u32| {
+            (0..height).step_by(side as usize).flat_map(move |y| {
+                (0..width).step_by(side as usize).map(move |x| PixelRect {
+                    x: x as i32,
+                    y: y as i32,
+                    width: side.min(width - x),
+                    height: side.min(height - y),
+                })
+            })
+        };
+        let whole = draw(&*display, scale, tiles(u32::MAX).next().unwrap());
+        let row = width as usize * 4;
+        std::thread::scope(|scope| {
+            for side in [61, 256] {
+                for thread in 0..6 {
+                    let (display, whole) = (&display, &whole);
+                    scope.spawn(move || {
+                        for tile in tiles(side).skip(thread).step_by(6) {
+                            let pixels = draw(&**display, scale, tile);
+                            let same = pixels.chunks(tile.width as usize * 4).enumerate().all(
+                                |(y, part)| {
+                                    let at = (tile.y as usize + y) * row + tile.x as usize * 4;
+                                    part == &whole[at..][..part.len()]
+                                },
+                            );
+                            assert!(same, "{tile:?} at scale {scale}");
+                        }
+                    });
+                }
+            }
+        });
     }
 }
 
 #[test]
-fn a_page_in_strips_has_the_same_bytes() {
-    assert_strips_have_the_same_bytes(CONTENT);
+fn a_page_in_tiles_has_the_same_bytes() {
+    assert_tiles_have_the_same_bytes(CONTENT);
 }
 
 #[test]
-fn a_line_without_a_width_is_whole_where_two_strips_meet() {
+fn a_line_without_a_width_is_whole_where_two_tiles_meet() {
     let spikes = (0..600).map(|i| {
         let (x, y) = (i % 50 * 200, f64::from(i) * 21.77);
         format!(
@@ -81,22 +107,21 @@ fn a_line_without_a_width_is_whole_where_two_strips_meet() {
         )
     });
     let content = format!("0.06 0 0 0.06 0 0 cm 0 w {}", spikes.collect::<String>());
-    assert_strips_have_the_same_bytes(content.as_bytes());
+    assert_tiles_have_the_same_bytes(content.as_bytes());
 }
 
 #[test]
 fn a_letter_made_of_a_gradient_is_whole_on_every_thread() {
     for _ in 0..20 {
-        assert_strips_have_the_same_bytes(b"BT /Own 600 Tf (a) Tj ET");
+        assert_tiles_have_the_same_bytes(b"BT /Own 600 Tf (a) Tj ET");
     }
 }
 
 #[test]
 fn a_picture_that_cannot_be_read_leaves_out_only_itself() {
-    let doc = one_page(b"q 612 0 0 792 0 0 cm /Broken Do Q 0 0 612 792 re f");
-    let page = doc.load_page(0).unwrap();
-    let picture = draw_page_with(&page, &Matrix::IDENTITY, 2).unwrap();
-    assert!(picture.strips.concat().iter().all(|value| *value == 0));
+    let page = one_page(b"q 612 0 0 792 0 0 cm /Broken Do Q 0 0 612 792 re f");
+    let picture = render_page(&page, 612, 792);
+    assert!(picture.iter().all(|pixel| *pixel == [0, 0, 0, 255]));
 }
 
 #[test]
@@ -112,30 +137,20 @@ fn edges_that_cross_many_others_stay_in_order() {
             format!("{} m {} l {} l h\n", point(), point(), point())
         })
         .collect::<String>();
-    let draw = |content: String| {
-        let doc = one_page(content.as_bytes());
-        draw_page_with(&doc.load_page(0).unwrap(), &Matrix::IDENTITY, 1).unwrap()
-    };
+    let draw = |content: String| render_page(&one_page(content.as_bytes()), 612, 792);
     let (inside, outside) = (
         draw(format!("{triangles} f*")),
         draw(format!("0 0 612 792 re {triangles} f*")),
     );
-    let sums = || {
-        (inside.strips[0].iter().zip(&outside.strips[0]))
-            .map(|(a, b)| u16::from(*a) + u16::from(*b))
-    };
+    let sums = || (inside.iter().zip(&outside)).map(|(a, b)| u16::from(a[0]) + u16::from(b[0]));
     assert_eq!(sums().filter(|sum| sum.abs_diff(255) > 2).count(), 0);
     let content = format!("{triangles} f* 3 w {triangles} S 9 w 1 j {triangles} S");
-    assert_strips_have_the_same_bytes(content.as_bytes());
+    assert_tiles_have_the_same_bytes(content.as_bytes());
 }
 
 #[test]
 fn a_number_means_the_same_however_it_is_written() {
-    let draw = |content: &str| {
-        let doc = one_page(content.as_bytes());
-        let page = doc.load_page(0).unwrap();
-        draw_page_with(&page, &Matrix::IDENTITY, 1).unwrap().strips[0].clone()
-    };
+    let draw = |content: &str| render_page(&one_page(content.as_bytes()), 612, 792);
     let plain = draw("0 g 10.25 20 m -7 300.125 l 400.5 0.5 l f");
     for content in [
         "0 g 10.25000000000000000000 +20 m -7. 300.125 l 400.5 .5 l f",

@@ -110,7 +110,7 @@ skip_rows(fz_edge *edge, int rows)
 
 /* Cove: an edge that begins above the clip is stepped to it, and one that
  * crosses its sides is limited to it row by row. Cutting an edge moved it by a
- * fraction of a pixel, so that a shape depended on which tile or strip of the
+ * fraction of a pixel, so that a shape depended on which tile of the
  * page was being drawn. */
 static void
 fz_insert_gel_raw(fz_context *ctx, fz_rasterizer *ras, int x0, int y0, int x1, int y1)

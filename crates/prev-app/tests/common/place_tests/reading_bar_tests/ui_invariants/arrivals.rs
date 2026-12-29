@@ -187,3 +187,55 @@ fn photo_markup_opens_and_closes_without_losing_the_photo() {
         }
     }
 }
+
+#[test]
+fn a_photo_stays_until_its_slow_markup_page_is_drawn_or_marked() {
+    use prev::pdf::{markup::Tool, viewer::editing::EditMessage};
+    for marked in [false, true] {
+        let mut stage = Stage::new(large_photo(), true);
+        let doc = stage.app.doc();
+        let viewer = |stage: &mut Stage| {
+            let images = stage.app.prev.images_mut(doc).unwrap();
+            images
+                .agent_markup()
+                .and_then(|(_, viewer, _)| viewer.map(|v| v.pictured()))
+        };
+        stage
+            .app
+            .deliver(vec![Message::Image(doc, I::ToggleMarkup)]);
+        let start = Instant::now();
+        while viewer(&mut stage).is_none() {
+            assert!(start.elapsed() < Duration::from_secs(30), "never opened");
+            stage.receive();
+        }
+        // From here on nothing drawn arrives.
+        stage.rest();
+        assert_eq!(viewer(&mut stage), Some(false));
+        let page = |message| Message::Image(doc, I::Markup(0, P::Viewer(message)));
+        if marked {
+            let tool = P::Edit(EditMessage::SetTool(Tool::Draw));
+            let (x, y) = (300., 300.);
+            stage.app.deliver(vec![
+                Message::Image(doc, I::Markup(0, tool)),
+                page(PdfMessage::Press {
+                    x,
+                    y,
+                    clicks: 1,
+                    link: None,
+                }),
+                page(PdfMessage::Drag {
+                    x: x + 90.,
+                    y: y + 60.,
+                }),
+            ]);
+            std::thread::sleep(prev::ui::tab_keep::LONGEST);
+        }
+        stage.rest();
+        let before = stage.picture();
+        stage
+            .app
+            .deliver(vec![Message::Image(doc, I::MarkupShown(0))]);
+        stage.rest();
+        assert_eq!(stage.picture() == before, !marked, "marked {marked}");
+    }
+}

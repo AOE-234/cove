@@ -53,34 +53,6 @@ impl DisplayList {
         }
     }
 
-    /// Draws a strip of the page into `rgb`, on white paper: rows of `width`
-    /// pixels, three bytes each, whose first pixel is at `x`, `y`.
-    pub fn draw_rows(
-        &self,
-        ctm: &Matrix,
-        (x, y): (i32, i32),
-        width: usize,
-        rgb: &mut [u8],
-    ) -> Result<(), Error> {
-        let rows = rgb.len() / (width * 3).max(1);
-        if rows == 0 {
-            return Ok(());
-        }
-        // SAFETY: MuPDF writes `rows` rows of `width` pixels, which `rgb` holds.
-        unsafe {
-            ffi_try!(mupdf_display_list_draw_rows(
-                context(),
-                self.as_ptr(),
-                ctm.into(),
-                x,
-                y,
-                width.try_into()?,
-                rows.try_into()?,
-                rgb.as_mut_ptr()
-            ))
-        }
-    }
-
     /// Draw wide RGB objects for the untagged display surface.
     pub fn run_for_display(&self, device: &Device, ctm: &Matrix, area: Rect) -> Result<(), Error> {
         unsafe {

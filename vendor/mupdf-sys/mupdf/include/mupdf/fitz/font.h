@@ -210,6 +210,11 @@ fz_shaper_data_t *fz_font_shaper_data(fz_context *ctx, fz_font *font);
 const char *fz_font_name(fz_context *ctx, fz_font *font);
 
 /**
+	Cove: whether this is what the font calls itself, by its PostScript name.
+*/
+int fz_cove_font_is(fz_context *ctx, fz_font *font, const char *name);
+
+/**
 	Query whether the font flags say that this font is bold.
 */
 int fz_font_is_bold(fz_context *ctx, fz_font *font);
@@ -568,6 +573,12 @@ void fz_set_font_bbox(fz_context *ctx, fz_font *font, float xmin, float ymin, fl
 	glyph.
 */
 fz_rect fz_bound_glyph(fz_context *ctx, fz_font *font, int gid, fz_matrix trm);
+
+/**
+	Cove: the box of a letter in the space of its font, if it was measured
+	before. An empty one is of a letter that was not.
+*/
+const fz_rect *fz_cove_known_glyph_box(const fz_font *font, int gid);
 
 /**
 	Determine if a given glyph in a font

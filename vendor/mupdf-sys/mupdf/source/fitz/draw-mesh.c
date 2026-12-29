@@ -106,7 +106,7 @@ static inline void prepare_edge(const float *FZ_RESTRICT vtop, const float *FZ_R
 }
 
 /* Cove: worked out for each row, not added up from the first row drawn. A
- * triangle then looks the same whichever tile or strip of it is drawn. */
+ * triangle then looks the same whichever tile of it is drawn. */
 static inline void edge_at_row(edge_data *edge, float y, int n)
 {
 	const float *top = edge->top;

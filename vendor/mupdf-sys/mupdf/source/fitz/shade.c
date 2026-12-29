@@ -1152,8 +1152,6 @@ fz_drop_shade_imp(fz_context *ctx, fz_storable *shade_)
 	fz_drop_colorspace(ctx, shade->colorspace);
 	if (shade->type == FZ_FUNCTION_BASED)
 		fz_free(ctx, shade->u.f.fn_vals);
-	if (shade->program)
-		shade->drop_program(ctx, shade->program);
 	fz_drop_compressed_buffer(ctx, shade->buffer);
 	fz_free(ctx, shade->function);
 	fz_free(ctx, shade);
