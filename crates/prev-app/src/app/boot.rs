@@ -1,4 +1,5 @@
 use super::*;
+use prev_store::note_folders::NoteFolderStore;
 
 impl Prev {
     pub fn boot(paths: Vec<PathBuf>) -> (Self, Task<Message>) {
@@ -30,7 +31,12 @@ impl Prev {
         let settings_error =
             settings_error.or_else(|| (!key_problems.is_empty()).then(|| key_problems.join("\n")));
         // Signatures, versions and bookmarks live where the settings say.
-        prev_store::paths::set_locations(settings.locations());
+        let places = settings.locations();
+        if let Some(first) = prev_store::paths::Locations::defaults() {
+            // What fails is tried again at the next start.
+            _ = NoteFolderStore::catch_up(&first.note_folders, &places.note_folders);
+        }
+        prev_store::paths::set_locations(places);
         prev::i18n::set_language(settings.chosen_language());
         let mut prev = Self::with_settings(settings, settings_path, settings_error);
         #[cfg(feature = "public-updates")]
@@ -108,6 +114,7 @@ impl Prev {
             ),
             grading,
             folder_previews: Default::default(),
+            folder_ahead: Default::default(),
             folder_steps: Default::default(),
             folder_holds: Default::default(),
             folder_tools: Default::default(),
@@ -159,6 +166,7 @@ impl Prev {
             drag_cleanup_queued: false,
             closing: BTreeMap::new(),
             close_prompts: BTreeMap::new(),
+            close_next: Vec::new(),
             close_waits: 0,
             quitting: false,
             system_terminating: false,
@@ -363,6 +371,10 @@ impl Prev {
         if count {
             caches.push((&mut self.previews, true));
             caches.push((&mut self.folder_previews, false));
+            if pressure {
+                self.folder_ahead.let_go();
+            }
+            caches.push((&mut self.folder_ahead, false));
         }
         for window in self.windows.values_mut() {
             let paired = window.pair().and_then(|p| p.other(window.active_tab().id));
@@ -459,4 +471,100 @@ fn single_startup_recent_read() {
     let (prev, _) = Prev::boot(vec!["example.pdf".into()]);
     assert_eq!(prev::recents_macos::RECENT_READS.get(), 1);
     assert_eq!(prev.open_batches.len(), 1);
+}
+
+/// Bookmarks moved in Settings before the note folders followed, and moved
+/// once more now.
+#[test]
+fn note_folders_are_found_wherever_the_bookmarks_moved() {
+    use prev_store::note_folders::{self, NoteFolder};
+    let first = prev_store::paths::Locations::defaults().unwrap();
+    let document = Path::new("/docs/graded.pdf");
+    let folder = NoteFolder {
+        id: 1,
+        name: "Needs a second look".into(),
+        collapsed: false,
+        notes: vec!["note-a".into()],
+    };
+    let mut store = NoteFolderStore::default();
+    store.replace(document, vec![folder.clone()]);
+    store.save_to(&first.note_folders).unwrap();
+    let [cloud, desk] = ["cloud", "desk"].map(|name| {
+        let place = first.bookmarks.with_file_name(name);
+        std::fs::create_dir_all(&place).unwrap();
+        place
+    });
+    let settings = Settings {
+        bookmarks: cloud.join("bookmarks.toml"),
+        ..Settings::default()
+    };
+    settings
+        .save_to(&settings::default_path().unwrap())
+        .unwrap();
+
+    let found = |place: &Path| {
+        let path = note_folders::default_path().unwrap();
+        assert_eq!(path.parent(), Some(place));
+        let store = NoteFolderStore::load_from(&path).unwrap();
+        store.get(document).to_vec()
+    };
+    let (mut prev, _) = Prev::boot(Vec::new());
+    assert_eq!(found(&cloud), std::slice::from_ref(&folder));
+    prev.set_storage(Storage::Bookmarks, desk.clone());
+    assert_eq!(found(&desk), [folder]);
+}
+
+/// Moved in Settings, then started again: the bookmarks are there, the old
+/// file is whole, and a file already at a place counts as it is.
+#[test]
+fn bookmarks_come_along_to_another_place() {
+    use prev_store::bookmarks::{BookmarkStore, default_path};
+    let first = prev_store::paths::Locations::defaults().unwrap().bookmarks;
+    let document = Path::new("/docs/graded.pdf");
+    let mut store = BookmarkStore::default();
+    store.toggle(document, 4, "Essay");
+    store.save_to(&first).unwrap();
+    let before = std::fs::read(&first).unwrap();
+    let [desk, taken, shut] = ["desk", "taken", "shut"].map(|name| {
+        let place = first.with_file_name(name);
+        std::fs::create_dir_all(&place).unwrap();
+        place
+    });
+    let none = BookmarkStore::default();
+    none.save_to(&taken.join("bookmarks.toml")).unwrap();
+    let titles = || {
+        let store = BookmarkStore::load_from(&default_path().unwrap());
+        store
+            .get(document)
+            .iter()
+            .map(|b| b.title.clone())
+            .collect::<Vec<_>>()
+    };
+
+    let (mut prev, _) = Prev::boot(Vec::new());
+    // Not readable: said under the row, and nothing moves.
+    let mode = |mode| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&first, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o000);
+    prev.set_storage(Storage::Bookmarks, shut.clone());
+    let error = std::fs::read(&first).unwrap_err().to_string();
+    mode(0o600);
+    let path = shown_path(&shut.join("bookmarks.toml"));
+    let said = prev::fl!("settings-bookmarks-move-failed", path = path, error = error);
+    assert_eq!(prev.storage_errors[Storage::Bookmarks.index()], Some(said));
+    assert_eq!(default_path().unwrap(), first);
+    assert!(!shut.join("bookmarks.toml").exists());
+
+    prev.set_storage(Storage::Bookmarks, desk.clone());
+    drop(prev);
+    let (mut prev, _) = Prev::boot(Vec::new());
+    assert_eq!(default_path().unwrap(), desk.join("bookmarks.toml"));
+    assert_eq!(titles(), ["Essay"]);
+    assert_eq!(std::fs::read(&first).unwrap(), before);
+
+    prev.set_storage(Storage::Bookmarks, taken.clone());
+    assert_eq!(default_path().unwrap(), taken.join("bookmarks.toml"));
+    assert!(titles().is_empty());
 }

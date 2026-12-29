@@ -855,6 +855,7 @@ impl PdfViewer {
         moved(&mut self.native_texts, keep);
         moved(&mut self.ocr_patches, keep);
         moved(&mut self.links, keep);
+        self.cancel_readings();
         moved_set(&mut self.ocr_pages, keep);
         moved_set(&mut self.ocr_attempted, keep);
         moved_set(&mut self.ocr_wordless, keep);
@@ -894,7 +895,6 @@ impl PdfViewer {
         self.previews_stale.clear();
         self.thumbnails_waiting.clear();
         self.cancel_text_requests();
-        self.ocr_in_flight.clear();
         self.ocr_manual_waiting.clear();
         self.links_requested.clear();
         self.markup_requested.clear();

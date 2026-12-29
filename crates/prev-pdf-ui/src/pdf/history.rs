@@ -262,9 +262,6 @@ pub struct History(std::rc::Rc<std::cell::RefCell<Changes>>);
 
 #[derive(Debug, Default)]
 struct Changes {
-    /// Only bookmarks on pages currently out of the document. Their
-    /// titles return with that particular undo or redo, never by position.
-    detached: std::collections::HashMap<u64, Vec<prev_store::bookmarks::Bookmark>>,
     done: Vec<(Entry, Change)>,
     undone: Vec<(Entry, Change)>,
     next: u64,
@@ -281,6 +278,12 @@ pub struct Entry {
     label: Label,
     number: u64,
     group: Option<u64>,
+}
+
+impl Entry {
+    pub(in crate::pdf) fn number(&self) -> u64 {
+        self.number
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -398,12 +401,7 @@ impl History {
         };
         log.next += 1;
         log.done.push((entry, change));
-        let Changes {
-            undone, detached, ..
-        } = &mut *log;
-        for (obsolete, _) in undone.drain(..) {
-            detached.remove(&obsolete.number);
-        }
+        log.undone.clear();
         entry
     }
 
@@ -500,32 +498,6 @@ impl Changes {
 }
 
 impl History {
-    pub(in crate::pdf) fn remap_bookmarks(
-        &self,
-        entry: Entry,
-        new_of: &std::collections::HashMap<usize, usize>,
-        rows: &mut Vec<prev_store::bookmarks::Bookmark>,
-    ) {
-        let mut log = self.0.borrow_mut();
-        let mut removed = Vec::new();
-        rows.retain_mut(|bookmark| {
-            if let Some(&new) = new_of.get(&bookmark.page) {
-                bookmark.page = new;
-                true
-            } else {
-                removed.push(bookmark.clone());
-                false
-            }
-        });
-        if let Some(restored) = log.detached.remove(&entry.number) {
-            rows.extend(restored);
-        }
-        if !removed.is_empty() && log.change(entry).is_some() {
-            log.detached.insert(entry.number, removed);
-        }
-        rows.sort_by_key(|bookmark| bookmark.page);
-    }
-
     /// Stores what a page edit answered on its change.
     pub fn page_outcome(&mut self, entry: Entry, outcome: &PageOutcome) {
         if let Some(Change::Pages(change)) = self.0.borrow_mut().change(entry) {
@@ -536,7 +508,6 @@ impl History {
     /// Drops a change whose edit failed.
     pub fn discard(&mut self, entry: Entry) {
         let mut log = self.0.borrow_mut();
-        log.detached.remove(&entry.number);
         log.done.retain(|(found, _)| *found != entry);
         log.undone.retain(|(found, _)| *found != entry);
     }
@@ -544,7 +515,6 @@ impl History {
     /// Forgets everything, after a change that cannot be undone.
     pub fn clear(&mut self) {
         let mut log = self.0.borrow_mut();
-        log.detached.clear();
         log.done.clear();
         log.undone.clear();
     }

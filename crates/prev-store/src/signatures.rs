@@ -9,24 +9,39 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{atomic, paths};
+use crate::{atomic, list, paths};
 
 const INDEX: &str = "index.toml";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     /// File name of the PNG inside the library folder.
+    #[serde(deserialize_with = "plain_name")]
     pub file: String,
     /// What the user called it, such as "Full name" or "Initials".
     pub description: String,
     /// Seconds since the Unix epoch.
     pub created: u64,
+    /// The size of a typed name's letters in its picture, in pixels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub letters: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Only a name: an entry with a way to somewhere else is an odd one.
+fn plain_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    let alone = std::path::Path::new(&name).file_name() == Some(name.as_ref());
+    alone
+        .then_some(name)
+        .ok_or_else(|| serde::de::Error::custom("not a file name"))
+}
+
+const KEY: &str = "signature";
+
+#[derive(Default)]
 struct Index {
-    #[serde(default, rename = "signature")]
     signatures: Vec<Signature>,
+    rest: list::Rest,
 }
 
 pub struct SignatureStore {
@@ -43,7 +58,8 @@ impl SignatureStore {
     }
 
     fn read_index_for_update(&self) -> io::Result<Index> {
-        crate::read_toml(&self.folder.join(INDEX))
+        let (signatures, rest) = list::read(&self.folder.join(INDEX), KEY)?;
+        Ok(Index { signatures, rest })
     }
 
     fn index(&self) -> Index {
@@ -51,8 +67,8 @@ impl SignatureStore {
     }
 
     fn save_index(&self, index: &Index) -> io::Result<()> {
-        let text = toml::to_string(index).map_err(io::Error::other)?;
-        atomic::write(&self.folder.join(INDEX), text.as_bytes())
+        let path = self.folder.join(INDEX);
+        list::write(&path, KEY, &index.signatures, &index.rest)
     }
 
     /// Signatures whose image is present, oldest first.
@@ -61,7 +77,20 @@ impl SignatureStore {
             .signatures
             .into_iter()
             .filter(|signature| self.folder.join(&signature.file).is_file())
+            .inspect(|signature| self.keep_to_owner(signature))
             .collect()
+    }
+
+    /// Earlier versions wrote these pictures as they write any file.
+    fn keep_to_owner(&self, signature: &Signature) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = self.path_of(signature);
+        let shared = std::fs::symlink_metadata(&path)
+            .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o077 != 0);
+        if shared {
+            paths::refuse_real_folder_in_tests(&path);
+            let _ = std::fs::set_permissions(&path, PermissionsExt::from_mode(atomic::PRIVATE));
+        }
     }
 
     pub fn path_of(&self, signature: &Signature) -> PathBuf {
@@ -74,6 +103,16 @@ impl SignatureStore {
 
     /// Stores a PNG under `description`.
     pub fn add(&self, description: &str, png: &[u8]) -> io::Result<Signature> {
+        self.add_typed(description, png, None)
+    }
+
+    /// As [`Self::add`], for a typed name with letters of this size.
+    pub fn add_typed(
+        &self,
+        description: &str,
+        png: &[u8],
+        letters: Option<u32>,
+    ) -> io::Result<Signature> {
         // Before anything is made, even the folder.
         paths::refuse_real_folder_in_tests(&self.folder);
         std::fs::create_dir_all(&self.folder)?;
@@ -91,12 +130,13 @@ impl SignatureStore {
             sequence += 1;
         };
         let picture = self.folder.join(&file);
-        atomic::write(&picture, png)?;
+        atomic::write_private(&picture, png)?;
         let written = atomic::FileIdentity::of_path(&picture)?;
         let signature = Signature {
             file,
             description: description.trim().to_owned(),
             created,
+            letters,
         };
         index.signatures.push(signature.clone());
         if let Err(error) = self.save_index(&index) {

@@ -690,7 +690,7 @@ impl ImageWindow {
                 )
                 .push(remove()),
             (None, Some(metadata::Unsure::Place)) => content
-                .push(quiet(crate::fl!("image-location-unread")))
+                .push(quiet(crate::fl!("image-location-place")))
                 .push(remove()),
             (None, Some(metadata::Unsure::Unread)) => {
                 content.push(quiet(crate::fl!("image-location-unread")))

@@ -396,7 +396,7 @@ impl PdfViewer {
         // Imported stamps can have text in their appearance. Only a new
         // image stamp is known to have no text of its own.
         let mut keep_words = moved.is_none()
-            && !self.ocr_in_flight.contains(&page)
+            && !self.ocr_in_flight.contains_key(&page)
             && !a[..a.len() - suffix].iter().any(|m| m.kind == Kind::Stamp);
         for mark in a[..a.len() - suffix].iter().chain(&b[..b.len() - suffix]) {
             let r = mark.rect;

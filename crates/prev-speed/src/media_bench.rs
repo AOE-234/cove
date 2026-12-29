@@ -19,7 +19,7 @@ use prev::markdown::{MarkdownWindow, Message as Note, edit::EditPane};
 use prev_image::edit::EditStack;
 
 use crate::scroll::{WINDOW, ms};
-use crate::stats::format_ms;
+use crate::stats::{felt, format_ms};
 
 const PHOTO: (u32, u32) = (4032, 3024);
 
@@ -174,6 +174,32 @@ struct Reader {
 }
 
 impl Reader {
+    /// The note as opened from disk, laid out once.
+    fn open(path: &Path) -> Self {
+        let (window, task) = MarkdownWindow::open(path.to_owned());
+        let renderer = block_on(iced::Renderer::new(
+            prev::ui::font::TEXT,
+            iced::Pixels(16.),
+            Some("tiny-skia"),
+        ));
+        let mut reader = Self {
+            window,
+            size: Size::new(WINDOW.0, WINDOW.1),
+            preview_updates: 0,
+            pending: SelectAll::new(),
+            cache: Cache::default(),
+            renderer: renderer.expect("tiny-skia renderer"),
+        };
+        let mut opening = iced_runtime::task::into_stream(task).expect("a note to read");
+        while let Some(action) = block_on(opening.next()) {
+            if let iced_runtime::Action::Output(message @ Note::FileLoaded(..)) = action {
+                reader.handle(vec![message]);
+                break;
+            }
+        }
+        reader
+    }
+
     fn ui<T>(
         &mut self,
         act: impl FnOnce(&mut UserInterface<'_, Note, Theme, iced::Renderer>, &mut iced::Renderer) -> T,
@@ -228,41 +254,121 @@ impl Reader {
     }
 }
 
-/// Scrolling and typing in a 300 KB note with its contents list open.
-fn note(dir: &Path) {
-    let path = dir.join("media-note.md");
+/// `parts` headings, each with a paragraph, a list and a longer line.
+fn note_text(parts: usize) -> String {
     let part = "Glucose is broken down in **ten steps**, and [each one](#part) costs or \
                 yields energy the cell can use later on.\n\n- first\n- second *step*\n\n";
-    let text: String = (0..1000)
+    (0..parts)
         .map(|n| {
             format!(
                 "## Part {n}\n\n{part}{}\n\n",
                 "A plain line to read. ".repeat(6)
             )
         })
-        .collect();
-    std::fs::write(&path, &text).expect("write note");
-    let (window, task) = MarkdownWindow::open(path);
-    let renderer = block_on(iced::Renderer::new(
-        prev::ui::font::TEXT,
-        iced::Pixels(16.),
-        Some("tiny-skia"),
-    ));
-    let mut reader = Reader {
-        window,
-        size: Size::new(WINDOW.0, WINDOW.1),
-        preview_updates: 0,
-        pending: SelectAll::new(),
-        cache: Cache::default(),
-        renderer: renderer.expect("tiny-skia renderer"),
-    };
-    let mut opening = iced_runtime::task::into_stream(task).expect("a note to read");
-    while let Some(action) = block_on(opening.next()) {
-        if let iced_runtime::Action::Output(message @ Note::FileLoaded(..)) = action {
-            reader.handle(vec![message]);
-            break;
+        .collect()
+}
+
+/// The first letter after a pause in Split, from the key to the page that
+/// shows it, laid out; and how long the key itself holds the window up.
+pub fn first_letter(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("fixtures folder");
+    for (name, parts) in [("2 KB", 6), ("30 KB", 100), ("300 KB", 1000)] {
+        let path = dir.join("felt-note.md");
+        std::fs::write(&path, note_text(parts)).expect("write note");
+        let mut reader = Reader::open(&path);
+        reader.size = Size::new(1728., 1070.);
+        reader.handle(vec![Note::ToggleEdit, Note::SetEditPane(EditPane::Split)]);
+        reader.handle(vec![Note::EditAction(Typed::Move(Motion::DocumentStart))]);
+        let (mut keys, mut pages) = (vec![], vec![]);
+        for round in 0..=20 {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            let started = Instant::now();
+            let letter = Note::EditAction(Typed::Edit(Typing::Insert('a')));
+            reader.drive(vec![letter], false);
+            let key = ms(started.elapsed());
+            reader.handle(Vec::new());
+            // The first letter of a note only warms up.
+            if round > 0 {
+                keys.push(key);
+                pages.push(ms(started.elapsed()));
+            }
+        }
+        println!("first letter, {name} note, on the page: {}", felt(&pages));
+        println!("first letter, {name} note, key itself:  {}", felt(&keys));
+    }
+}
+
+/// Return near the top of a note in Split, which puts one more paragraph
+/// above all others: how long the window stands still for it.
+pub fn return_key(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("fixtures folder");
+    for (name, parts) in [("2 KB", 6), ("30 KB", 100), ("300 KB", 1000)] {
+        let path = dir.join("felt-note.md");
+        std::fs::write(&path, note_text(parts)).expect("write note");
+        let mut reader = Reader::open(&path);
+        reader.size = Size::new(1728., 1070.);
+        reader.handle(vec![Note::ToggleEdit, Note::SetEditPane(EditPane::Split)]);
+        reader.handle(vec![Note::EditAction(Typed::Move(Motion::DocumentStart))]);
+        for (what, edit) in [("letter", Typing::Insert('a')), ("Return", Typing::Enter)] {
+            let mut held = Vec::new();
+            for round in 0..=12 {
+                if matches!(edit, Typing::Enter) {
+                    let letter = Note::EditAction(Typed::Edit(Typing::Insert('a')));
+                    reader.handle(vec![letter]);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                // The key itself, and what comes after a pause in the typing.
+                let mut messages = vec![Note::EditAction(Typed::Edit(edit.clone()))];
+                let (pressed, mut longest) = (Instant::now(), 0_f64);
+                while !messages.is_empty() || pressed.elapsed().as_millis() < 150 {
+                    let started = Instant::now();
+                    reader.drive(std::mem::take(&mut messages), false);
+                    longest = longest.max(ms(started.elapsed()));
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                reader.handle(Vec::new());
+                if round > 0 {
+                    held.push(longest);
+                }
+            }
+            println!(
+                "{what} at the top, {name} note, window held: {}",
+                felt(&held)
+            );
         }
     }
+}
+
+/// Next in Find in Split: how long the window is held, near the end.
+pub fn find_beside(dir: &Path) {
+    std::fs::create_dir_all(dir).expect("fixtures folder");
+    for (name, parts) in [("30 KB", 100), ("300 KB", 1000)] {
+        let path = dir.join("felt-find.md");
+        let text = note_text(parts) + "\n\nzebra one\n\nzebra two\n";
+        std::fs::write(&path, text).expect("write note");
+        let mut reader = Reader::open(&path);
+        reader.size = Size::new(1728., 1070.);
+        reader.handle(vec![Note::ToggleEdit, Note::SetEditPane(EditPane::Split)]);
+        reader.handle(vec![Note::SearchChanged("zebra".into())]);
+        let mut held = Vec::new();
+        for _ in 0..20 {
+            let started = Instant::now();
+            reader.handle(vec![Note::NextMatch]);
+            held.push(ms(started.elapsed()));
+        }
+        println!(
+            "Next in Split, {name} note, window held: {}",
+            felt(&held[2..])
+        );
+    }
+}
+
+/// Scrolling and typing in a 300 KB note with its contents list open.
+fn note(dir: &Path) {
+    let path = dir.join("media-note.md");
+    let text = note_text(1000);
+    std::fs::write(&path, &text).expect("write note");
+    let mut reader = Reader::open(&path);
     reader.handle(vec![Note::Outline]);
 
     let mut steps = Vec::new();

@@ -79,7 +79,7 @@ impl ImageWindow {
         if self.item_changing(index) || another_tab.is_some_and(|file| file.another_writer()) {
             return Some(Gap::Saving);
         }
-        if item.markup_starting {
+        if item.markup_starting || self.arrives_at(index) {
             return Some(Gap::Loading);
         }
         if item.awaiting_restore {

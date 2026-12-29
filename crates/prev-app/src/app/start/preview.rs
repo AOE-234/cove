@@ -1,5 +1,5 @@
-//! Start keeps at most 50 small pictures and gives one visible row at a time
-//! to a worker. Every completion picks the next row from the current view.
+//! Start keeps at most 50 small pictures and gives the visible rows, a few at
+//! a time, to workers. Every completion picks the next row from the current view.
 use std::collections::{HashSet, VecDeque};
 use std::fs::Metadata;
 use std::future::Future;
@@ -18,6 +18,8 @@ pub use render::thumbnail;
 pub const MOST_WIDE: u32 = 344;
 pub const MOST_HIGH: u32 = 244;
 pub const KEPT: usize = 50;
+/// Pictures made at once, so that one slow file does not hold up the rest.
+pub const WORKERS: usize = 3;
 const MOST_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 pub const MOST_SVG_BYTES: u64 = 16 * 1024 * 1024;
 pub const RECHECK: Duration = Duration::from_secs(2);
@@ -109,7 +111,7 @@ pub struct Entry {
 pub struct Previews {
     pub entries: VecDeque<Entry>,
     visible: Vec<Key>,
-    running: Option<(Key, Cancel)>,
+    running: Vec<(Key, Cancel)>,
 }
 
 impl prev::memory_budget::Cache for Previews {
@@ -161,13 +163,14 @@ impl Previews {
 
     pub(in crate::app) fn forget(&mut self, path: &Path) {
         self.entries.retain(|e| e.key.path != path);
-        if let Some((key, stop)) = &self.running
-            && key.path == path
-        {
-            stop.store(true, Ordering::Relaxed);
+        for (key, stop) in &self.running {
+            if key.path == path {
+                stop.store(true, Ordering::Relaxed);
+            }
         }
     }
 
+    /// The rows in view now, and the first picture to make for them.
     pub fn want(&mut self, wanted: impl IntoIterator<Item = Key>) -> Option<(Key, Cancel)> {
         self.visible.clear();
         for key in wanted {
@@ -178,34 +181,45 @@ impl Previews {
                 }
             }
         }
-        if let Some((key, stop)) = &self.running {
+        for (key, stop) in &self.running {
             if !self.visible.contains(key) {
                 stop.store(true, Ordering::Relaxed);
             }
-            // Even a cancelled worker owns its slot until it returns.
+        }
+        self.next()
+    }
+
+    /// One more picture to make, while there is a worker for it.
+    #[allow(
+        clippy::should_implement_trait,
+        reason = "Gives out waiting work; not something to loop over"
+    )]
+    pub fn next(&mut self) -> Option<(Key, Cancel)> {
+        // Even a cancelled worker owns its slot until it returns.
+        if self.running.len() >= WORKERS {
             return None;
         }
         let key = self.visible.iter().find(|key| {
-            self.entries
-                .iter()
-                .find(|e| e.key == **key)
-                .is_none_or(|e| {
-                    e.picture.is_none()
-                        && e.attempts < 3
-                        && e.at.elapsed() >= Duration::from_secs(30)
-                })
+            !self.running.iter().any(|(running, _)| running == *key)
+                && self
+                    .entries
+                    .iter()
+                    .find(|e| e.key == **key)
+                    .is_none_or(|e| {
+                        e.picture.is_none()
+                            && e.attempts < 3
+                            && e.at.elapsed() >= Duration::from_secs(30)
+                    })
         })?;
-        self.running = Some((key.clone(), Arc::new(AtomicBool::new(false))));
-        self.running.clone()
+        let job = (key.clone(), Cancel::default());
+        self.running.push(job.clone());
+        Some(job)
     }
 
     pub fn finish(&mut self, key: Key, job: &Cancel, picture: Option<Picture>) {
-        if self
-            .running
-            .as_ref()
-            .is_some_and(|(k, current)| k == &key && Arc::ptr_eq(current, job))
-        {
-            self.running = None;
+        let ended = |(k, current): &(Key, Cancel)| k == &key && Arc::ptr_eq(current, job);
+        if let Some(at) = self.running.iter().position(ended) {
+            self.running.remove(at);
             if !job.load(Ordering::Relaxed) && self.visible.contains(&key) {
                 self.insert(key, picture);
             }
@@ -252,7 +266,7 @@ impl Previews {
 
     #[cfg(headless)]
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty() && self.running.is_none()
+        self.entries.is_empty() && self.running.is_empty()
     }
 }
 

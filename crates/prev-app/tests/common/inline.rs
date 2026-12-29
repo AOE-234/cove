@@ -243,10 +243,11 @@ mod tests {
         let _ = start_window(&mut prev);
         populate_recent_files(&mut prev, dir.path());
         assert!(prev.recent_files.iter().all(|f| f.preview.is_some()) && prev.rechecks_wanted());
-        for msg in [Message::Nothing, Message::StartRecheck] {
+        // Both pictures at once, then one look at the disk.
+        for (msg, more) in [(Message::Nothing, 2), (Message::StartRecheck, 1)] {
             let before = looks();
             let _ = prev.update(msg);
-            assert_eq!(looks(), before + 1);
+            assert_eq!(looks(), before + more);
         }
         prev.settings_path = Some(dir.path().join("prev.toml"));
         let _ = prev.update(Message::RecentPreviewsToggled(false));
@@ -330,10 +331,10 @@ mod tests {
             prev_store::settings::StartView::List,
         ));
         let _ = prev.update(Message::StartQuery(searching, "b.png".into()));
-        assert_eq!(prev.previews.running(), [(pdf_key.clone(), false)]);
+        assert!(prev.previews.running().contains(&(pdf_key.clone(), false)));
         prev.windows.remove(&short);
         let _ = prev.update(Message::Nothing);
-        assert_eq!(prev.previews.running(), [(pdf_key, true)]);
+        assert!(prev.previews.running().contains(&(pdf_key, true)));
 
         // Previews default on and explicit off survives relaunch
         let dir4 = crate::app::test_folder();

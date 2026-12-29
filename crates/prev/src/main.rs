@@ -148,6 +148,7 @@ fn main() -> iced::Result {
         )
     });
     winit::platform::open_files::set_handler(|paths| post(External::OpenPaths(paths)));
+    winit::platform::open_files::set_launched_alone_handler(|| post(External::LaunchedAlone));
     winit::platform::termination::set_handler(|| post(External::SystemQuitRequested));
     prev::menu_macos::set_handler(|action| post(External::Menu(action)));
     prev::share_macos::set_save_handler(|| post(External::SaveForShare));

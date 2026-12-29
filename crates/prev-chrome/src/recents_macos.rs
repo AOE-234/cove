@@ -128,7 +128,11 @@ static DURABLE_STORE_ENABLED: AtomicBool = AtomicBool::new(false);
 /// mirror starting at launch, before AppKit's run loop begins.
 pub fn enable_durable_store() {
     DURABLE_STORE_ENABLED.store(true, Ordering::Release);
-    drop(crate::bg::spawn(crate::drag::clean_up_after_crashes));
+    let started = std::time::SystemTime::now();
+    drop(crate::bg::spawn(move || {
+        crate::drag::clean_up_after_crashes();
+        crate::print::clean_up_after_crashes(&std::env::temp_dir(), started);
+    }));
 }
 
 fn durable_store(

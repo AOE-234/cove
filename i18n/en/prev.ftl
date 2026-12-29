@@ -176,6 +176,7 @@ signature-not-found = no signature found in the image
 ## Dragging
 
 drag-pages-need-document = Pages can be dropped on a document.
+drag-files-only = Only files can be dropped here. Any web pictures or links were skipped.
 drag-image-unsupported = Cove can't open this image.
 # $error is a lowercase reason or a technical message.
 drag-area-failed = Could not drag the area: { $error }
@@ -184,6 +185,8 @@ drag-start-failed = Could not start dragging.
 drag-press = Press { $key }
 drag-choose-save = Choose File > Save
 drag-saving = Cove is still saving this file. Drag it again in a moment.
+# The same PDF is open twice, and words are being typed in the other place.
+drag-editing-elsewhere = Cove didn’t hand this file over because it’s still being edited in another tab or window. Finish editing there, then drag it again.
 drag-saved-now = This file is saved now. Drag it again.
 drag-loading = This photo is still loading. Drag it again in a moment.
 drag-changed-outside = This file changed outside Cove. Drag it again when the new version shows here. If it doesn’t show, close the file and open it again.
@@ -375,6 +378,7 @@ pages-redactions-applied = { $count ->
 }
 pages-forget-versions-failed = Could not delete earlier versions: { $error }
 pages-redact-wait = Another change to this PDF is still open or in progress. Finish it or wait a moment, then try again.
+pdf-editing-elsewhere = Cove didn’t carry this out because this PDF is still being edited in another tab or window. Finish editing there, then try again.
 pages-redact-title = Apply redactions?
 pages-redact-body = { $count ->
     [one] Text, images, and fully covered drawings under this mark are removed, along with any comments, markup, or form answers it touches. The mark becomes a solid box. This can't be undone, and earlier versions Cove keeps are deleted.
@@ -430,6 +434,8 @@ pages-export-done-images = Exported { $count } images.
 pages-export-failed = Could not export: { $error }
 # Shown after "Could not export:" when exporting was interrupted.
 pages-export-stopped = exporting stopped
+# Shown after "Could not export:".
+pages-export-page-too-large = page { $page } is too large at { $dpi } dpi, so no files were created. Choose a lower resolution and try again.
 pages-export-pages-gone = Export was canceled because the chosen pages are no longer in this PDF.
 
 ## Start window
@@ -573,9 +579,9 @@ settings-storage-bookmarks = Bookmarks file
 settings-storage-apply = Apply
 settings-storage-choose = Choose…
 # $file is where the settings file is.
-settings-storage-note = Files already kept at an old place stay there; move them over to keep using them. Cove app settings are saved in { $file }.
+settings-storage-note = Moving the bookmarks file copies your bookmarks and note folders over and leaves the old files intact. If a bookmarks file is already there, Cove uses it as it is. Signatures and version history stay where they were; move them over to keep using them. Cove app settings are saved in { $file }.
 settings-storage-show-in-finder = Show in Finder
-settings-storage-note-no-path = Files already kept at an old place stay there; move them over to keep using them.
+settings-storage-note-no-path = Moving the bookmarks file copies your bookmarks and note folders over and leaves the old files intact. If a bookmarks file is already there, Cove uses it as it is. Signatures and version history stay where they were; move them over to keep using them.
 settings-save-failed = Could not save settings: { $error }
 settings-no-location = No settings location: HOME is not set
 settings-full-path = Use a full path, such as ~/Documents/Cove.
@@ -583,6 +589,8 @@ settings-path-is-folder = { $path } is a folder, not a file.
 settings-folder-missing = There is no folder { $path }. Create it first, or choose one.
 settings-path-is-file = { $path } is a file, not a folder.
 settings-cannot-write = Cove can't write in { $path }: { $error }.
+settings-note-folders-move-failed = Bookmarks stayed where they were because Cove couldn’t copy note folders to { $path }: { $error }. Fix that or choose another folder, then try again.
+settings-bookmarks-move-failed = Bookmarks stayed where they were because Cove couldn’t copy them to { $path }: { $error }. Fix that or choose another location, then try again.
 
 ## Export dialog
 
@@ -609,6 +617,9 @@ export-size-actual = Actual size
 export-size-scale = { $scale }×
 # Under the size choices: the exported picture's size.
 export-size-pixels = { $width } × { $height } pixels
+# Tips of the lock between an SVG picture's own width and height.
+export-aspect-locked = Aspect ratio locked
+export-aspect-unlocked = Aspect ratio unlocked (fits centered)
 # $error is the system's reason.
 export-dialog-failed = Could not show the save dialog: { $error }
 # $path is where the file was saved.
@@ -713,6 +724,7 @@ image-location = Location
 image-remove-location = Remove Location Info
 image-no-location = No location information.
 image-location-unread = Cove couldn’t read all of this photo’s details. They may include a location.
+image-location-place = This photo’s details include a place, but no coordinates. Use Remove Location Info to clear it.
 image-keywords-description = Keywords and Description
 image-keywords-hint = Keywords, separated by commas
 image-description = Description
@@ -1261,6 +1273,14 @@ pdf-context-add-text = Add Text
 pdf-context-bookmark = Add Bookmark
 pdf-context-remove-bookmark = Remove Bookmark
 pdf-context-share = Share…
+pdf-context-recognize-text = Recognize Text on This Page
+pdf-context-rerecognize-text = Re-recognize Text on This Page
+pdf-context-own-text = Use the PDF’s Own Text
+# For a picture, in a PDF or as a photo.
+context-sharpen = Sharpen Image
+context-sharpen-restore = Restore Original Image
+context-sharpen-clear = Clear All Sharpened Images
+context-sharpen-save = Save Enhanced Copy…
 pdf-context-delete-pages = { $count ->
     [one] Delete Page
    *[other] Delete { $count } Pages
@@ -1644,6 +1664,7 @@ settings-width-medium = Medium
 settings-width-wide = Wide
 settings-width-extra-wide = Extra Wide
 settings-width-hint = Used for Fit Width and when you zoom out until the page fits.
+settings-recognize-text-note = Automatically make text in scanned PDFs selectable and searchable on this Mac. Also applies to photos in Markup.
 settings-default-paper = Default Paper
 settings-default-paper-hint = PDF and Markdown files open on this paper. To change one file, use ⋯ → Paper.
 settings-pdf-layout = PDF Page Layout

@@ -36,6 +36,30 @@ fn hidden_split_skips_parsing_until_the_page_is_visible() {
 }
 
 #[test]
+fn the_first_letter_after_a_pause_is_on_the_page_at_once() {
+    use std::time::{Duration, Instant};
+    let (_dir, mut w) = editable("# original");
+    w.split_orientation = prev_store::settings::SplitOrientation::Vertical;
+    let _ = w.update(Message::SetEditPane(edit::EditPane::Split));
+    drop(w.edit_body(&Theme::Light, 1200.));
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(60)).unwrap();
+    // The very first one too: opening the note showed how long the page takes.
+    let (_, took) = w.edit.refreshed.expect("measured on opening");
+    assert!(took > Duration::ZERO);
+    for (took, shown) in [(Duration::ZERO, true), (Duration::from_secs(60), false)] {
+        w.edit.refreshed = Some((long_ago, took));
+        type_char(&mut w, 'a');
+        assert_eq!(*w.source == w.edit.current_text(), shown);
+        // Whatever follows quickly waits, and is shown together.
+        w.edit.refreshed = Some((Instant::now() + Duration::from_secs(60), took));
+        type_char(&mut w, 'b');
+        assert_ne!(*w.source, w.edit.current_text());
+        let _ = w.update(Message::PreviewDue);
+        assert_eq!(*w.source, w.edit.current_text());
+    }
+}
+
+#[test]
 fn hidden_contents_leaves_the_whole_preview_width() {
     let (_dir, mut w) = editable("# heading");
     w.chrome.outline = true;

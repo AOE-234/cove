@@ -44,6 +44,7 @@ use super::layout::{Area, Fit, Placement, ViewMode};
 use super::viewer::editing::EditMessage;
 use super::viewer::{LivePlace, PdfMessage, PdfViewer, Request, Zoom};
 
+mod bookmark_changes;
 mod bookmarks_ui;
 mod contents;
 mod context_menu;
@@ -758,7 +759,7 @@ pub struct PdfWindow {
     slideshow: Option<(ViewMode, Fit)>,
     device_scale: f32,
     tab_active: bool,
-    bookmarks: std::rc::Rc<std::cell::RefCell<bookmarks_ui::Bookmarks>>,
+    bookmarks: std::rc::Rc<std::cell::RefCell<bookmark_changes::Bookmarks>>,
     editing_bookmark: Option<(usize, String)>,
     expanded_notes: std::collections::HashSet<(usize, String)>,
     note_filter: NoteFilter,

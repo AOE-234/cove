@@ -252,6 +252,66 @@ fn sharing_or_combining_from_the_second_tab_keeps_the_grade_being_typed() {
     }
 }
 
+/// What leaves one of two windows waits for words typed in the other;
+/// Combine takes them from there.
+#[test]
+fn print_export_and_copy_wait_for_words_typed_in_another_window() {
+    use prev::app::combine_ui::{CombineDialog, CombineMessage};
+    let (dir, path) = form_in_folder();
+    let (mut d, here) = Driver::new().with_file(&path);
+    let a = d.prev.doc(here);
+    let other = dir.path().join("Other.pdf");
+    std::fs::copy(&path, &other).unwrap();
+    let opening = d.prev.open_from(vec![other], OpenFrom::NewWindow);
+    d.add(opening);
+    let elsewhere = |d: &Driver| d.prev.windows.keys().copied().find(|id| *id != here);
+    assert!(d.run_until(LIMIT, |d| {
+        elsewhere(d).is_some_and(|id| d.pdf(id).is_some_and(|pdf| pdf.viewer().is_some()))
+    }));
+    let there = elsewhere(&d).unwrap();
+    let b = drag(&mut d, there, &path, true);
+    assert!(d.run_until(LIMIT, |d| d.pdf(here).unwrap().has_sibling_tabs()));
+    click_field(&mut d, there, "name");
+    d.send_edit(b, EditMessage::FieldInput("Grade A".into()));
+    d.send(Message::WindowFocused(here));
+    let waits = prev::fl!("pdf-editing-elsewhere");
+    let said = |d: &mut Driver| {
+        let said = d.prev.pdf_mut(a).unwrap().notice().map(str::to_owned);
+        d.send_pdf(a, pdf_window::Message::DismissNotice);
+        said
+    };
+
+    d.send_pdf(a, pdf_window::Message::Print);
+    assert_eq!(said(&mut d), Some(waits.clone()), "Print");
+    d.page_action(a, pdf_window::PageAction::Copy);
+    assert_eq!(said(&mut d), Some(waits.clone()), "Copy Pages");
+    let (_, asked) = d.prev.pdf_mut(a).unwrap().snapshot_for_combine().unwrap();
+    assert_eq!(iced::futures::executor::block_on(asked), Err(waits.clone()));
+    let copy = dir.path().join("To send.pdf");
+    d.export(here, &[], &copy);
+    assert!(d.run_until(LIMIT, |d| !d.pdf(here).unwrap().has_exports_running()));
+    assert!(!copy.exists());
+
+    let combined = dir.path().join("Combined.pdf");
+    d.prev.combine_dialog = Some(CombineDialog {
+        id: 1,
+        window: Some(here),
+        entries: vec![prev::pdf::combine::probe_entry(path.clone())],
+        ..CombineDialog::default()
+    });
+    let target = Ok(Some(combined.clone()));
+    d.send(Message::Combine(CombineMessage::SaveTarget(1, target)));
+    assert!(d.run_until(LIMIT, |d| d.prev.combine_dialog.is_none()));
+    check_grade_with_qpdf(&combined, Some("Grade A"));
+
+    assert!(d.run_until(LIMIT, |d| !d.pdf(here).unwrap().has_sibling_draft()));
+    // The export's choices are still up.
+    let target = pdf_window::ExportMessage::Target(Ok(Some(copy.clone())));
+    d.send_pdf(a, pdf_window::Message::Export(target));
+    assert!(d.run_until(LIMIT, |_| copy.is_file()));
+    check_grade_with_qpdf(&copy, Some("Grade A"));
+}
+
 #[test]
 fn sharing_markdown_from_the_second_tab_keeps_the_words_just_typed() {
     let dir = crate::app::test_folder();

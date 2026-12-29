@@ -965,8 +965,7 @@ impl<'a> Reader<'a> {
 
             let name = tag_name(rest).to_ascii_lowercase();
             let opening = !rest.starts_with("</");
-            let tag = rest[1..].find(['<', '>']).map_or(rest.len(), |at| at + 2);
-            let whole = rest.as_bytes().get(tag - 1) == Some(&b'>');
+            let tag = tag_end(rest);
             let end = if rest.starts_with("<!--") {
                 rest.find("-->").map_or(rest.len(), |at| at + 3)
             } else if opening && matches!(name.as_str(), "script" | "style") {
@@ -975,7 +974,10 @@ impl<'a> Reader<'a> {
                     .map_or(rest.len(), |(i, _)| i)
             } else if rest.starts_with("<!") || rest.starts_with("<?") {
                 rest.find('>').map_or(rest.len(), |at| at + 1)
-            } else if !name.is_empty() && whole && is_html(&rest[..tag]) {
+            } else if let Some(tag) = tag
+                && !name.is_empty()
+                && is_html(&rest[..tag])
+            {
                 match name.as_str() {
                     "li" if opening => gap = self.list_mark(),
                     "ul" | "ol" => self.read_tag(&name, &rest[..tag]),
@@ -1152,6 +1154,29 @@ fn tag_name(tag: &str) -> &str {
     }
     let end = tag.find(|c: char| !c.is_ascii_alphanumeric());
     &tag[..end.unwrap_or(tag.len())]
+}
+
+/// Where the tag that `html` begins with ends. A quoted value can hold any
+/// letter. `None` when it is no tag, such as the `<` in `a < b`.
+fn tag_end(html: &str) -> Option<usize> {
+    let mut quote = None;
+    let mut before = ' ';
+    for (at, c) in html.char_indices().skip(1) {
+        match (quote, c) {
+            (Some(open), _) if open == c => quote = None,
+            (Some(_), _) => {}
+            (None, '>') => return Some(at + 1),
+            (None, '<') => return None,
+            (None, '"' | '\'') if before == '=' => quote = Some(c),
+            _ => {}
+        }
+        if !c.is_whitespace() {
+            before = c;
+        }
+    }
+    // The quote never ended, so it is a letter like any other.
+    let at = 1 + html[1..].find(['<', '>'])?;
+    html[at..].starts_with('>').then_some(at + 1)
 }
 
 /// What an opening tag gives for `name`, which is empty for a bare `checked`.

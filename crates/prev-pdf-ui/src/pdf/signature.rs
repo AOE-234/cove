@@ -21,6 +21,8 @@ const HEIGHT: f32 = 480.0;
 /// The widest a stored signature gets. A flat line is all width: at full
 /// height it would come out a hundred times as wide as tall.
 const WIDEST: f32 = 4096.0;
+/// The clear pixels around the ink.
+const MARGIN: u32 = 8;
 /// The default ink, a dark blue as from a pen.
 pub const INK: [u8; 3] = [0x10, 0x18, 0x40];
 /// Ink colors to sign with, as (color, name).
@@ -247,8 +249,19 @@ pub fn missing_letters(text: &str) -> String {
     missing
 }
 
-/// Renders a typed name in the handwriting font as a PNG.
-pub fn from_text(text: &str, ink: [u8; 3]) -> Option<Vec<u8>> {
+/// How large typed letters are placed, in points of the page: "Ada Lovelace"
+/// is then 180 points wide, as drawn signatures are.
+const PLACED_LETTERS: f32 = 36.69;
+
+/// How wide a typed name `pixels` wide is placed, so that short and long
+/// names have letters of one height.
+pub fn typed_width(pixels: u32, letters: u32) -> f32 {
+    pixels as f32 * PLACED_LETTERS / letters.max(1) as f32
+}
+
+/// Renders a typed name in the handwriting font as a PNG, and gives the size
+/// of its letters in pixels.
+pub fn from_text(text: &str, ink: [u8; 3]) -> Option<(Vec<u8>, u32)> {
     let text = text.trim();
     if text.is_empty() {
         return None;
@@ -270,17 +283,28 @@ pub fn from_text(text: &str, ink: [u8; 3]) -> Option<Vec<u8>> {
         ..usvg::Options::default()
     };
     let tree = usvg::Tree::from_str(&svg, &options).ok()?;
-    // Size the canvas to the shaped name. Wide initials can overrun an
-    // estimate based on the number of letters.
-    let bounds = tree.root().abs_bounding_box();
-    let scale = (WIDEST / (bounds.width().ceil() + 16.0)).min(1.0);
-    let side = |length: f32| ((length.ceil() + 16.0) * scale).ceil().min(WIDEST) as u32;
-    let mut pixmap = tiny_skia::Pixmap::new(side(bounds.width()), side(bounds.height()))?;
-    let shift = tiny_skia::Transform::from_translate(8. - bounds.x(), 8. - bounds.y())
-        .post_scale(scale, scale);
+    // Size the canvas to the ink: a stroke can reach past the room its
+    // letter takes in the line, at either end. The letters stay on the same
+    // part of a pixel, whatever that reach is.
+    let line = tree.root().abs_bounding_box();
+    let ink = match tree.root().children() {
+        [usvg::Node::Text(text)] => text.flattened().abs_stroke_bounding_box(),
+        _ => line,
+    };
+    let left = line.x() + (ink.x() - line.x()).floor();
+    let top = line.y() + (ink.y() - line.y()).floor();
+    let (width, height) = ((ink.right() - left).ceil(), (ink.bottom() - top).ceil());
+    let scale = ((WIDEST - 2.0 * MARGIN as f32) / width).min(1.0);
+    let most = WIDEST as u32 - 2 * MARGIN;
+    let side = |length: f32| ((length * scale).ceil() as u32).min(most) + 2 * MARGIN;
+    let mut pixmap = tiny_skia::Pixmap::new(side(width), side(height))?;
+    let shift = tiny_skia::Transform::from_translate(-left, -top)
+        .post_scale(scale, scale)
+        .post_translate(MARGIN as f32, MARGIN as f32);
     resvg::render(&tree, shift, &mut pixmap.as_mut());
     let cropped = crop_transparent(&pixmap)?;
-    cropped.encode_png().ok()
+    let png = cropped.encode_png().ok()?;
+    Some((png, (size * scale).round() as u32))
 }
 
 /// Cuts away fully transparent borders, keeping a little margin.
@@ -301,7 +325,7 @@ fn crop_transparent(pixmap: &tiny_skia::Pixmap) -> Option<tiny_skia::Pixmap> {
     if x0 > x1 {
         return None;
     }
-    let margin = 8;
+    let margin = MARGIN as usize;
     let (x0, y0) = (x0.saturating_sub(margin), y0.saturating_sub(margin));
     let (x1, y1) = ((x1 + margin).min(width - 1), (y1 + margin).min(height - 1));
     let rect = tiny_skia::IntRect::from_xywh(
@@ -423,7 +447,7 @@ mod tests {
             assert!(bitmap.width > bitmap.height * 10);
             assert!(ink_coverage(&bitmap) > 0.05);
         }
-        let name = decode(&from_text(&"Ada ".repeat(40), INK).unwrap()).unwrap();
+        let name = decode(&from_text(&"Ada ".repeat(40), INK).unwrap().0).unwrap();
         assert!(name.width as f32 <= WIDEST, "{}", name.width);
         assert!(ink_coverage(&name) > 0.02);
     }
@@ -454,7 +478,7 @@ mod tests {
 
     #[test]
     fn typed_names_use_the_handwriting_font() {
-        let bitmap = decode(&from_text("Ada Lovelace", INK).unwrap()).unwrap();
+        let bitmap = decode(&from_text("Ada Lovelace", INK).unwrap().0).unwrap();
         assert!(
             bitmap.width > bitmap.height * 2,
             "{}x{}",
@@ -463,13 +487,18 @@ mod tests {
         );
         assert!(ink_coverage(&bitmap) > 0.02);
         assert!(from_text("   ", INK).is_none());
-        let wide = decode(&from_text("WMWMW", INK).unwrap()).unwrap();
-        assert!(
-            wide.pixels
-                .chunks_exact(wide.width as usize * 4)
-                .all(|row| row.last() == Some(&0)),
-            "last letter clipped"
-        );
+    }
+
+    #[test]
+    fn a_typed_name_keeps_all_its_ink() {
+        let long = "Wolfeschlegelsteinhausen ".repeat(4);
+        for name in ["Ada Lovelace", "jj", "Jeff", "WMWMW", "fy", &long] {
+            let bitmap = decode(&from_text(name, INK).unwrap().0).unwrap();
+            assert!(bitmap.width <= WIDEST as u32, "{name}: {}", bitmap.width);
+            for row in bitmap.pixels.chunks_exact(bitmap.width as usize * 4) {
+                assert_eq!((row[3], row[row.len() - 1]), (0, 0), "{name} is cut");
+            }
+        }
     }
 
     #[test]

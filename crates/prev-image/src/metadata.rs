@@ -240,7 +240,7 @@ pub fn read(file: &[u8]) -> Details {
             .as_deref_mut()
             .is_none_or(crate::exif_edit::clear_of_places);
         let mut block = block.unwrap_or_default();
-        let nested = crate::exif_edit::xmp_packets(&mut block);
+        let nested = crate::exif_edit::values(&mut block, 700);
         let nested = nested.into_iter().filter_map(|at| block.get(at));
         let plain = crate::xmp::heif_packets(file);
         let plain = plain.into_iter().filter_map(|at| file.get(at));
@@ -255,6 +255,11 @@ pub fn read(file: &[u8]) -> Details {
                 && image.as_ref().is_none_or(silent_notes)
                 && packets.into_iter().all(silent_packet);
             details.unsure = unsure(file, known, silent);
+            if details.unsure != Some(Unsure::Place)
+                && cleared(file.to_vec()).is_ok_and(|(_, said)| said)
+            {
+                details.unsure = Some(Unsure::Place);
+            }
         }
     }
     details
@@ -282,8 +287,10 @@ fn silent_notes(image: &DynImage) -> bool {
 
 fn silent_packet(packet: &[u8]) -> bool {
     packet_text(packet).is_ok_and(|text| {
-        let place = |name: &str| matches!(name, "GPSLatitude" | "GPSLongitude");
-        match remove_properties(text, EXIF_NS, place) {
+        let place = |namespace: Option<&str>, name: &str| {
+            namespace == Some(EXIF_NS) && matches!(name, "GPSLatitude" | "GPSLongitude")
+        };
+        match remove_properties(text, place) {
             Some(rest) => rest == text,
             None => !text.contains("GPS"),
         }
@@ -404,139 +411,169 @@ pub fn supports_xmp(file: Vec<u8>) -> bool {
     crate::xmp::open(file).is_some_and(|image| packet_with(&image, "").is_some())
 }
 
-/// Removes GPS data from EXIF (overwriting it) and from XMP.
+/// Clears the details in question wherever the file keeps them. Everything
+/// else stays as it is.
 pub fn remove_location(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
-    let failed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
-    let file = Bytes::from(file);
-    let Some(mut image) = crate::notes::whole(&file) else {
-        if crate::xmp::is_heif(&file) {
-            return remove_heif_location(file.into());
-        }
-        if crate::notes::in_pieces(&file) {
-            return Err(failed());
-        }
-        if !crate::tiff_meta::is_tiff(&file) {
-            return Err(MetadataError::LocationUnsupported);
-        }
-        // A TIFF file is itself the structure EXIF uses.
-        let mut tiff = Vec::from(file);
-        strip_tiff_location(&mut tiff)?;
-        return without_a_place(tiff);
-    };
-    let packet = crate::xmp::checked_packet(&image).map_err(|()| failed())?;
-    let further = crate::xmp::further_on(&image).map_err(|()| failed())?;
-    if !further.is_empty() && without_location(&further)?.is_some() {
-        return Err(failed());
-    }
-    let mut changed = false;
-    if let Some(exif) = crate::notes::exif(&image) {
-        let mut exif = exif.to_vec();
-        if strip_tiff_location(&mut exif)? {
-            crate::notes::set_exif(&mut image, exif.into());
-            changed = true;
-        }
-    }
-    if let Some(packet) = packet
-        && let Some(cleaned) = without_location(&packet)?
-    {
-        if !crate::xmp::set_packet(&mut image, cleaned.as_bytes()) {
-            return Err(failed());
-        }
-        changed = true;
-    }
-    without_a_place(if changed {
-        crate::xmp::into_bytes(image)
-    } else {
-        file.into()
-    })
-}
-
-/// macOS reads the notes on its own. A photo in which it still finds a place
-/// must not be called clean.
-fn without_a_place(file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
+    let (file, _) = cleared(file)?;
+    let heif = crate::xmp::is_heif(&file);
     let file = std::sync::Arc::new(file);
-    if crate::apple::names_a_place(&file) == Some(true) {
+    // macOS reads the notes on its own. A photo in which it still finds a
+    // place must not be called clean.
+    let found = crate::apple::names_a_place(&file);
+    if found == Some(true) || (heif && found.is_none()) || left(&file) {
         return Err(MetadataError::RemoveLocation(crate::exif_edit::ExifError));
     }
     Ok(std::sync::Arc::unwrap_or_clone(file))
 }
 
-/// An EXIF block is a TIFF too and can have its own second GPS record.
-/// Clear unused bytes as well as the references to the old data.
-fn strip_tiff_location(tiff: &mut [u8]) -> Result<bool, MetadataError> {
-    let mut changed = crate::exif_edit::remove_gps(tiff).map_err(MetadataError::RemoveLocation)?;
-    for at in crate::exif_edit::xmp_packets(tiff) {
-        changed |= blank_location(&mut tiff[at])?;
-    }
-    Ok(changed)
+/// Whether some part of the file Cove does not write names them still.
+fn left(file: &[u8]) -> bool {
+    let film = |at: &[u8]| {
+        at.starts_with(b"\xa9xyz\0") && matches!(at[8], b'+' | b'-') && at[9].is_ascii_digit()
+    };
+    file.windows(b"GPSLatitude".len())
+        .any(|at| at == b"GPSLatitude" || film(at))
 }
 
-/// Clears the GPS properties of a packet without changing its length.
-fn blank_location(packet: &mut [u8]) -> Result<bool, MetadataError> {
-    let Some(text) = without_location(packet)? else {
-        return Ok(false);
+/// The file without them, and whether they said anything.
+fn cleared(file: Vec<u8>) -> Result<(Vec<u8>, bool), MetadataError> {
+    let failed = |_| MetadataError::RemoveLocation(crate::exif_edit::ExifError);
+    let mut sweep = crate::details::Sweep::default();
+    let bytes = Bytes::from(file);
+    let Some(mut image) = crate::notes::whole(&bytes) else {
+        let mut file = Vec::from(bytes);
+        if crate::xmp::is_heif(&file) {
+            clear_heif(&mut file, &mut sweep).map_err(failed)?;
+        } else if crate::notes::in_pieces(&file) {
+            return Err(failed(crate::exif_edit::ExifError));
+        } else if crate::tiff_meta::is_tiff(&file) {
+            // A TIFF file is itself the structure EXIF uses.
+            sweep.tiff(&mut file).map_err(failed)?;
+            sweep.jpegs(&mut file, true).map_err(failed)?;
+        } else {
+            return Err(MetadataError::LocationUnsupported);
+        }
+        return Ok((file, sweep.said));
     };
-    packet.fill(b' ');
-    packet[..text.len()].copy_from_slice(text.as_bytes());
-    Ok(true)
+    crate::xmp::checked_packet(&image).map_err(|()| failed(crate::exif_edit::ExifError))?;
+    match &mut image {
+        DynImage::Jpeg(_) => {
+            drop(image);
+            let mut file = Vec::from(bytes);
+            sweep.jpegs(&mut file, true).map_err(failed)?;
+            return Ok((file, sweep.said));
+        }
+        DynImage::Png(png) => clear_png(png, &mut sweep).map_err(failed)?,
+        DynImage::WebP(webp) => clear_webp(webp, &mut sweep).map_err(failed)?,
+    }
+    let file = if sweep.changed {
+        image.encoder().bytes().into()
+    } else {
+        bytes.into()
+    };
+    Ok((file, sweep.said))
+}
+
+fn clear_png(
+    png: &mut img_parts::png::Png,
+    sweep: &mut crate::details::Sweep,
+) -> Result<(), crate::exif_edit::ExifError> {
+    let mut chunks = Vec::with_capacity(png.chunks().len());
+    for chunk in png.chunks_mut().drain(..) {
+        let old = chunk.contents();
+        let new = match &chunk.kind() {
+            b"eXIf" => {
+                let mut block = old.to_vec();
+                sweep.exif(&mut block)?;
+                Some(block)
+            }
+            b"iTXt" if crate::xmp::is_png_xmp(&chunk) => {
+                let text = crate::xmp::png_text(*b"iTXt", old);
+                let text = text.ok_or(crate::exif_edit::ExifError)?;
+                let mut packet = text.clone();
+                sweep.packet(&mut packet)?;
+                Some(if packet == text {
+                    old.to_vec()
+                } else {
+                    crate::xmp::png_text_contents(*b"iTXt", "XML:com.adobe.xmp", &packet)
+                })
+            }
+            b"tEXt" | b"zTXt" | b"iTXt" => sweep.png_text(chunk.kind(), old)?,
+            _ => {
+                chunks.push(chunk);
+                continue;
+            }
+        };
+        chunks.extend(new.map(|new| img_parts::png::PngChunk::new(chunk.kind(), new.into())));
+    }
+    *png.chunks_mut() = chunks;
+    Ok(())
+}
+
+fn clear_webp(
+    webp: &mut img_parts::webp::WebP,
+    sweep: &mut crate::details::Sweep,
+) -> Result<(), crate::exif_edit::ExifError> {
+    use img_parts::webp::{CHUNK_EXIF, CHUNK_XMP};
+    for chunk in webp.chunks_mut() {
+        let id = chunk.id();
+        if let img_parts::riff::RiffContent::Data(data) = chunk.content_mut()
+            && (id == CHUNK_EXIF || id == CHUNK_XMP)
+        {
+            let mut notes = data.to_vec();
+            if id == CHUNK_EXIF {
+                sweep.exif(&mut notes)?;
+            } else {
+                sweep.packet(&mut notes)?;
+            }
+            *data = notes.into();
+        }
+    }
+    Ok(())
 }
 
 /// An iPhone photo's notes are cleared where they stand. Its picture, depth
 /// and other parts are found by their place in the file, so nothing moves
 /// and nothing is encoded again.
-fn remove_heif_location(mut file: Vec<u8>) -> Result<Vec<u8>, MetadataError> {
-    let failed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
-    if let Ok(Some(exif)) = crate::exif_read::photo(&file) {
+fn clear_heif(
+    file: &mut [u8],
+    sweep: &mut crate::details::Sweep,
+) -> Result<(), crate::exif_edit::ExifError> {
+    if let Ok(Some(exif)) = crate::exif_read::photo(file) {
         let old = exif.buf();
         let mut cleaned = old.to_vec();
-        if strip_tiff_location(&mut cleaned)? {
+        sweep.tiff(&mut cleaned)?;
+        if cleaned != old {
             let at = file.windows(old.len()).position(|part| part == old);
-            let at = at.ok_or_else(failed)?;
+            let at = at.ok_or(crate::exif_edit::ExifError)?;
             file[at..at + cleaned.len()].copy_from_slice(&cleaned);
         }
     }
-    for at in crate::xmp::heif_packets(&file) {
-        blank_location(&mut file[at])?;
+    for at in crate::xmp::heif_packets(file) {
+        sweep.packet(&mut file[at])?;
     }
-    // macOS reads the notes on its own. Only a photo it finds no place in
-    // may be called clean.
-    let file = std::sync::Arc::new(file);
-    if crate::apple::names_a_place(&file) != Some(false) {
-        return Err(failed());
-    }
-    Ok(std::sync::Arc::unwrap_or_clone(file))
+    Ok(())
 }
 
 fn packet_text(packet: &[u8]) -> Result<&str, std::str::Utf8Error> {
     std::str::from_utf8(packet).map(|s| s.trim_end_matches('\0'))
 }
 
-/// The packet without its GPS properties, if it has any.
-fn without_location(packet: &[u8]) -> Result<Option<String>, MetadataError> {
-    let malformed = || MetadataError::RemoveLocation(crate::exif_edit::ExifError);
-    let text = packet_text(packet).map_err(|_| malformed())?;
-    let cleaned =
-        remove_properties(text, EXIF_NS, |name| name.starts_with("GPS")).ok_or_else(malformed)?;
-    Ok((cleaned != text).then_some(cleaned))
-}
-
-/// Cuts the matching properties of `namespace`, elements and attributes.
+/// Cuts the matching properties, elements and attributes, by their namespace
+/// and name.
 pub(crate) fn remove_properties(
     text: &str,
-    namespace: &str,
-    matches: impl Fn(&str) -> bool,
+    matches: impl Fn(Option<&str>, &str) -> bool,
 ) -> Option<String> {
     let document = crate::guard::notes(text).ok()?;
     let mut cuts: Vec<std::ops::Range<usize>> = Vec::new();
     for node in document.descendants() {
-        if node.is_element()
-            && node.tag_name().namespace() == Some(namespace)
-            && matches(node.tag_name().name())
-        {
+        let name = node.tag_name();
+        if node.is_element() && matches(name.namespace(), name.name()) {
             cuts.push(node.range());
         }
         for attribute in node.attributes() {
-            if attribute.namespace() == Some(namespace) && matches(attribute.name()) {
+            if matches(attribute.namespace(), attribute.name()) {
                 cuts.push(attribute.range());
             }
         }
@@ -628,8 +665,10 @@ fn packet_with(image: &DynImage, elements: &str) -> Option<String> {
     let further = crate::xmp::further_on(image).unwrap_or_default();
     if !further.is_empty() {
         let text = packet_text(&further).ok()?;
-        let ours = |name: &str| matches!(name, "description" | "subject");
-        if remove_properties(text, DC, ours)? != text {
+        let ours = |namespace: Option<&str>, name: &str| {
+            namespace == Some(DC) && matches!(name, "description" | "subject")
+        };
+        if remove_properties(text, ours)? != text {
             return None;
         }
     }

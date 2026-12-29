@@ -10,6 +10,9 @@ use std::sync::Mutex;
 
 type Handler = Box<dyn Fn(Vec<PathBuf>) + Send>;
 
+/// Told once, when the application has started and was not asked for files.
+static ALONE: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
+
 static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
 /// Files that came before a handler was set, such as at launch.
 static PENDING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -22,6 +25,19 @@ pub fn set_handler(handler: impl Fn(Vec<PathBuf>) + Send + 'static) {
         handler(pending);
     }
     *HANDLER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
+}
+
+/// Calls `handler` when macOS has started the application without files.
+/// Files it was started with come before.
+pub fn set_launched_alone_handler(handler: impl FnOnce() + Send + 'static) {
+    *ALONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(handler));
+}
+
+pub(crate) fn launched_alone() {
+    let handler = ALONE.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(handler) = handler {
+        handler();
+    }
 }
 
 pub(crate) fn deliver(paths: Vec<PathBuf>) {

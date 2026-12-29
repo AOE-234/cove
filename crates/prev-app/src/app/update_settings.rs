@@ -94,6 +94,19 @@ impl Prev {
                     .map(move |m| Message::Pdf(id, m)),
             );
         });
+        for tab in self
+            .windows
+            .values_mut()
+            .flat_map(|window| &mut window.tabs)
+        {
+            let id = tab.id;
+            if let Content::Document(document) = &mut tab.content
+                && let Some(images) = &mut document.images
+            {
+                let task = images.set_live_text_enabled(enabled);
+                tasks.push(task.map(move |m| Message::Image(id, m)));
+            }
+        }
         Task::batch(tasks)
     }
 

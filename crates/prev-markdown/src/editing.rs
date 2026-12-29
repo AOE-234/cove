@@ -187,9 +187,10 @@ impl MarkdownWindow {
         match self.edit_pane(self.edit.pane_width.get()).0 {
             edit::EditPane::Source => Task::none(),
             edit::EditPane::Split if self.edit.preview_pending => Task::none(),
+            edit::EditPane::Split if self.edit.refresh_at_once() => self.sync_preview_from_buffer(),
             edit::EditPane::Split => {
                 self.edit.preview_pending = true;
-                Task::perform(crate::bg::delay(Duration::from_millis(90)), |()| {
+                Task::perform(crate::bg::delay(edit::TYPING_PAUSE), |()| {
                     Message::PreviewDue
                 })
             }
@@ -224,6 +225,7 @@ impl MarkdownWindow {
         if Arc::ptr_eq(&self.source, self.edit.text()) {
             return Task::none();
         }
+        let started = Instant::now();
         self.source = Arc::clone(self.edit.text());
         self.content_revision += 1;
         self.set_items(&Arc::clone(&self.source));
@@ -236,7 +238,9 @@ impl MarkdownWindow {
         let wanted: std::collections::HashSet<_> = urls.iter().collect();
         self.images.retain(|k, _| wanted.contains(k));
         self.images_requested.retain(|k| wanted.contains(k));
-        Task::batch([self.request_images(urls), self.request_all_rich()])
+        let drawn = Task::batch([self.request_images(urls), self.request_all_rich()]);
+        self.edit.refreshed = Some((Instant::now(), started.elapsed()));
+        drawn
     }
 
     pub(super) fn report_save_failure(&mut self, error: String, offer_copy: bool) -> Task<Message> {

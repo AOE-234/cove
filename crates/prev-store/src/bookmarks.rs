@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths;
+use crate::{list, paths};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -22,11 +22,13 @@ struct DocumentBookmarks {
     bookmarks: Vec<Bookmark>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BookmarkStore {
-    #[serde(default, rename = "document")]
     documents: Vec<DocumentBookmarks>,
+    rest: list::Rest,
 }
+
+const KEY: &str = "document";
 
 pub fn default_path() -> Option<PathBuf> {
     paths::locations().map(|locations| locations.bookmarks)
@@ -40,11 +42,30 @@ impl BookmarkStore {
 
     /// A page edit must never replace an unreadable catalog with an empty one.
     pub fn read_for_update(path: &Path) -> io::Result<Self> {
-        crate::read_toml(path)
+        let (documents, rest) = list::read_nested::<_, Bookmark>(path, KEY, "bookmarks")?;
+        Ok(Self { documents, rest })
+    }
+
+    /// The bookmarks file moves to another place and what it holds comes
+    /// along, byte for byte. A file already at `to` counts as it is, and
+    /// `from` stays whole.
+    pub fn follow(from: &Path, to: &Path) -> io::Result<()> {
+        if from == to || to.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        let contents = match std::fs::read(from) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            contents => contents?,
+        };
+        match crate::atomic::rights::write_new_beside(from, to, &contents) {
+            // Another Cove made one in the meantime.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            written => written,
+        }
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
-        crate::write_toml(path, self)
+        list::write(path, KEY, &self.documents, &self.rest)
     }
 
     /// Bookmarks of a document, sorted by page.

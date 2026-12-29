@@ -651,3 +651,66 @@ fn the_formatting_bar_follows_the_caret_the_selection_and_the_words() {
 }
 
 mod preview;
+
+/// Return near the top puts a block above all others. What is laid out, what
+/// is selected and what a link tells of itself move along with their words.
+#[test]
+fn a_new_block_at_the_top_leaves_those_below_laid_out() {
+    use iced::advanced::renderer::Headless;
+    use iced::{Event, Point, mouse};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.md");
+    let below = "Second [link](https://example.org/a).\n\n- third\n- fourth\n\nLast.";
+    std::fs::write(&path, format!("First.\n\n{below}")).unwrap();
+    let mut w = loaded(&path);
+    let mut renderer = block_on(iced::Renderer::new(
+        ui::font::TEXT,
+        iced::Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let mut cache = Some(iced_runtime::user_interface::Cache::default());
+    let mut frame = |w: &MarkdownWindow| {
+        viewer_blocks::TEXT_BUILDS.set(0);
+        let mut ui = iced_runtime::UserInterface::build(
+            w.view(&Theme::Light),
+            iced::Size::new(960., 720.),
+            cache.take().unwrap(),
+            &mut renderer,
+        );
+        let mut hovered = Vec::new();
+        for spot in 0..96 * 60 {
+            let position = Point::new((spot % 96 * 10) as f32, (spot / 96 * 8) as f32);
+            let moved = Event::Mouse(mouse::Event::CursorMoved { position });
+            let _ = ui.update(
+                &[moved],
+                mouse::Cursor::Available(position),
+                &mut renderer,
+                &mut iced::advanced::clipboard::Null,
+                &mut hovered,
+            );
+        }
+        let link = hovered.iter().find_map(|message| match message {
+            Message::LinkHovered(block, Some(_)) => Some(*block),
+            _ => None,
+        });
+        cache = Some(ui.into_cache());
+        (viewer_blocks::TEXT_BUILDS.get(), link)
+    };
+    let text = viewer_blocks::first_text;
+    assert_eq!(frame(&w), (5, Some(text(1))));
+    w.chrome.selection = Some(chrome::Selection {
+        block: text(3),
+        range: 0..4,
+        text: "Last".into(),
+    });
+    let _ = frame(&w);
+
+    w.set_items(&format!("New.\n\nFirst.\n\n{below}"));
+    assert_eq!(w.chrome.selection.as_ref().unwrap().block, text(4));
+    assert_eq!(frame(&w), (1, Some(text(2))));
+    // And back.
+    w.set_items(&format!("First.\n\n{below}"));
+    assert_eq!(w.chrome.selection.as_ref().unwrap().block, text(3));
+    assert_eq!(frame(&w), (0, Some(text(1))));
+}

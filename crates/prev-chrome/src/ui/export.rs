@@ -230,9 +230,9 @@ fn options<'a, Message: Clone + 'a>(
                         .selected(svg.lock_aspect)
                         .on_press(svg.on_toggle_lock.clone()),
                     if svg.lock_aspect {
-                        "Aspect ratio locked"
+                        crate::fl!("export-aspect-locked")
                     } else {
-                        "Aspect ratio unlocked (fits centred)"
+                        crate::fl!("export-aspect-unlocked")
                     },
                 ),
             ]

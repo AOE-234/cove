@@ -27,7 +27,7 @@ impl PdfViewer {
         }
     }
 
-    pub(super) fn advance_page(&mut self, page: usize, keep_words: bool) -> u32 {
+    pub(in crate::pdf::viewer) fn advance_page(&mut self, page: usize, keep_words: bool) -> u32 {
         self.displays_requested.remove(&page);
         self.markup_requested.remove(&page);
         if let Some((_, image)) = self.overviews.pages.remove(&page) {
@@ -45,7 +45,9 @@ impl PdfViewer {
             self.ocr_patches.remove(&page);
             self.ocr_attempted.remove(&page);
             self.ocr_wordless.remove(&page);
-            self.ocr_in_flight.remove(&page);
+            if let Some(reading) = self.ocr_in_flight.remove(&page) {
+                reading.wanted.cancel();
+            }
             self.ocr_manual_waiting.remove(&page);
         }
         let generation = self.generations.entry(page).or_default();

@@ -427,20 +427,6 @@ tiff_decode_data(fz_context *ctx, struct tiff *tiff, const unsigned char *rp, un
 		case 32773:
 			stm = fz_open_rld(ctx, encstm);
 			break;
-		case 34676:
-			if (tiff->photometric == 32845)
-				stm = fz_open_sgilog32(ctx, encstm, tiff->imagewidth);
-			else
-				stm = fz_open_sgilog16(ctx, encstm, tiff->imagewidth);
-			break;
-		case 34677:
-			stm = fz_open_sgilog24(ctx, encstm, tiff->imagewidth);
-			break;
-		case 32809:
-			if (tiff->bitspersample != 4)
-				fz_throw(ctx, FZ_ERROR_FORMAT, "invalid bits per pixel in thunder encoding");
-			stm = fz_open_thunder(ctx, encstm, tiff->imagewidth);
-			break;
 		default:
 			fz_throw(ctx, FZ_ERROR_FORMAT, "unknown TIFF compression: %d", tiff->compression);
 		}

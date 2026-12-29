@@ -2091,6 +2091,7 @@ read_fdarray_and_privates(fz_context *ctx, cff_t *cff)
 		uint32_t offset = index_get(ctx, &cff->fdarray_index, i);
 		uint32_t end = index_get(ctx, &cff->fdarray_index, i+1);
 		fz_output *out = NULL;
+		int found = 0;
 
 		cff->fdarray[i].rewritten_dict = fz_new_buffer(ctx, 1024);
 
@@ -2105,8 +2106,10 @@ read_fdarray_and_privates(fz_context *ctx, cff_t *cff)
 				switch (k)
 				{
 				case DICT_OP_Private:
-					cff->fdarray[i].len = di.arg[0].u.i;
-					cff->fdarray[i].offset = di.arg[1].u.i;
+					/* Cove: both numbers have to be given. */
+					cff->fdarray[i].len = dict_arg_int(ctx, &di, 0);
+					cff->fdarray[i].offset = dict_arg_int(ctx, &di, 1);
+					found = 1;
 					di.arg[0].u.i = 0x80000000;
 					di.arg[1].u.i = 0x80000000;
 					cff->fdarray[i].fixup = fz_tell_output(ctx, out);
@@ -2116,6 +2119,8 @@ read_fdarray_and_privates(fz_context *ctx, cff_t *cff)
 				}
 				dict_write_args(ctx, out, &di);
 			}
+			if (!found)
+				fz_throw(ctx, FZ_ERROR_FORMAT, "Missing private DICT");
 
 			fz_close_output(ctx, out);
 		}

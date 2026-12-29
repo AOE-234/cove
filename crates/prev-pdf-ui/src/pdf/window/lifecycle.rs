@@ -303,10 +303,6 @@ impl PdfWindow {
         self.forget_shown_document();
         let viewer_generation = self.viewer_generation;
         let sent_before = self.viewer().map_or(0, PdfViewer::edits_sent);
-        self.bookmarks
-            .borrow_mut()
-            .rows
-            .retain(|b| b.page < info.page_sizes.len());
         let outline = handle.outline();
         let pool = render_pool();
         let paper = self.viewer().map(PdfViewer::paper_mode).unwrap_or_default();
@@ -327,6 +323,7 @@ impl PdfWindow {
         let primary_requests = viewer.take_requests();
         viewer.set_locks(self.reading.locks);
         self.state = State::Ready(Box::new(viewer));
+        self.bookmarks_of_reloaded_file();
         let primary_scrolls: Vec<Task<Message>> = primary_requests
             .into_iter()
             .map(|req| self.perform_request(req))
@@ -401,17 +398,7 @@ impl PdfWindow {
         }
         if owner.is_none() {
             self.bookmarks = Default::default();
-            if let Some(store) = bookmarks::default_path() {
-                match BookmarkStore::read_for_update(&store) {
-                    Ok(store) => self.show_bookmarks(&store, info.page_sizes.len()),
-                    Err(error) => {
-                        self.bookmarks.borrow_mut().unread = true;
-                        self.notice.get_or_insert_with(|| {
-                            crate::fl!("pdf-bookmarks-read-failed", error = error.to_string())
-                        });
-                    }
-                }
-            }
+            self.read_bookmarks(info.page_sizes.len());
         }
         if let Some(store) = prev_store::versions::VersionStore::default_location()
             && let Err(error) = self.load_version_cleanup(&store, &self.path.clone())

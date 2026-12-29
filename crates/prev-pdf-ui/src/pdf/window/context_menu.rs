@@ -937,12 +937,13 @@ mod tests {
         };
         assert!(offers(&pdf, Command::RecognizeText));
         let _ = pdf.context_pick(MenuPick::Page(Command::RecognizeText));
-        assert!(pdf.viewer().unwrap().ocr_in_flight.contains(&0));
+        let ticket = pdf.viewer().unwrap().ocr_in_flight[&0].wanted.clone();
         let _ = pdf.update(Message::Viewer(PdfMessage::OcrReady {
             page: 0,
             read_from,
             result: Ok(text),
             manual: true,
+            ticket,
         }));
         assert!(offers(&pdf, Command::RerecognizeText));
         assert!(offers(&pdf, Command::UseNativeText));

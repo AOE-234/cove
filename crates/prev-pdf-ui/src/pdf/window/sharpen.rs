@@ -906,6 +906,9 @@ impl PdfWindow {
         }
         let edits = viewer.enhancements.clone();
         let handle = viewer.handle.clone();
+        if self.others_typing() {
+            return Task::none();
+        }
         let name = target
             .file_name()
             .unwrap_or_default()

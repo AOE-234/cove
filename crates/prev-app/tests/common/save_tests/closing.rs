@@ -240,6 +240,47 @@ fn a_note_not_saved_is_asked_about_again_after_the_close_is_cancelled() {
 }
 
 #[test]
+fn quick_close_other_tabs_asks_about_one_tab_at_a_time() {
+    use crate::app::WindowPick;
+    use markdown::LeaveChoice::{Cancel, DontSave};
+    let (dir, pdf) = form_in_folder();
+    let (mut d, window) = Driver::new().with_file(&pdf);
+    let kept = d.prev.doc(window);
+    let notes = ["one.md", "two.md", "three.md"]
+        .map(|name| add_unsaved_note(&mut d, window, &dir.path().join(name)));
+    let asked = |d: &Driver| -> Vec<_> {
+        let asks = |doc: &&DocId| markdown(d, **doc).edit_sheet_id().is_some();
+        notes[..]
+            .iter()
+            .filter(|doc| d.prev.tab(**doc).is_some())
+            .filter(asks)
+            .copied()
+            .collect()
+    };
+    let close_others = |d: &mut Driver| {
+        let menu = tabs::StripMessage::Context(kept, iced::Point::ORIGIN);
+        d.send(Message::Strip(window, menu));
+        d.send(Message::WindowMenu(
+            window,
+            Some(WindowPick::CloseOtherTabs),
+        ));
+    };
+    close_others(&mut d);
+    assert_eq!(asked(&d), [notes[0]]);
+    answer(&mut d, notes[0], DontSave);
+    assert_eq!(asked(&d), [notes[1]]);
+    assert_eq!(d.prev.doc(window), notes[1], "the question is in front");
+    answer(&mut d, notes[1], Cancel);
+    assert!(d.run_until(LIMIT, |d| d.prev.tab(notes[0]).is_none()));
+    assert!(asked(&d).is_empty(), "Cancel stops the rest");
+
+    close_others(&mut d);
+    answer(&mut d, notes[1], DontSave);
+    answer(&mut d, notes[2], DontSave);
+    assert!(d.run_until(LIMIT, |d| d.tabs(window) == [kept]));
+}
+
+#[test]
 fn a_note_not_saved_is_asked_about_again_after_a_failed_save_stops_the_close() {
     use markdown::LeaveChoice::DontSave;
     let (dir, pdf) = form_in_folder();

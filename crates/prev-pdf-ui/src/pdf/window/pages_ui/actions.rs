@@ -82,6 +82,9 @@ impl PdfWindow {
             self.notice = Some(crate::fl!("pages-redact-wait"));
             return Task::none();
         }
+        if action == PageAction::Copy && self.others_typing() {
+            return Task::none();
+        }
         // The page worker will rebuild annotation positions. Settle the
         // draft before sending an action that can replace that page map.
         let commit = if changes_pages

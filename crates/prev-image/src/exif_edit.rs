@@ -1,6 +1,6 @@
-//! Find embedded XMP and erase GPS data in TIFF files and EXIF blocks.
+//! Find embedded notes and erase GPS data in TIFF files and EXIF blocks.
 
-const XMP: u16 = 700;
+const SUB_PICTURES: u16 = 330;
 const GPS_POINTER: u16 = 0x8825;
 const DESCRIPTION: u16 = 0x010E;
 const ENTRY: usize = 12;
@@ -74,19 +74,41 @@ impl<'a> Tiff<'a> {
         })
     }
 
-    /// The first directory and all that follow it: further pages, and the
-    /// small preview.
+    /// The first directory and all that follow it: further pages, the small
+    /// preview, and the pictures inside a page.
     fn directories(&self) -> Option<Vec<usize>> {
-        let mut found = Vec::new();
-        let mut ifd = self.first_ifd()?;
-        while ifd != 0 {
-            if found.contains(&ifd) {
-                return None;
+        let mut seen = std::collections::HashSet::new();
+        let (mut found, mut inside) = (Vec::new(), vec![self.first_ifd()?]);
+        while let Some(mut ifd) = inside.pop() {
+            if seen.contains(&ifd) {
+                continue;
             }
-            found.push(ifd);
-            ifd = self.u32(ifd + 2 + usize::from(self.u16(ifd)?) * ENTRY)? as usize;
+            while ifd != 0 {
+                if !seen.insert(ifd) {
+                    return None;
+                }
+                found.push(ifd);
+                let (count, entries) = self.entries(ifd)?;
+                for entry in entries {
+                    if self.u16(entry) == Some(SUB_PICTURES) {
+                        inside.extend(self.pointers(entry)?);
+                    }
+                }
+                ifd = self.u32(ifd + 2 + count * ENTRY)? as usize;
+            }
         }
         Some(found)
+    }
+
+    /// The directories an entry names.
+    fn pointers(&self, entry: usize) -> Option<Vec<usize>> {
+        if self.length(entry)? <= 4 {
+            return Some(vec![self.u32(entry + 8)? as usize]);
+        }
+        let (at, length) = self.external_value(entry)?;
+        let each = (at..at + length).step_by(4);
+        each.map(|at| self.u32(at).map(|ifd| ifd as usize))
+            .collect()
     }
 
     /// Drops an entry: shifts the later ones and the next directory's offset
@@ -121,8 +143,8 @@ impl<'a> Tiff<'a> {
     }
 }
 
-/// Where the XMP packets of a TIFF file are, in any of its directories.
-pub(crate) fn xmp_packets(tiff: &mut [u8]) -> Vec<std::ops::Range<usize>> {
+/// Where the values of `tag` are, in any directory of a TIFF file.
+pub(crate) fn values(tiff: &mut [u8], tag: u16) -> Vec<std::ops::Range<usize>> {
     let Some(tiff) = Tiff::new(tiff) else {
         return Vec::new();
     };
@@ -130,7 +152,7 @@ pub(crate) fn xmp_packets(tiff: &mut [u8]) -> Vec<std::ops::Range<usize>> {
     let entries = directories.iter().filter_map(|ifd| tiff.entries(*ifd));
     entries
         .flat_map(|(_, entries)| entries)
-        .filter(|entry| tiff.u16(*entry) == Some(XMP))
+        .filter(|entry| tiff.u16(*entry) == Some(tag))
         .filter_map(|entry| tiff.external_value(entry))
         .map(|(offset, length)| offset..offset + length)
         .collect()

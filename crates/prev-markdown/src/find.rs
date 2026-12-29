@@ -26,6 +26,8 @@ pub struct Results {
     pub generation: u64,
     pub list: List,
     pub lines: RefCell<Vec<Match>>,
+    /// Where the current match of the editor is on the page beside it.
+    pub beside: Option<super::beside::Beside>,
 }
 
 pub struct Match {
@@ -35,6 +37,10 @@ pub struct Match {
 }
 
 impl Match {
+    pub fn line(&self) -> usize {
+        self.line
+    }
+
     pub fn cursor(&self) -> Cursor {
         let pos = |column| Position {
             line: self.line,
@@ -189,6 +195,11 @@ impl<'a> Finder<'a> {
         self
     }
 
+    /// The current match is the one `nth` from here on, or none.
+    pub fn current_from_here(&mut self, nth: Option<usize>) {
+        self.current = nth.map(|nth| self.count() + nth);
+    }
+
     pub fn indexed(mut self, index: Option<&'a Index>) -> Self {
         self.index = index;
         self
@@ -324,7 +335,7 @@ impl Finder<'_> {
     }
 }
 
-struct CurrentMatch(Range<usize>);
+pub(super) struct CurrentMatch(pub(super) Range<usize>);
 
 impl<'a, Message: 'a> Widget<Message, Theme, iced::Renderer> for Current<'a, Message> {
     prev_chrome::delegate_widget!(
@@ -425,14 +436,22 @@ impl Operation<Target> for Reveal {
         else {
             return Outcome::Some(None);
         };
-        // The match's place in the content, and the part now in view.
-        let top = target.y - content.y;
-        let shown = translation.y..translation.y + bounds.height;
-        if top >= shown.start && top + target.height <= shown.end {
-            return Outcome::Some(Some((index, None)));
-        }
-        Outcome::Some(Some((index, Some((top - bounds.height / 3.0).max(0.0)))))
+        let scroll = (bounds, content, translation);
+        Outcome::Some(Some((index, brought_into_view(scroll, target))))
     }
+}
+
+/// Where to scroll for `target` to stand a third of the way down, unless it
+/// is in view already.
+pub(super) fn brought_into_view(
+    (bounds, content, translation): (Rectangle, Rectangle, Vector),
+    target: Rectangle,
+) -> Option<f32> {
+    // The match's place in the content, and the part now in view.
+    let top = target.y - content.y;
+    let shown = translation.y..translation.y + bounds.height;
+    let seen = top >= shown.start && top + target.height <= shown.end;
+    (!seen).then(|| (top - bounds.height / 3.0).max(0.0))
 }
 
 #[cfg(test)]

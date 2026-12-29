@@ -1,5 +1,6 @@
 use super::*;
 
+use std::collections::hash_map::Entry;
 use std::sync::{OnceLock, Weak};
 
 /// A recognized page's letters, kept as long as its layout. Native text has
@@ -8,6 +9,13 @@ use std::sync::{OnceLock, Weak};
 pub(super) struct IndexedWords {
     text: Weak<TextLayout>,
     letters: Arc<OnceLock<String>>,
+}
+
+/// A page Apple's reader is reading, or that waits for its turn there.
+pub(in crate::pdf) struct Reading {
+    pub(in crate::pdf) wanted: Ticket,
+    /// By a person: scrolling past does not give it up.
+    pub(super) asked: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +111,15 @@ impl PdfViewer {
     pub(super) fn cancel_text_requests(&mut self) {
         for (_, ticket) in self.texts_requested.drain() {
             ticket.cancel();
+        }
+    }
+
+    /// Gives up the turns of the pages waiting for Apple's reader, which every
+    /// window shares. The pages are read again when next in view.
+    pub(super) fn cancel_readings(&mut self) {
+        for (page, reading) in self.ocr_in_flight.drain() {
+            reading.wanted.cancel();
+            self.ocr_attempted.remove(&page);
         }
     }
 
@@ -211,7 +228,7 @@ impl PdfViewer {
             .is_some_and(|layout| !layout.is_empty())
     }
 
-    fn is_near_visible(&self, page: usize) -> bool {
+    pub(super) fn is_near_visible(&self, page: usize) -> bool {
         let visible = self.layout.visible_pages(&self.view);
         if visible.is_empty() {
             return page == self.current;
@@ -238,8 +255,19 @@ impl PdfViewer {
         display: &Arc<dyn PageDisplay>,
         manual: bool,
     ) -> Task<PdfMessage> {
+        if let Some(reading) = self.ocr_in_flight.get_mut(&page) {
+            // A person's wish keeps the reading, or follows one given up.
+            if manual {
+                if reading.wanted.is_cancelled() {
+                    self.ocr_manual_waiting.insert(page);
+                } else {
+                    reading.asked = true;
+                }
+            }
+            return Task::none();
+        }
         if self.zooming.is_some() || self.ocr_in_flight.len() >= 2 {
-            if manual && !self.ocr_in_flight.contains(&page) {
+            if manual {
                 self.ocr_manual_waiting.insert(page);
             }
             return Task::none();
@@ -247,24 +275,31 @@ impl PdfViewer {
         if !manual && self.ocr_attempted.contains(&page) {
             return Task::none();
         }
-        if !self.ocr_in_flight.insert(page) {
-            return Task::none();
-        }
+        let wanted = Ticket::new();
+        let reading = Reading {
+            wanted: wanted.clone(),
+            asked: manual,
+        };
+        self.ocr_in_flight.insert(page, reading);
         self.ocr_attempted.insert(page);
+        let ticket = wanted.clone();
         let read_from = SharedDisplay(Arc::clone(display));
         let display_for_thread = Arc::clone(display);
         let (sender, receiver) = iced::futures::channel::oneshot::channel();
         let _ = std::thread::Builder::new()
             .name(format!("prev-pdf-ocr-{page}"))
             .spawn(move || {
-                let result = crate::pdf::ocr::recognize_page(&*display_for_thread).map(Arc::new);
-                let _ = sender.send(result);
+                let page = &*display_for_thread;
+                if let Some(result) = crate::pdf::ocr::recognize_wanted_page(page, &wanted) {
+                    let _ = sender.send(result.map(Arc::new));
+                }
             });
         self.current(receiver, move |result| PdfMessage::OcrReady {
             page,
             read_from,
             result: result.unwrap_or_else(|_| Err("Text recognition was stopped".to_owned())),
             manual,
+            ticket,
         })
     }
 
@@ -301,19 +336,46 @@ impl PdfViewer {
         self.schedule()
     }
 
+    /// Page `page` as a person had it read, with `text` for the answer.
+    #[cfg(test)]
+    pub(in crate::pdf) fn recognized(
+        &mut self,
+        page: usize,
+        text: Arc<TextLayout>,
+    ) -> Task<PdfMessage> {
+        let (ticket, asked) = (Ticket::new(), true);
+        let wanted = ticket.clone();
+        self.ocr_in_flight.insert(page, Reading { wanted, asked });
+        self.update(PdfMessage::OcrReady {
+            page,
+            read_from: SharedDisplay(Arc::clone(&self.displays[&page])),
+            result: Ok(text),
+            manual: true,
+            ticket,
+        })
+    }
+
     pub(super) fn ocr_ready(
         &mut self,
         page: usize,
         read_from: &SharedDisplay,
         result: Result<Arc<TextLayout>, String>,
         manual: bool,
+        ticket: &Ticket,
     ) -> Task<PdfMessage> {
-        self.ocr_in_flight.remove(&page);
+        let given_up = match self.ocr_in_flight.entry(page) {
+            Entry::Occupied(reading) if reading.get().wanted.is(ticket) => {
+                reading.remove().wanted.is_cancelled()
+            }
+            // The page changed since, and may be read anew by now.
+            _ => return self.schedule(),
+        };
         let shown = self
             .displays
             .get(&page)
             .is_some_and(|display| Arc::ptr_eq(display, &read_from.0));
-        if !shown || self.ocr_forced_native.contains(&page) {
+        // One given up is read when the page is in view again.
+        if !shown || self.ocr_forced_native.contains(&page) || (given_up && result.is_err()) {
             self.ocr_attempted.remove(&page);
             return self.schedule();
         }

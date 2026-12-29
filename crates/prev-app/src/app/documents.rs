@@ -17,7 +17,12 @@ impl Prev {
             .flat_map(|w| &w.tabs)
             .any(|tab| matches!(&tab.content, Content::Document(d) if d.images.is_some()));
         let (mut images, loading) = ImageWindow::open(files);
+        if let Some(photo) = self.folder_ahead.opening.take() {
+            images.show_prepared(photo);
+        }
         images.set_color_prefs(self.color_prefs());
+        let _ =
+            images.set_live_text_enabled(self.settings.live_text_ocr && prev::pdf::ocr::BY_ITSELF);
         if let Some(tools) = self.settings.markup_tools {
             images.set_markup_tools(tools);
         }
@@ -667,17 +672,9 @@ impl Prev {
                         self.begin_tab_close(doc, false)
                     }
                     WindowPick::CloseOtherTabs => {
-                        let others: Vec<_> = window
-                            .tabs
-                            .iter()
-                            .filter(|tab| tab.id != doc)
-                            .map(|tab| tab.id)
-                            .collect();
-                        Task::batch(
-                            others
-                                .into_iter()
-                                .map(|doc| self.begin_tab_close(doc, false)),
-                        )
+                        let others = window.tabs.iter().map(|tab| tab.id);
+                        let others = others.filter(|other| *other != doc).collect();
+                        self.close_tabs(others)
                     }
                     WindowPick::Reveal => {
                         if let Some(path) = self.tab_file(id, doc) {

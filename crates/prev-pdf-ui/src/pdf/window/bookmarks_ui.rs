@@ -1,150 +1,13 @@
 //! Bookmark titles and the inline editor in the Bookmarks sidebar.
+use super::bookmark_changes::Step;
 use super::*;
 use crate::column;
 use prev_pdf::text::TextLayout;
-
-/// Independent navigation, one bookmark list and one pending title per page.
-#[derive(Default)]
-pub(super) struct Bookmarks {
-    pub(super) rows: Vec<Bookmark>,
-    /// The file could not be read, so `rows` says nothing about it yet.
-    pub(super) unread: bool,
-    /// Page numbers on disk must follow the write that commits the new order.
-    pending_order: Option<u64>,
-    /// At most one snapshot per distinct order actually sent for writing.
-    writing: std::collections::BTreeMap<u64, Vec<Bookmark>>,
-    pub(super) titles: std::collections::HashMap<usize, prev_pdf::worker::Ticket>,
-}
 
 impl PdfWindow {
     /// The bookmarks displayed by this view, in the current page order.
     pub fn bookmarks(&self) -> std::cell::Ref<'_, [Bookmark]> {
         std::cell::Ref::map(self.bookmarks.borrow(), |b| b.rows.as_slice())
-    }
-
-    /// Takes over what the file says about this document.
-    pub(super) fn show_bookmarks(&self, store: &BookmarkStore, pages: usize) {
-        let mut state = self.bookmarks.borrow_mut();
-        state.unread = false;
-        state.rows = store.get(&self.path).to_vec();
-        state.rows.retain(|bookmark| bookmark.page < pages);
-    }
-
-    pub(super) fn bookmark_store(
-        &mut self,
-        path: &Path,
-    ) -> Option<(Option<prev_store::StoreLock>, BookmarkStore)> {
-        let (unread, pending) = {
-            let state = self.bookmarks.borrow();
-            (state.unread, state.pending_order.is_some())
-        };
-        if pending && !unread {
-            let mut store = BookmarkStore::default();
-            store.replace(&self.path, &self.bookmarks());
-            return Some((None, store));
-        }
-        match prev_store::catalog_lock(path)
-            .and_then(|lock| Ok((lock, BookmarkStore::read_for_update(path)?)))
-        {
-            Ok((lock, mut store)) => {
-                if unread {
-                    let pages = self.viewer().map_or(usize::MAX, PdfViewer::page_count);
-                    self.show_bookmarks(&store, pages);
-                }
-                store.replace(&self.path, &self.bookmarks());
-                Some((Some(lock), store))
-            }
-            Err(error) => {
-                self.notice = Some(crate::fl!(
-                    "pdf-bookmarks-save-failed",
-                    error = error.to_string()
-                ));
-                None
-            }
-        }
-    }
-
-    pub(super) fn reorder_bookmarks(
-        &mut self,
-        entry: Option<crate::pdf::history::Entry>,
-        new_of: &std::collections::HashMap<usize, usize>,
-    ) {
-        self.editing_bookmark = self
-            .editing_bookmark
-            .take()
-            .and_then(|(old, title)| new_of.get(&old).map(|&new| (new, title)));
-        let (Some(entry), Some(viewer)) = (entry, self.viewer()) else {
-            return;
-        };
-        if self.bookmarks.borrow().unread
-            && let Some(path) = bookmarks::default_path()
-            && let Ok(store) = BookmarkStore::read_for_update(&path)
-        {
-            // Its page numbers are still the ones from before this change.
-            self.show_bookmarks(&store, usize::MAX);
-        }
-        let mut state = self.bookmarks.borrow_mut();
-        // What is still being read for a title goes with its page.
-        state.titles = std::mem::take(&mut state.titles)
-            .into_iter()
-            .filter_map(|(old, request)| Some((*new_of.get(&old)?, request)))
-            .collect();
-        if state.unread {
-            return;
-        }
-        viewer
-            .edit
-            .history
-            .remap_bookmarks(entry, new_of, &mut state.rows);
-        state.pending_order = Some(self.save_generation);
-    }
-
-    pub(super) fn remember_bookmark_order(&self) {
-        let mut state = self.bookmarks.borrow_mut();
-        if let Some(order) = state.pending_order {
-            let rows = state.rows.clone();
-            state.writing.insert(order, rows);
-        }
-    }
-
-    pub(super) fn saved_bookmark_order(&mut self, generation: u64) {
-        let rows = {
-            let mut state = self.bookmarks.borrow_mut();
-            let Some(order) = state.pending_order else {
-                return;
-            };
-            if order <= generation {
-                state.pending_order = None;
-                state.writing.clear();
-                state.rows.clone()
-            } else {
-                // An earlier write finished after another reorder. Only
-                // commit the last order it actually covers.
-                let Some((&saved, _)) = state.writing.range(..=generation).next_back() else {
-                    return;
-                };
-                let rows = state.writing.remove(&saved).unwrap();
-                state.writing.retain(|&key, _| key > saved);
-                rows
-            }
-        };
-        let Some(path) = bookmarks::default_path() else {
-            return;
-        };
-        let result = prev_store::catalog_lock(&path).and_then(|_lock| {
-            let mut store = BookmarkStore::read_for_update(&path)?;
-            if store.get(&self.path) == rows {
-                return Ok(());
-            }
-            store.replace(&self.path, &rows);
-            store.save_to(&path)
-        });
-        if let Err(error) = result {
-            self.notice = Some(crate::fl!(
-                "pdf-bookmarks-save-failed",
-                error = error.to_string()
-            ));
-        }
     }
 
     pub(super) fn toggle_bookmark(&mut self, page: usize) -> Task<Message> {
@@ -159,15 +22,6 @@ impl PdfWindow {
         if self.viewer().is_none_or(|v| page >= v.page_count()) {
             return Task::none();
         }
-        let unread = self.bookmarks.borrow().unread;
-        let Some((_lock, mut store)) = self.bookmark_store(store_path) else {
-            return Task::none();
-        };
-        if unread && self.bookmarks().iter().any(|b| b.page == page) {
-            // Asked for while it was not shown: it is there already.
-            self.notice = None;
-            return Task::none();
-        }
         self.bookmarks.borrow_mut().titles.remove(&page);
         if self
             .editing_bookmark
@@ -179,10 +33,7 @@ impl PdfWindow {
         let Some(viewer) = self.viewer() else {
             return Task::none();
         };
-        let adding = !store
-            .get(&self.path)
-            .iter()
-            .any(|bookmark| bookmark.page == page);
+        let adding = !self.bookmarks().iter().any(|b| b.page == page);
         let title = adding
             .then(|| {
                 outline_title(&viewer.info.outline, page)
@@ -196,8 +47,15 @@ impl PdfWindow {
         } else {
             title.clone().unwrap_or_default()
         };
-        store.toggle(&self.path, page, saved_title);
-        if !self.save_bookmarks(store_path, &store)
+        let step = if adding {
+            Step::Add(Bookmark {
+                page,
+                title: saved_title,
+            })
+        } else {
+            Step::Remove(vec![page])
+        };
+        if !self.change_bookmarks(store_path, step)
             || !adding
             || title.is_some() && !outline_pending
         {
@@ -322,33 +180,8 @@ impl PdfWindow {
         {
             return;
         }
-        let Some((_lock, mut store)) = self.bookmark_store(store_path) else {
-            return;
-        };
-        if store.rename(&self.path, page, title) {
-            self.save_bookmarks(store_path, &store);
-        }
-    }
-
-    pub(super) fn save_bookmarks(&mut self, path: &Path, store: &BookmarkStore) -> bool {
-        if self.bookmarks.borrow().pending_order.is_some() {
-            self.bookmarks.borrow_mut().rows = store.get(&self.path).to_vec();
-            return true;
-        }
-        match store.save_to(path) {
-            Ok(()) => {
-                self.bookmarks.borrow_mut().rows = store.get(&self.path).to_vec();
-                self.notice = None;
-                true
-            }
-            Err(error) => {
-                self.notice = Some(crate::fl!(
-                    "pdf-bookmarks-save-failed",
-                    error = error.to_string()
-                ));
-                false
-            }
-        }
+        let title = title.to_owned();
+        self.change_bookmarks(store_path, Step::Title(page, title, automatic));
     }
 
     pub(super) fn bookmarks_view<'a>(&'a self, viewer: &'a PdfViewer) -> Element<'a, Message> {

@@ -261,10 +261,18 @@ impl Prev {
         let mut pending_sources: Vec<PendingSource> = Vec::with_capacity(combinable.len());
         for entry in combinable {
             let entry_canon = prev_store::paths::canonical(&entry.path);
-            // The tab in front first: of a file's tabs, only that one can
-            // hold text still being typed.
-            let mut docs = self.front_doc().into_iter().chain(self.all_docs());
-            let open_snapshot = docs.find_map(|doc| {
+            // The tab in front first, but one that waits for words being typed
+            // in another tab of its file after that one, which has them.
+            let mut docs: Vec<_> = self
+                .front_doc()
+                .into_iter()
+                .chain(self.all_docs())
+                .collect();
+            docs.sort_by_key(|doc| {
+                self.pdf_mut(*doc)
+                    .is_some_and(|pdf| pdf.sibling_holds_edits())
+            });
+            let open_snapshot = docs.into_iter().find_map(|doc| {
                 let Document {
                     path,
                     pdf: Some(pdf),

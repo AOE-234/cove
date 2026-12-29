@@ -298,6 +298,17 @@ impl DropPlace {
     pub fn point(&self) -> (f32, f32) {
         (self.x, self.y)
     }
+
+    /// This place, moved down and right for the `nth` of several drops.
+    pub fn beside(&self, nth: usize) -> Self {
+        let by = 18. * nth as f32;
+        let mut place = self.clone();
+        (place.x, place.y) = (place.x + by, place.y + by);
+        if let Some(on) = &mut place.nearest {
+            (on.point.x, on.point.y) = (on.point.x + by, on.point.y + by);
+        }
+        place
+    }
 }
 
 /// A checked PDF written to a file that a file manager can copy.

@@ -184,7 +184,7 @@ impl Printout {
     /// print queue. The file is gone once the dialog is done with it.
     pub async fn print(self, title: String) -> Result<(), String> {
         let file = temporary(self.pdf().await?).await?;
-        let result = crate::portal::print(file.path().to_owned(), title).await;
+        let result = crate::portal::print(file.to_path_buf(), title).await;
         drop(file);
         result
     }
@@ -202,20 +202,87 @@ pub fn print_page(
 }
 
 /// `bytes` in a private temporary PDF, deleted when dropped.
-async fn temporary(bytes: Vec<u8>) -> Result<tempfile::NamedTempFile, String> {
+async fn temporary(bytes: Vec<u8>) -> Result<tempfile::TempPath, String> {
     spawn(move || {
-        let failed = |error: std::io::Error| crate::fl!("print-failed", error = error.to_string());
-        use std::io::Write;
-        let mut file = tempfile::Builder::new()
-            .prefix("prev-print-")
-            .suffix(".pdf")
-            .tempfile()
-            .map_err(failed)?;
-        file.write_all(&bytes).map_err(failed)?;
-        Ok(file)
+        private_copy(&bytes).map_err(|error| crate::fl!("print-failed", error = error.to_string()))
     })
     .await
     .unwrap_or_else(|_| Err(crate::fl!("print-stopped")))
+}
+
+const COPY_PREFIX: &str = "prev-print-";
+const COPY_SUFFIX: &str = ".pdf";
+/// The letters and digits `tempfile` ends a name with.
+const COPY_LETTERS: usize = 6;
+
+/// `bytes` in a new PDF for the print panel that only the user can read,
+/// deleted when the path is dropped. Its name tells whose it is, for the
+/// start after one that was ended by force.
+pub fn private_copy(bytes: &[u8]) -> std::io::Result<tempfile::TempPath> {
+    use std::io::Write;
+    let mut file = tempfile::Builder::new()
+        .prefix(&format!("{COPY_PREFIX}{}-", std::process::id()))
+        .suffix(COPY_SUFFIX)
+        .rand_bytes(COPY_LETTERS)
+        .tempfile()?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    Ok(file.into_temp_path())
+}
+
+/// Removes the copies in `folder` that a Cove ended by force left there
+/// before `started`. One whose Cove still runs stays, and so does anything
+/// with another name, of another user, or that is no plain file.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Remove only this app's own abandoned print copies"
+)]
+pub(crate) fn clean_up_after_crashes(folder: &std::path::Path, started: std::time::SystemTime) {
+    use std::os::unix::fs::MetadataExt;
+    // SAFETY: only asks for the user this process runs as.
+    #[allow(unsafe_code, reason = "Asks macOS whose process this is")]
+    let user = unsafe { libc::getuid() };
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(made_by) = name.to_str().and_then(copy_of) else {
+            continue;
+        };
+        // Of the link itself, never of what one points to.
+        let Ok(found) = entry.metadata() else {
+            continue;
+        };
+        let Some(age) = (found.modified().ok()).and_then(|made| started.duration_since(made).ok())
+        else {
+            continue;
+        };
+        let abandoned = match made_by {
+            Some(process) => !prev_store::paths::process_is_running(process),
+            // Named before the number was part of it: the panel has long read
+            // a copy this old, whichever Cove it belonged to.
+            None => age > std::time::Duration::from_secs(24 * 60 * 60),
+        };
+        if abandoned && !age.is_zero() && found.is_file() && found.uid() == user {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether `name` is one [`private_copy`] gives, and the process in it: none
+/// in the names of Cove 1.0.2 and before.
+fn copy_of(name: &str) -> Option<Option<u32>> {
+    let rest = name.strip_prefix(COPY_PREFIX)?.strip_suffix(COPY_SUFFIX)?;
+    let (process, letters) = match rest.split_once('-') {
+        Some((number, letters)) => {
+            let process = number.parse::<u32>().ok()?;
+            if process == 0 || process.to_string() != number {
+                return None;
+            }
+            (Some(process), letters)
+        }
+        None => (None, rest),
+    };
+    (letters.len() == COPY_LETTERS && letters.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then_some(process)
 }
 
 #[cfg(test)]
@@ -239,6 +306,64 @@ mod tests {
                 })
             })
             .collect()
+    }
+
+    #[test]
+    fn a_start_clears_only_abandoned_print_copies() {
+        use std::time::{Duration, SystemTime};
+        let dir = tempfile::tempdir().unwrap();
+        let started = SystemTime::now();
+        let make = |name: &str, age: Duration| {
+            let file = std::fs::File::create(dir.path().join(name)).unwrap();
+            file.set_modified(started - age).unwrap();
+        };
+        let (minute, days) = (Duration::from_secs(60), Duration::from_secs(200_000));
+        let own = private_copy(b"%PDF").unwrap();
+        let own = own.file_name().unwrap().to_str().unwrap();
+        assert_eq!(copy_of(own), Some(Some(std::process::id())));
+
+        let dead = "prev-print-2147483647-aB3xY9.pdf";
+        make(dead, minute);
+        make("prev-print-aB3xY9.pdf", days);
+        let kept = [
+            own,
+            "prev-print-Q1w2E3.pdf",
+            "prev-print-2147483647-aB3xY8.pdf.txt",
+            "prev-print-2147483647-aB3xY.pdf",
+            "prev-print-02147483647-aB3xY9.pdf",
+            "prev-print-my-work.pdf",
+            "prev-print-homework.pdf",
+            "prev-markup-aB3xY9.pdf",
+        ];
+        for name in kept {
+            make(
+                name,
+                if name == "prev-print-Q1w2E3.pdf" {
+                    minute
+                } else {
+                    days
+                },
+            );
+        }
+        // Newer than this start.
+        std::fs::File::create(dir.path().join("prev-print-2147483647-later1.pdf"))
+            .unwrap()
+            .set_modified(started + minute)
+            .unwrap();
+        std::fs::create_dir(dir.path().join("prev-print-2147483646-folder.pdf")).unwrap();
+        let work = dir.path().join("work.pdf");
+        std::fs::write(&work, "graded").unwrap();
+        std::os::unix::fs::symlink(&work, dir.path().join("prev-print-2147483646-linked.pdf"))
+            .unwrap();
+
+        clean_up_after_crashes(dir.path(), started);
+        assert!(!dir.path().join(dead).exists());
+        assert!(!dir.path().join("prev-print-aB3xY9.pdf").exists());
+        assert_eq!(std::fs::read(&work).unwrap(), b"graded");
+        assert_eq!(
+            std::fs::read_dir(dir.path()).unwrap().count(),
+            kept.len() + 4
+        );
     }
 
     #[test]

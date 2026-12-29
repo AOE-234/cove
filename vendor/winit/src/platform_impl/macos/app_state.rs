@@ -6,11 +6,11 @@ use std::time::Instant;
 use objc2::rc::Retained;
 use objc2::{declare_class, msg_send_id, mutability, ClassType, DeclaredClass};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationTerminateReply,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationLaunchIsDefaultLaunchKey, NSApplicationDelegate, NSApplicationTerminateReply,
     NSRunningApplication,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSArray, NSNotification, NSObject, NSObjectProtocol, NSURL,
+    MainThreadMarker, NSArray, NSNotification, NSNumber, NSObject, NSObjectProtocol, NSString, NSURL,
 };
 
 use super::event_handler::EventHandler;
@@ -142,9 +142,19 @@ impl ApplicationDelegate {
 
     // NOTE: This will, globally, only be run once, no matter how many
     // `EventLoop`s the user creates.
-    fn did_finish_launching(&self, _notification: &NSNotification) {
+    fn did_finish_launching(&self, notification: &NSNotification) {
         trace_scope!("applicationDidFinishLaunching:");
         self.ivars().is_launched.set(true);
+        // prev: "no" when Finder, the Dock or `open` started the application
+        // with files, which `application:openURLs:` has had by now.
+        let alone = unsafe { notification.userInfo() }.is_some_and(|info| unsafe {
+            let key: &NSString = NSApplicationLaunchIsDefaultLaunchKey;
+            let value: Option<Retained<NSNumber>> = msg_send_id![&info, objectForKey: key];
+            value.is_some_and(|value| value.boolValue())
+        });
+        if alone {
+            crate::platform::open_files::launched_alone();
+        }
 
         let mtm = MainThreadMarker::from(self);
         let app = NSApplication::sharedApplication(mtm);

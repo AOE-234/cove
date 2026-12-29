@@ -849,3 +849,42 @@ fn start_and_explicit_open_keep_the_last_frame_without_document_history() {
 }
 
 mod identity;
+
+#[test]
+fn a_start_without_files_does_not_wait_for_any_and_files_still_win() {
+    let (dir, mut d, window, files) = three_tabs();
+    let store = enable(&mut d, dir.path());
+    quit(&mut d, window);
+    let session = fs::read(&store).unwrap();
+    // One quick start of a few is enough: the Mac may be busy.
+    let mut quickest = Duration::MAX;
+    for _ in 0..5 {
+        fs::write(&store, &session).unwrap();
+        let started = std::time::Instant::now();
+        let mut d = launch(&store, vec![]);
+        d.send(Message::External(External::LaunchedAlone));
+        assert!(d.run_until(LIMIT, |d| !d.prev.session.checking()));
+        quickest = quickest.min(started.elapsed());
+        loaded(&mut d);
+        let shown = owner(&mut d, &files[1]);
+        assert_eq!(paths(&d, shown).len(), 3);
+    }
+    // waits: nothing here; it is the time every start took before.
+    assert!(quickest < Duration::from_millis(120), "{quickest:?}");
+
+    let chosen = [&files[0], &files[2]].map(PathBuf::clone).to_vec();
+    for late in [false, true] {
+        fs::write(&store, &session).unwrap();
+        let mut d = launch(&store, vec![]);
+        if late {
+            // waits: a file that comes well within the wait, not at once.
+            d.run_for(Duration::from_millis(20));
+        }
+        d.send(Message::External(External::OpenPaths(chosen.clone())));
+        d.send(Message::External(External::LaunchedAlone));
+        loaded(&mut d);
+        assert!(d.prev.tab_showing(&files[1]).is_none(), "late: {late}");
+        let shown = owner(&mut d, &files[0]);
+        assert_eq!(paths(&d, shown), chosen);
+    }
+}

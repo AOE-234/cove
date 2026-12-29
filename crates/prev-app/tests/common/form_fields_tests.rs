@@ -319,6 +319,45 @@ fn quick_undo_and_redo_pressed_again_while_the_pages_change_still_count() {
     assert!(qpdf_fields(&ada).iter().any(|(_, _, value)| value == "80"));
 }
 
+/// The second Undo waits for the pages, and Print waits for it.
+#[test]
+fn quick_print_waits_for_an_undo_pressed_while_the_pages_change() {
+    use Action::{Print, Undo};
+    isolate_stores();
+    let dir = crate::app::test_folder();
+    let ada = std::fs::canonicalize(dir.path()).unwrap().join("Ada.pdf");
+    std::fs::write(&ada, graded("Ada", ["none", "Ada-two"])).unwrap();
+    let (mut driver, id) = Driver::timed(15).with_file(&ada);
+    let doc = driver.prev.doc(id);
+    let field = Box::new(page_fields(&driver, id)[0][0].clone());
+    let value = "80".into();
+    driver.edit(
+        id,
+        AgentEdit::Field {
+            page: 0,
+            field,
+            value,
+        },
+    );
+    assert!(driver.run_until(LIMIT, |d| !d.viewer(id).has_edits_in_flight()));
+    driver.page_action(doc, pdf_window::PageAction::RotateRight);
+    assert!(driver.run_until(LIMIT, |d| !d.viewer(id).page_change_pending()));
+    let release = prev_test_kit::save::hold_document(&driver.viewer(id).handle, LIMIT);
+    for key in [Undo, Undo, Print] {
+        let task = driver.prev.shortcut(doc, key);
+        driver.add(task);
+    }
+    release();
+    assert!(driver.run_until(LIMIT, |d| !d.printed.is_empty()));
+    let print = dir.path().join("print.pdf");
+    std::fs::write(&print, &driver.printed[0]).unwrap();
+    assert!(
+        !qpdf_fields(&print)
+            .iter()
+            .any(|(_, _, value)| value == "80")
+    );
+}
+
 #[test]
 fn a_grade_typed_over_and_saved_leaves_only_the_new_grade_in_the_file() {
     isolate_stores();

@@ -36,7 +36,6 @@ impl PdfWindow {
                 .iter()
                 .any(|(index, items)| index == page && items.iter().any(|a| a.id == *id))
         });
-        self.results.note_heights.take();
         self.notes = notes;
         self.notes_current_at = Some(edits);
     }
@@ -65,7 +64,6 @@ impl PdfWindow {
             .note_custom_picker
             .take()
             .and_then(|(page, id, state)| Some((*new_of.get(&page)?, id, state)));
-        self.results.note_heights.take();
     }
 
     /// Patch a complete, consecutive snapshot. With a gap, a page command
@@ -98,7 +96,6 @@ impl PdfWindow {
         }
         self.expanded_notes
             .retain(|(p, id)| *p != page || items.iter().any(|a| a.id == *id));
-        self.results.note_heights.take();
         self.notes_current_at = Some(viewer.edits_sent());
         Task::none()
     }
@@ -323,16 +320,33 @@ impl PdfWindow {
         }
         let (folders, loose) = self.filed_notes(&all_notes);
         let shown_count = loose.len() + folders.iter().map(Vec::len).sum::<usize>();
-        let mut heights = Rows::new(self, size);
-        let card = |heights: &mut Rows<'_>, index: usize, inset| {
+        let expanded = |page: usize, note: &Annotation| {
+            !self.expanded_notes.is_empty()
+                && self.expanded_notes.contains(&(page, note.id.clone()))
+        };
+        let shown_folders: Vec<_> = (self.note_folders.iter().zip(folders))
+            .filter(|(_, entries)| {
+                self.note_filter == super::super::NoteFilter::All || !entries.is_empty()
+            })
+            .collect();
+        let row = |index: usize, inset| {
+            let (page, note) = all_notes[index];
+            let strip = self.note_color_strip.as_ref();
+            let kept = strip.is_some_and(|(at, id)| *at == page && *id == note.id);
+            Row::card(note, expanded(page, note), inset, kept)
+        };
+        let mut layout = Vec::with_capacity(shown_count + shown_folders.len());
+        for (folder, entries) in &shown_folders {
+            layout.push(Row::folder());
+            if !folder.collapsed {
+                layout.extend(entries.iter().map(|&index| row(index, true)));
+            }
+        }
+        layout.extend(loose.iter().map(|&index| row(index, false)));
+        let mut heights = Rows::new(self, size, &layout);
+        let card = |heights: &mut Rows<'_>, index: usize| {
             let (page, annotation) = all_notes[index];
-            let expanded = !self.expanded_notes.is_empty()
-                && self.expanded_notes.contains(&(page, annotation.id.clone()));
-            if let Some(height) = heights.gap(Row::Card {
-                index,
-                expanded,
-                inset,
-            }) {
+            if let Some(height) = heights.gap() {
                 return space().height(height).width(Fill).into();
             }
             let id = annotation.id.clone();
@@ -341,7 +355,14 @@ impl PdfWindow {
             } else {
                 NoteCardMode::Normal
             };
-            let card = note_entry(self, viewer, (page, id.clone()), annotation, expanded, mode);
+            let card = note_entry(
+                self,
+                viewer,
+                (page, id.clone()),
+                annotation,
+                expanded(page, annotation),
+                mode,
+            );
             crate::pdf::context_macos::area(
                 card,
                 self.modifiers,
@@ -349,26 +370,19 @@ impl PdfWindow {
             )
         };
         let mut rows = column![].spacing(4);
-        for (folder, entries) in self.note_folders.iter().zip(folders) {
-            if self.note_filter != super::super::NoteFilter::All && entries.is_empty() {
-                continue;
-            }
-            let _ = heights.gap(Row::Folder);
+        for (folder, entries) in shown_folders {
+            let _ = heights.gap();
             rows = rows.push(self.note_folder_header(folder, entries.len()));
             if !folder.collapsed {
                 rows = rows.extend(entries.into_iter().map(|item| {
-                    container(card(&mut heights, item, true))
+                    container(card(&mut heights, item))
                         .padding(iced::Padding::ZERO.left(14))
                         .width(Fill)
                         .into()
                 }));
             }
         }
-        rows = rows.extend(
-            loose
-                .into_iter()
-                .map(|item| card(&mut heights, item, false)),
-        );
+        rows = rows.extend(loose.into_iter().map(|item| card(&mut heights, item)));
         if shown_count == 0 && self.note_filter != super::super::NoteFilter::All {
             let clear_filter = iced::widget::button(
                 container(text("Show All").size(12))

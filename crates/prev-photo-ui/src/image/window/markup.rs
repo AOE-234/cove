@@ -114,7 +114,7 @@ impl ImageWindow {
         asks
     }
 
-    fn marks_at_risk(&self) -> bool {
+    pub fn marks_at_risk(&self) -> bool {
         let mut markups = self.items.iter().flat_map(|item| &item.markup);
         markups.any(Markup::at_risk)
     }
@@ -436,6 +436,8 @@ impl ImageWindow {
         window.reading = self.shell.reading;
         window.set_color_prefs(self.color_prefs.clone());
         window.set_markup_tools(self.markup_tools);
+        // Nothing is open in it yet to be read.
+        let _ = window.set_live_text_enabled(self.live_text_enabled);
         if let Some((zoom, fraction)) = start {
             window.start_at(zoom, fraction);
         }
@@ -552,6 +554,21 @@ impl ImageWindow {
 
     pub fn markup_tools(&self) -> prev_store::settings::MarkupTools {
         self.markup_tools
+    }
+
+    /// The setting, for photos in Markup now and later.
+    pub fn set_live_text_enabled(&mut self, enabled: bool) -> Task<Message> {
+        self.live_text_enabled = enabled;
+        let items = self.items.iter_mut().enumerate();
+        Task::batch(items.filter_map(|(index, item)| {
+            let markup = item.markup.as_mut()?;
+            Some(
+                markup
+                    .window
+                    .set_live_text_enabled(enabled)
+                    .map(wrap(index)),
+            )
+        }))
     }
 
     /// Syncs shared markup tool settings into this window and any open image markup.

@@ -6,7 +6,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Front {
     present: bool,
-    open: bool,
+    pub(super) open: bool,
 }
 
 impl Front {
@@ -38,7 +38,27 @@ impl MarkdownWindow {
         self.items
             .extend(markdown::parse(&inline_math::prepare(source)));
         self.blocks.resize_with(self.items.len(), Id::unique);
+        let keys = self.items.iter().map(paired_blocks::key).collect();
+        let old = std::mem::replace(&mut self.block_keys, keys);
+        self.follow_blocks(&old);
         self.matches.clear();
+        self.results.beside = None;
+    }
+
+    /// What is selected or pointed at below new or removed blocks moves along
+    /// with its words.
+    fn follow_blocks(&mut self, old: &[u64]) {
+        let (_, below) = paired_blocks::shared(old, &self.block_keys);
+        let (first, now) = (old.len() - below, self.block_keys.len() - below);
+        let chrome = &mut self.chrome;
+        let selected = chrome.selection.as_mut().map(|s| &mut s.block);
+        let hovered = chrome.hovered_link.as_mut().map(|(block, _)| block);
+        for block in selected.into_iter().chain(hovered) {
+            if *block >= viewer_blocks::first_text(first) {
+                *block -= viewer_blocks::first_text(first);
+                *block += viewer_blocks::first_text(now);
+            }
+        }
     }
 
     pub(super) fn toggle_front(&mut self) -> Task<Message> {

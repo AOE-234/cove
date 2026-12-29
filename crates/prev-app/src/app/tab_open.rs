@@ -42,8 +42,8 @@ pub struct Batch {
     /// Files no longer where Start last saw them, by name: skipped.
     missing: Vec<String>,
     first_doc: Option<DocId>,
-    /// A message for the result of Combine, once it has its own tab.
-    notice: Option<String>,
+    /// A message for the first tab opened, once it is there.
+    pub(super) notice: Option<String>,
 }
 
 impl Batch {

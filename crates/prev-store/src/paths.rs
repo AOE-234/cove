@@ -101,7 +101,7 @@ pub fn remove_folders_of_ended_processes(parent: &Path, prefix: &str) {
     unsafe_code,
     reason = "Darwin kill with signal zero only checks existence"
 )]
-fn process_is_running(process: u32) -> bool {
+pub fn process_is_running(process: u32) -> bool {
     unsafe extern "C" {
         fn kill(pid: i32, signal: i32) -> i32;
     }

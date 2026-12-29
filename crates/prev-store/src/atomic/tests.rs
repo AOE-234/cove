@@ -179,10 +179,10 @@ fn unsupported_links_use_an_exclusive_verified_copy() {
     let staged = write_create_new(&dir.path().join("stage"), b"grade").unwrap();
     let path = dir.path().join("new");
     let unsupported = || Err(io::ErrorKind::Unsupported.into());
-    let written = publish_new(&path, b"grade", staged.clone(), unsupported()).unwrap();
+    let written = publish_new(&path, b"grade", staged.clone(), unsupported(), PUBLIC).unwrap();
     written.require_at(&path).unwrap();
     assert_eq!(
-        publish_new(&path, b"other", staged, unsupported())
+        publish_new(&path, b"other", staged, unsupported(), PUBLIC)
             .unwrap_err()
             .kind(),
         io::ErrorKind::AlreadyExists

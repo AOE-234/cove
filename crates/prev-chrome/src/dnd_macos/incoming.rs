@@ -157,12 +157,12 @@ pub(super) fn read(pasteboard: &NSPasteboard, mime: &str) -> Vec<u8> {
         URI_LIST_MIME => {
             let files = read_file_urls(pasteboard);
             let uris = if files.is_empty() {
-                string(WEB_URL).into_iter().collect()
+                string(WEB_URL).map(web_address).into_iter().collect()
             } else {
                 files
             };
             uris.iter()
-                .map(|uri| format!("{uri}\r\n"))
+                .map(|uri| format!("{}\r\n", first_line(uri)))
                 .collect::<String>()
                 .into_bytes()
         }
@@ -176,6 +176,61 @@ pub(super) fn read(pasteboard: &NSPasteboard, mime: &str) -> Vec<u8> {
             .map(|data| data.to_vec())
             .unwrap_or_default(),
     }
+}
+
+/// One address of a list is one line. More lines in it are not more addresses.
+fn first_line(uri: &str) -> &str {
+    uri.lines().next().unwrap_or_default()
+}
+
+/// The address a drag gives as text, which can hold more than one line.
+fn web_address(text: String) -> String {
+    let web = text
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("https://") || line.starts_with("http://"));
+    web.unwrap_or_else(|| first_line(&text)).to_owned()
+}
+
+/// The drag's data as `mime`, or a list where it holds several things: files,
+/// web addresses, and pictures as `data:` addresses, each as chosen alone.
+pub(super) fn read_all(pasteboard: &NSPasteboard, mime: String) -> (String, Vec<u8>) {
+    let picture = |mime: &str| mime.starts_with("image/");
+    let items = pasteboard
+        .pasteboardItems()
+        .filter(|items| items.count() > 1);
+    let Some(items) = items.filter(|_| mime == URI_LIST_MIME || picture(&mime)) else {
+        return (mime.clone(), read(pasteboard, &mime));
+    };
+    let one = |item: Retained<NSPasteboardItem>| {
+        let string = |name: &str| item.stringForType(&NSString::from_str(name));
+        if let Some(file) = string(FILE_URL) {
+            return Some(first_line(&file_uri(&file.to_string())).to_owned());
+        }
+        let types: Vec<String> = item.types().iter().map(|name| name.to_string()).collect();
+        let offered: Vec<String> = (TYPES.iter())
+            .filter(|(_, name)| types.iter().any(|offered| offered == name))
+            .map(|(mime, _)| (*mime).to_owned())
+            .collect();
+        let chosen = choose_mime(&offered)?;
+        if chosen == URI_LIST_MIME {
+            return string(WEB_URL).map(|url| web_address(url.to_string()));
+        }
+        let (_, name) = TYPES
+            .iter()
+            .find(|(mime, _)| *mime == chosen && picture(mime))?;
+        let bytes = item.dataForType(&NSString::from_str(name))?;
+        let text = bytes.base64EncodedStringWithOptions(NSDataBase64EncodingOptions::empty());
+        Some(format!("data:{chosen};base64,{text}"))
+    };
+    let all: Vec<String> = items.iter().filter_map(one).collect();
+    if all.len() < 2 || all.iter().all(|uri| uri.starts_with("file://")) {
+        return (mime.clone(), read(pasteboard, &mime));
+    }
+    (
+        URI_LIST_MIME.to_owned(),
+        (all.join("\r\n") + "\r\n").into_bytes(),
+    )
 }
 
 /// `url` as a plain `file://` URI. Finder puts file reference URLs on the
@@ -362,11 +417,12 @@ pub(super) fn over_window(
             };
             let done = operation(info);
             let (x, y) = local(window, info);
+            let (mime, data) = read_all(&pasteboard, mime);
             emit(DragEvent::Dropped {
                 surface,
                 x,
                 y,
-                data: read(&pasteboard, &mime),
+                data,
                 mime,
                 action: if done == NSDragOperation::Move {
                     Action::Move

@@ -282,6 +282,7 @@ pub struct Prev {
     pub previews: start::preview::Previews,
     grading: Option<std::sync::Arc<ui::reading::folder::Preferences>>,
     folder_previews: start::preview::Previews,
+    folder_ahead: folder::ahead::Ahead,
     folder_steps: BTreeMap<DocId, folder::Step>,
     folder_holds: folder::hold::Holds,
     /// The tool in hand before a folder step reached a file without markup.
@@ -331,6 +332,8 @@ pub struct Prev {
     /// Tabs being saved for a window close or Quit.
     pub closing: BTreeMap<DocId, CloseWait>,
     pub close_prompts: BTreeMap<DocId, Scope>,
+    /// Tabs Close Other Tabs has yet to ask about.
+    close_next: Vec<DocId>,
     close_waits: u64,
     /// Quit was chosen: prev ends once every window's edits are written.
     pub quitting: bool,

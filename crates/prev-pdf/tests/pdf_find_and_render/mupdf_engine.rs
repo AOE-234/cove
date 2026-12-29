@@ -304,6 +304,45 @@ fn linked_contents_labels_and_embedded_named_destination_precedence() {
     );
 }
 
+/// The window asks for the contents before its first page.
+#[test]
+fn the_first_page_and_other_requests_go_before_the_search_for_contents() {
+    use futures::executor::block_on;
+    use prev_pdf::worker::{DocumentHandle, PageEdit, RenameMove, flatten};
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_fixture(&dir, "contents.pdf", &contents_fixture(true, 4, false));
+    let expected = MupdfEngine.open(&path).unwrap().outline().unwrap();
+    assert_eq!(expected.len(), 4);
+    let (handle, opened) = DocumentHandle::open(std::sync::Arc::new(MupdfEngine), path);
+    flatten(block_on(opened)).unwrap();
+
+    let mut contents = handle.outline();
+    let page = handle.display(0);
+    // Holds the document's thread right behind the page.
+    let (held, holding) = std::sync::mpsc::channel();
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let hold = handle.rename(Box::new(move |_, _| {
+        held.send(()).unwrap();
+        let _ = wait.recv();
+        RenameMove::Refused(String::new())
+    }));
+    assert!(flatten(block_on(page)).is_ok());
+    holding.recv().unwrap();
+    assert!(
+        matches!(contents.try_recv(), Ok(None)),
+        "the contents came first"
+    );
+    release.send(()).unwrap();
+    let _ = block_on(hold);
+    assert_eq!(flatten(block_on(contents)).unwrap(), expected);
+
+    // Asked for before a page goes: what comes is true of the pages left.
+    let contents = handle.outline();
+    let gone = handle.pages(PageEdit::Remove(vec![0]));
+    assert!(flatten(block_on(gone)).is_ok());
+    assert!(flatten(block_on(contents)).unwrap().is_empty());
+}
+
 /// Older papers write Greek and maths in Symbol without putting the font in
 /// the file. A box in place of each missing letter would always look the same.
 #[test]

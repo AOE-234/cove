@@ -139,8 +139,8 @@ Our own changes to MuPDF:
   `fitz/draw-glyph.c`, `fitz/shade.c`, `fitz/color-lcms.c`, `fitz/path.c`,
   `pdf/pdf-pattern.c`: lines, patterns,
   pictures and colors are drawn more safely and more exactly.
-- `fitz/font.c`, `fitz/subset-ttf.c`, `fitz/crypt-aes.c`, `fitz/draw-unpack.c`,
-  `fitz/buffer.c`, `fitz/memory.c`, `fitz/printf.c`, `fitz/stream-open.c`,
+- `fitz/font.c`, `fitz/subset-cff.c`, `fitz/subset-ttf.c`, `fitz/crypt-aes.c`,
+  `fitz/draw-unpack.c`, `fitz/buffer.c`, `fitz/memory.c`, `fitz/printf.c`, `fitz/stream-open.c`,
   `fitz/stream-read.c`, `wrapper/buffer.c`: fonts, shared tables and large files
   are handled more safely.
 - `html/html-parse.c`, `html/html-layout.c`, `html/css-apply.c`,
@@ -456,6 +456,10 @@ codes still pass through as native Mac values.
   its drag operation; without a hook they behave as before. prev reads
   the drag's pasteboard with its own bindings (`crates/prev-chrome/src/dnd_macos.rs`).
 - `src/platform/mod.rs`: the new modules.
+- `src/platform/open_files.rs` and `src/platform_impl/macos/app_state.rs`:
+  `applicationDidFinishLaunching:` tells prev when macOS started it without
+  files (`NSApplicationLaunchIsDefaultLaunchKey`), so that the last session
+  need not wait for any.
 - `src/platform_impl/macos/app_state.rs`: winit's default menu goes up
   only when the application has none, since iced starts prev, which puts
   up its menu bar, before winit's launch handler runs.
@@ -1093,3 +1097,10 @@ None of this changes a pixel. The tests are in `shape_edges.rs` and
 `tests/mupdf_large_jpegs.rs` compares both ways, and the old one with a sum from
 before, on whole, cut-off, damaged and half-read pictures of every sampling and
 color kind, and draws many tiles of one page at once.
+
+### Two readers only TIFF had (28 Dec 2026)
+
+- `filter-sgi.c` and `filter-thunder.c` are gone, and `load-tiff.c` and `filter.h`
+  no longer name them: SGI's and ThunderScan's ways to pack a TIFF, which no PDF
+  uses. Such a TIFF is refused as one of unknown compression. Cove opens TIFFs
+  with other readers.

@@ -518,3 +518,137 @@ fn a_picture_that_cannot_be_read_says_so() {
         assert_eq!(notice(&d), [expected.as_str()], "{}", path.display());
     }
 }
+
+/// Serves pictures `/<width>.png` on this Mac only, and names what was asked.
+fn pictures_on_this_mac() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = asked.clone();
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut socket = socket.unwrap();
+            let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+            let request = lines.next().unwrap().unwrap();
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let path = request.split(' ').nth(1).unwrap().to_owned();
+            let width = path[1..].split('.').next().unwrap().parse().unwrap_or(1);
+            let png = prev::drag::png(&prev_pdf::engine::Bitmap {
+                width,
+                height: 8,
+                pixels: [200, 40, 40, 255].repeat(8 * width as usize),
+            });
+            let png = png.unwrap();
+            log.lock().unwrap().push(path);
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", png.len());
+            let _ = write!(socket, "{head}Connection: close\r\n\r\n");
+            let _ = socket.write_all(&png);
+        }
+    });
+    (address, asked)
+}
+
+fn let_go_list(d: &mut Driver, id: window::Id, list: &[&str], at: (f64, f64)) {
+    let window = d.prev.windows.get_mut(&id).unwrap();
+    window.surface = Some(SURFACE);
+    window.size = Size::new(800., 600.);
+    let (surface, (x, y)) = (SURFACE, at);
+    let info = DragPayloadInfo {
+        file_count: list.iter().filter(|uri| uri.starts_with("file:")).count(),
+        is_single_image: false,
+    };
+    let over = DragEvent::Entered {
+        surface,
+        x,
+        y,
+        accepted: true,
+    };
+    let entered = d.prev.handle_surface_drag(over, SURFACE, info);
+    d.add(entered);
+    let dropped = DragEvent::Dropped {
+        surface,
+        x,
+        y,
+        mime: prev::dnd::URI_LIST_MIME.into(),
+        data: list.join("\r\n").into_bytes(),
+        action: DragAction::Copy,
+    };
+    let task = d.prev.handle_surface_drag(dropped, SURFACE, info);
+    d.add(task);
+}
+
+#[test]
+fn several_web_pictures_all_arrive_in_their_order() {
+    use base64::Engine as _;
+    isolate_stores();
+    let (address, asked) = pictures_on_this_mac();
+    let web = |name: &str| format!("{address}/{name}");
+    let inline = base64::prelude::BASE64_STANDARD.encode(payload("image/png"));
+    let inline = format!("data:image/png;base64,{inline}");
+    let (first, last, page) = (web("20.png"), web("30.png"), web("about"));
+    let list = [&first, &inline, &page, &last].map(String::as_str);
+
+    let dir = crate::app::test_folder();
+    let folder = std::fs::canonicalize(dir.path()).unwrap();
+    let path = folder.join("Paper.pdf");
+    std::fs::write(&path, two_pages(400)).unwrap();
+    let (mut d, id) = Driver::new().with_file(&path);
+    let doc = d.prev.doc(id);
+    let canvas = iced::Rectangle::new(iced::Point::new(0., 86.), Size::new(800., 510.));
+    d.pdf(id).unwrap().lay_out_canvas(canvas);
+    d.send_pdf(doc, pdf_window::Message::ToggleMarkupBar);
+    let_go_list(&mut d, id, &list, (400., 320.));
+    assert!(d.run_until(LIMIT, |d| {
+        (d.viewer(id).markup.get(&0)).is_some_and(|page| page.annotations.len() == 4)
+    }));
+    let marks: Vec<_> = (d.viewer(id).markup[&0].annotations.iter())
+        .map(|mark| ((mark.rect.x1 - mark.rect.x0).round(), mark.contents.clone()))
+        .collect();
+    assert_eq!([marks[0].0, marks[1].0, marks[3].0], [15., 9., 23.]);
+    assert_eq!(marks[2].1, page);
+    let places: std::collections::BTreeSet<_> = (d.viewer(id).markup[&0].annotations.iter())
+        .map(|mark| ((mark.rect.x0 + mark.rect.x1) * 5.).round() as i32)
+        .collect();
+    assert_eq!(places.len(), 4, "one covers another");
+    // The link is not a picture's address, so it was not asked for.
+    let mut fetched = std::mem::take(&mut *asked.lock().unwrap());
+    fetched.sort();
+    assert_eq!(fetched, ["/20.png", "/30.png"]);
+}
+
+#[test]
+fn web_pictures_beside_files_become_pages_in_their_order() {
+    isolate_stores();
+    let (address, _) = pictures_on_this_mac();
+    let dir = crate::app::test_folder();
+    let folder = std::fs::canonicalize(dir.path()).unwrap();
+    let (path, other) = (folder.join("Paper.pdf"), folder.join("Other.pdf"));
+    std::fs::write(&path, two_pages(400)).unwrap();
+    std::fs::write(&other, two_pages(410)).unwrap();
+    let (mut d, id) = Driver::new().with_file(&path);
+    let doc = d.prev.doc(id);
+    d.send_pdf(
+        doc,
+        pdf_window::Message::ShowSidebar(Some(pdf_window::Sidebar::Thumbnails)),
+    );
+    let canvas = iced::Rectangle::new(iced::Point::new(180., 86.), Size::new(620., 510.));
+    d.pdf(id).unwrap().lay_out_canvas(canvas);
+    let file = String::from_utf8(prev::drag::uri_list(&other)).unwrap();
+    let (first, last) = (format!("{address}/20.png"), format!("{address}/300.png"));
+    d.prev.control = true;
+    let_go_list(&mut d, id, &[&first, file.trim(), &last], (400., 320.));
+    d.prev.control = false;
+    assert!(d.run_until(LIMIT, |d| d.viewer(id).page_count() == 6));
+    let widths: Vec<_> = (d.viewer(id).info.page_sizes.iter())
+        .map(|size| size.width.round() as u32)
+        .collect();
+    let added = widths.iter().position(|&width| width == 410).unwrap();
+    assert_eq!(widths[added + 1], 500, "the PDF stays whole");
+    assert!(added >= 1 && added + 2 < widths.len(), "{widths:?}");
+    assert_eq!(std::fs::read(&other).unwrap(), two_pages(410));
+}

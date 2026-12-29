@@ -73,6 +73,7 @@ mod update_nav;
 #[path = "window/view.rs"]
 mod window_view;
 
+pub use cache::prepare;
 use cache::*;
 pub use types::{CloseChoice, Edit, MarksExported, Message, Panel, Pixels, ShownImage, Source};
 #[cfg(test)]
@@ -626,6 +627,8 @@ pub struct ImageWindow {
     color_prefs: pdf_window::ColorPrefs,
     /// Shared markup tool preferences synced from app settings.
     markup_tools: prev_store::settings::MarkupTools,
+    /// Whether the words of a photo in Markup are read without being asked.
+    pub live_text_enabled: bool,
     /// Ignore stale scroll reports during zoom.
     pending_scroll_to: Option<((f32, f32), (f32, f32))>,
     forgotten_view_size: Option<(f32, f32)>,

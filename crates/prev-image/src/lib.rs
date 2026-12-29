@@ -2,6 +2,7 @@
 
 pub mod apple;
 pub mod decode;
+mod details;
 pub mod edit;
 pub mod encode;
 pub mod exif_edit;

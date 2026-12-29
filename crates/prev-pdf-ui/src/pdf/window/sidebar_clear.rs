@@ -132,10 +132,9 @@ impl PdfWindow {
             &crate::fl!("bookmarks-clear-title", count = count),
             &crate::fl!("bookmarks-clear-detail", file = self.current_file_name()),
             &crate::fl!("bookmarks-clear-confirm"),
-        ) && let Some((_lock, mut store)) = self.bookmark_store(&path)
-        {
-            store.clear(&self.path);
-            if self.save_bookmarks(&path, &store) {
+        ) {
+            let pages = self.bookmarks().iter().map(|b| b.page).collect();
+            if self.change_bookmarks(&path, bookmark_changes::Step::Remove(pages)) {
                 self.editing_bookmark = None;
                 self.bookmarks.borrow_mut().titles.clear();
             }

@@ -24,6 +24,21 @@ enum Shown {
     Tab(DocId),
 }
 
+impl Holds {
+    /// The arrows on the page that stands in for `next` go by where that
+    /// leads.
+    pub(super) fn heading(&mut self, id: window::Id, next: DocId, leads: usize) {
+        if let Some(hold) = self.waiting.get_mut(&id)
+            && hold.next == next
+            && let Shown::Left(tab) = &mut hold.shown
+            && let Content::Document(left) = &mut tab.content
+            && let Some(folder) = left.folder_mut()
+        {
+            folder.heading = Some(leads);
+        }
+    }
+}
+
 impl KeyboardLayer {
     /// The reader is in front, even if its page only stands in for a file
     /// that has not shown yet.
@@ -83,7 +98,7 @@ impl Prev {
         self.folder_holds.no_screen = true;
     }
 
-    fn drawn(&self, document: &Document) -> bool {
+    pub(super) fn drawn(&self, document: &Document) -> bool {
         #[cfg(headless)]
         if self.folder_holds.no_screen {
             return !document.opening();

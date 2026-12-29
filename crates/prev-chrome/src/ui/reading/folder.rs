@@ -120,6 +120,10 @@ pub struct Folder {
     pub scanned: Option<PathBuf>,
     pub files: Arc<[PathBuf]>,
     pub current: usize,
+    /// Where the last press leads while its file is still on the way.
+    pub heading: Option<usize>,
+    /// Which way the last step went, forward or back.
+    pub travel: Option<bool>,
     pub prefs: Arc<Preferences>,
     pub panel: bool,
     pub context: bool,
@@ -167,14 +171,20 @@ impl Folder {
         self.peek = (self.prefs.mode == Mode::AutoHide).then(iced::time::Instant::now);
     }
 
+    /// The file the next step leads to, from where the last press points.
     pub fn neighbor(&self, forward: bool) -> Option<&PathBuf> {
+        self.neighbor_of(self.heading.unwrap_or(self.current), forward)
+    }
+
+    /// The file a step from the one at `index` leads to.
+    pub fn neighbor_of(&self, index: usize, forward: bool) -> Option<&PathBuf> {
         let available = |path: &&PathBuf| {
             !self.prefs.checkmarks || !self.prefs.skip || !self.prefs.checked.contains(*path)
         };
         if forward {
-            self.files.iter().skip(self.current + 1).find(available)
+            self.files.iter().skip(index + 1).find(available)
         } else {
-            self.files.iter().take(self.current).rev().find(available)
+            self.files.iter().take(index).rev().find(available)
         }
     }
 

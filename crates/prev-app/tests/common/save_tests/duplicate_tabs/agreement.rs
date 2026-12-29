@@ -477,3 +477,55 @@ fn failed_and_delayed_page_move_saves_preserve_exact_disk_bookmark_order() {
     pages.swap(1, 2);
     check_disk(&path, &pages, &[mark(1)]);
 }
+
+/// Two lists that both know the open PDFs, one of them only in a second
+/// window. The other list is chosen in Settings while all are open.
+#[test]
+fn bookmarks_only_in_the_other_list_stay_when_one_is_added_after_the_switch() {
+    let _file = crate::app::place_tests::bookmark_file_lock();
+    let dir = crate::app::test_folder();
+    let [path, neighbor] = ["graded.pdf", "neighbor.pdf"].map(|name| dir.path().join(name));
+    packet(&path, &make_pages(5));
+    packet(&neighbor, &make_pages(5));
+    let first = prev_store::bookmarks::default_path().unwrap();
+    let place = dir.path().join("lists");
+    std::fs::create_dir(&place).unwrap();
+    let second = place.join(first.file_name().unwrap());
+    let mark = |page, title: &str| Bookmark {
+        page,
+        title: title.into(),
+    };
+    let write = |list: &Path, title: &str, page| {
+        let mut store = BookmarkStore::default();
+        store.replace(&path, &[mark(page, title)]);
+        store.replace(&neighbor, &[mark(page, title)]);
+        store.save_to(list).unwrap();
+    };
+    write(&first, "First list", 1);
+    write(&second, "Second list", 2);
+    let before = std::fs::read(&first).unwrap();
+
+    let mut d = Driver::new();
+    let w = d.open(&path);
+    let a = d.prev.doc(w);
+    let b = drag(&mut d, w, &path, true);
+    let other = d.open(&neighbor);
+    let c = d.prev.doc(other);
+    assert_eq!(*pdf(&d, c).bookmarks(), [mark(1, "First list")]);
+    d.send(Message::StorageChosen(Storage::Bookmarks, Ok(Some(place))));
+    assert_eq!(prev_store::bookmarks::default_path().unwrap(), second);
+    for doc in [a, b, c] {
+        assert_eq!(*pdf(&d, doc).bookmarks(), [mark(2, "Second list")]);
+    }
+    for doc in [b, c] {
+        d.send(Message::Pdf(doc, P::ToggleBookmark(4)));
+    }
+    let store = BookmarkStore::read_for_update(&second).unwrap();
+    for file in [&path, &neighbor] {
+        let pages: Vec<_> = store.get(file).iter().map(|b| b.page).collect();
+        assert_eq!(pages, [2, 4]);
+        assert_eq!(store.get(file)[0], mark(2, "Second list"));
+    }
+    assert_eq!(*pdf(&d, a).bookmarks(), *store.get(&path));
+    assert_eq!(std::fs::read(&first).unwrap(), before);
+}

@@ -10,7 +10,7 @@ pub struct TabChanges {
     handle: DocumentHandle,
     viewer: prev_pdf::worker::Ticket,
     changes: Vec<SharedChange>,
-    bookmarks: std::rc::Rc<std::cell::RefCell<bookmarks_ui::Bookmarks>>,
+    bookmarks: std::rc::Rc<std::cell::RefCell<bookmark_changes::Bookmarks>>,
     edited: u64,
     saved: u64,
     original_kept: bool,
@@ -20,6 +20,7 @@ pub struct TabChanges {
     blocks_reload: bool,
     changing_pages: bool,
     drafting: bool,
+    unsent: bool,
     reload: Option<(DocumentHandle, DocumentInfo, History)>,
 }
 
@@ -51,6 +52,12 @@ impl PdfWindow {
     /// but closing a different tab must not wait for the reader to finish typing.
     pub fn has_sibling_draft(&self) -> bool {
         self.has_sibling_tabs() && self.viewer().is_some_and(|v| v.peer_drafting)
+    }
+
+    /// Whether another tab holds something the document was not even sent. A
+    /// copy asked for now would lack it; edits on their way go in before one.
+    pub fn sibling_holds_edits(&self) -> bool {
+        self.has_sibling_tabs() && self.viewer().is_some_and(|v| v.peer_unsent)
     }
 
     /// The new tab gets fresh widget IDs, search, sidebar and navigation.
@@ -125,6 +132,7 @@ impl PdfWindow {
             blocks_reload,
             changing_pages: viewer.changing_pages(),
             drafting: drafting || viewer.has_edits_in_flight(),
+            unsent: drafting,
             reload,
         })
     }
@@ -142,6 +150,7 @@ impl PdfWindow {
         };
         viewer.peer_changing_pages = false;
         viewer.peer_drafting = false;
+        viewer.peer_unsent = false;
         for peer in changes {
             let State::Ready(viewer) = &mut self.state else {
                 break;
@@ -178,6 +187,7 @@ impl PdfWindow {
             }
             viewer.peer_changing_pages |= peer.changing_pages;
             viewer.peer_drafting |= peer.drafting;
+            viewer.peer_unsent |= peer.unsent;
             self.peer_saving |= peer.saving;
             self.peer_blocks_reload |= peer.blocks_reload;
             self.save_generation = self.save_generation.max(peer.edited);

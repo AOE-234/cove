@@ -220,10 +220,18 @@ impl Places {
             let _lock = crate::catalog_lock(&path)?;
             // An empty file written by Clear is authoritative, even for a
             // second instance still showing older entries.
-            let entries = Self::read_disk(&path)?.map_or(fallback, |mut entries| {
-                entries.merge(&unsaved);
-                entries
-            });
+            let entries = match Self::read_disk(&path)? {
+                Some(mut entries) => {
+                    entries.merge(&unsaved);
+                    entries
+                }
+                None => {
+                    if let Ok(damaged) = std::fs::read(&path) {
+                        crate::keep_unreadable(&path, &damaged)?;
+                    }
+                    fallback
+                }
+            };
             entries.write(&path)?;
             unsaved.clear();
             Ok(())
@@ -242,6 +250,10 @@ impl Places {
             self.writer.push(move || {
                 let _lock = crate::catalog_lock(&path)?;
                 Entries::default().write(&path)?;
+                match std::fs::remove_file(path.with_extension("unreadable.toml")) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
                 unsaved
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)

@@ -149,11 +149,18 @@ fn ended_alike(editor: &text_editor::Content, action: text_editor::Action) -> te
     }
 }
 
+/// Letters that follow each other faster than this reach the page together.
+pub(super) const TYPING_PAUSE: Duration = Duration::from_millis(90);
+/// The longest refresh of the page that a letter may carry itself.
+const SHORT_REFRESH: Duration = Duration::from_millis(2);
+
 pub struct EditState {
     pub active: bool,
     pub pane: EditPane,
     pub(super) pane_width: std::cell::Cell<f32>,
     pub(super) preview_pending: bool,
+    /// When the page last took in the text, and how long that took.
+    pub(super) refreshed: Option<(Instant, Duration)>,
     /// Only created on entering Edit. Keep it across Done, including any
     /// unsaved changes and the selection to return to.
     pub content: Option<Buffer>,
@@ -202,6 +209,7 @@ impl Default for EditState {
             pane: EditPane::Source,
             pane_width: std::cell::Cell::new(1040.),
             preview_pending: false,
+            refreshed: None,
             content: None,
             editor_id: iced::widget::Id::unique(),
             sheet_id: iced::widget::Id::unique(),
@@ -230,6 +238,13 @@ impl Default for EditState {
 }
 
 impl EditState {
+    /// The first letter after a pause need not wait for more to follow, unless
+    /// the page takes long to take it in.
+    pub(super) fn refresh_at_once(&self) -> bool {
+        self.refreshed
+            .is_some_and(|(at, took)| at.elapsed() >= TYPING_PAUSE && took <= SHORT_REFRESH)
+    }
+
     pub fn reset_from_disk(&mut self, text: Arc<String>, identity: Option<FileIdentity>) {
         self.load += 1;
         self.saved_text = text;

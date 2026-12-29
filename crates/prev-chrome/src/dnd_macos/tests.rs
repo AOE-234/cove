@@ -345,3 +345,72 @@ fn a_dragged_photo_is_known_by_every_ending_cove_opens() {
         assert!(!is_raster_image_uri(&format!("file:///{name}")), "{name}");
     }
 }
+
+#[test]
+fn a_drop_of_several_things_lists_each_as_it_is_taken_alone() {
+    let _turn = crate::paste::pasteboard_turn();
+    crate::dnd::set_accepted_mimes(crate::drag::accepted_types());
+    let pb = NSPasteboard::pasteboardWithUniqueName();
+    let dropped = |things: &[&[(&str, &str)]]| {
+        pb.clearContents();
+        let items: Vec<_> = (things.iter())
+            .map(|types| {
+                let item = NSPasteboardItem::new();
+                for (kind, value) in *types {
+                    let value = NSString::from_str(value);
+                    assert!(item.setString_forType(&value, &NSString::from_str(kind)));
+                }
+                item
+            })
+            .collect();
+        let writers: Vec<_> = (items.iter())
+            .map(|item| ProtocolObject::from_ref(&**item))
+            .collect();
+        assert!(pb.writeObjects(&NSArray::from_slice(&writers)));
+        let mime = choose_pasteboard_mime(&pb).unwrap();
+        let (mime, data) = read_all(&pb, mime);
+        (mime, String::from_utf8(data).unwrap())
+    };
+    let (a, b) = ("https://a.example/a.png", "https://b.example/b");
+    let file = (FILE_URL, "file:///tmp/a.pdf");
+    let list = URI_LIST_MIME.to_owned();
+    // "cGl4ZWxz" is "pixels". Its address is not in the list, so that nothing
+    // fetches what came with the drop.
+    for (things, expected) in [
+        (vec![vec![(WEB_URL, a)], vec![(WEB_URL, b)]], vec![a, b]),
+        (
+            vec![
+                vec![(WEB_URL, a), ("public.png", "pixels")],
+                vec![(WEB_URL, b)],
+                vec![file],
+            ],
+            vec!["data:image/png;base64,cGl4ZWxz", b, file.1],
+        ),
+        (
+            vec![vec![file, (WEB_URL, a)], vec![file]],
+            vec![file.1, file.1],
+        ),
+        // More lines in one address are not more addresses.
+        (
+            vec![vec![(
+                WEB_URL,
+                "https://b.example/b\r\nhttps://a.example/a.png",
+            )]],
+            vec![b],
+        ),
+        (
+            vec![
+                vec![(WEB_URL, "https://b.example/b\nhttps://a.example/a.png")],
+                vec![file],
+            ],
+            vec![b, file.1],
+        ),
+    ] {
+        let things: Vec<&[_]> = things.iter().map(Vec::as_slice).collect();
+        let expected: String = expected.iter().map(|uri| format!("{uri}\r\n")).collect();
+        assert_eq!(dropped(&things), (list.clone(), expected));
+    }
+    let alone = dropped(&[&[(WEB_URL, a), ("public.png", "pixels")]]);
+    assert_eq!(alone, ("image/png".to_owned(), "pixels".to_owned()));
+    pb.clearContents();
+}

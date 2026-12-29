@@ -236,6 +236,7 @@ pub enum PdfMessage {
         read_from: SharedDisplay,
         result: Result<Arc<TextLayout>, String>,
         manual: bool,
+        ticket: Ticket,
     },
     /// Manually run Live Text OCR on `page` (replacing any bad embedded text).
     RecognizePageText(usize),
@@ -647,6 +648,7 @@ pub struct PdfViewer {
     pub(super) shared_changes: Vec<SharedChange>,
     pub(super) peer_changing_pages: bool,
     pub(super) peer_drafting: bool,
+    pub(super) peer_unsent: bool,
     figure_edits: u64,
     edits_shown: HashMap<usize, u64>,
     /// Edits or page edits sent to the document thread whose reply has not
@@ -678,7 +680,7 @@ pub struct PdfViewer {
     /// Pages read in full without finding a word, so Find need not read them
     /// again.
     ocr_wordless: HashSet<usize>,
-    pub(super) ocr_in_flight: HashSet<usize>,
+    pub(super) ocr_in_flight: HashMap<usize, ocr::Reading>,
     pub(super) ocr_forced_native: HashSet<usize>,
     /// Words read from the picture of a page where the file's own letters
     /// are unreadable, kept for Find.
@@ -784,6 +786,7 @@ impl Drop for PdfViewer {
     fn drop(&mut self) {
         self.alive.cancel();
         self.cancel_text_requests();
+        self.cancel_readings();
         self.pictures.cancel();
         if let Some(ticket) = &self.search.ticket {
             ticket.cancel();

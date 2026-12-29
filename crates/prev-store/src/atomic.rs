@@ -4,10 +4,12 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 #[cfg(test)]
 use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 mod macos_meta;
+pub(crate) mod rights;
 
 /// The on-disk file and revision from which an edit was made.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,12 +123,12 @@ pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     {
         *count += 1;
     }
-    write_with(path, contents, None, PUBLIC).map(|_| ())
+    write_with(path, contents, None, PUBLIC).map(drop)
 }
 
 /// As [`write`], for a new file nobody else on this Mac may read.
 pub(crate) fn write_private(path: &Path, contents: &[u8]) -> io::Result<()> {
-    write_with(path, contents, None, PRIVATE).map(|_| ())
+    write_with(path, contents, None, PRIVATE).map(drop)
 }
 
 /// The name and revision agreed to at the picker. A lookup error never
@@ -170,7 +172,7 @@ impl ExportTarget {
     }
 
     pub fn write(&self, contents: &[u8]) -> io::Result<()> {
-        write_if_unchanged(&self.path, contents, self.expected()?).map(|_| ())
+        write_if_unchanged(&self.path, contents, self.expected()?).map(drop)
     }
 }
 
@@ -191,7 +193,7 @@ pub fn write_if_unchanged(
 /// any file already exists at `path` (including one created concurrently after
 /// a Save dialog choice).
 pub fn write_create_new(path: &Path, contents: &[u8]) -> io::Result<FileIdentity> {
-    create_new(path, contents, None, true)
+    create_new(path, contents, None, true, PUBLIC)
 }
 
 /// Reopen and validate the synced sibling before exclusively publishing
@@ -201,7 +203,7 @@ pub fn write_validated_new(
     contents: &[u8],
     validate: impl Fn(&[u8]) -> io::Result<()>,
 ) -> io::Result<FileIdentity> {
-    create_new(path, contents, Some(&validate), true)
+    create_new(path, contents, Some(&validate), true, PUBLIC)
 }
 
 /// As [`write_validated_new`], for one of several files going into a folder.
@@ -211,7 +213,7 @@ pub fn write_one_of_several(
     contents: &[u8],
     validate: impl Fn(&[u8]) -> io::Result<()>,
 ) -> io::Result<FileIdentity> {
-    create_new(path, contents, Some(&validate), false)
+    create_new(path, contents, Some(&validate), false, PUBLIC)
 }
 
 /// Removes a file this program just wrote, unless something else is there now.
@@ -255,11 +257,12 @@ fn create_new(
     contents: &[u8],
     validate: Option<Validator<'_>>,
     sync: bool,
+    mode: u32,
 ) -> io::Result<FileIdentity> {
     crate::paths::refuse_real_folder_in_tests(path);
     let temp_path = temp_sibling(path);
-    // Only enter cleanup after we actually acquired this temporary name.
-    let mut file = create_temp(&temp_path, PUBLIC)?;
+    // Only enter cleanup after we acquired this temporary name.
+    let mut file = create_temp(&temp_path, mode)?;
     let result = (|| {
         file.write_all(contents)?;
         flush(&file)?;
@@ -273,7 +276,13 @@ fn create_new(
             validate(&staged)?;
             identity.require_at(&temp_path)?;
         }
-        let published = publish_new(path, contents, identity, fs::hard_link(&temp_path, path))?;
+        let published = publish_new(
+            path,
+            contents,
+            identity,
+            fs::hard_link(&temp_path, path),
+            mode,
+        )?;
         let _ = fs::remove_file(&temp_path);
         if sync {
             sync_parent(path);
@@ -287,10 +296,11 @@ fn create_new(
 }
 
 fn create_temp(path: &Path, mode: u32) -> io::Result<fs::File> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, mode);
-    options.open(path)
+    OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)
 }
 
 fn publish_new(
@@ -298,6 +308,7 @@ fn publish_new(
     contents: &[u8],
     staged: FileIdentity,
     link: io::Result<()>,
+    mode: u32,
 ) -> io::Result<FileIdentity> {
     let Err(error) = link else { return Ok(staged) };
     if !unsupported(&error) {
@@ -305,12 +316,13 @@ fn publish_new(
     }
 
     // FAT volumes have no hard links. The new name is visible during the
-    // copy, but exclusive creation still protects a concurrent destination.
+    // copy, but exclusive creation still protects another destination.
     use std::io::{Read, Seek};
     let mut dest = OpenOptions::new()
         .read(true)
         .write(true)
         .create_new(true)
+        .mode(mode)
         .open(path)?;
     let result = (|| {
         dest.write_all(contents)?;

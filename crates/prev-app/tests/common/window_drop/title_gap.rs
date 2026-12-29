@@ -347,3 +347,52 @@ fn save_writes_the_photo_details_a_title_drag_asks_for() {
     window.active_tab_mut().notice = None;
     assert!(!drag_title(&mut s, "jpg"), "the saved photo goes anywhere");
 }
+
+/// The same PDF in both windows. The words belong to the window they are typed
+/// in, and the other one waits for them, as Share does.
+#[test]
+fn a_title_waits_for_words_being_typed_in_another_window() {
+    let mut s = setup("Student A.pdf", None);
+    let again = (s.driver.prev).open_from(
+        vec![s.source_path.clone()],
+        tab_open::OpenFrom::Strip(s.target),
+    );
+    s.driver.add(again);
+    let (source, target) = (s.source_doc, s.target);
+    assert!(s.driver.run_until(LIMIT, |d| {
+        d.prev.open_batches.is_empty() && d.pdf(target).unwrap().has_sibling_tabs()
+    }));
+    let typing = s.driver.prev.doc(target);
+    assert_ne!(typing, source);
+    click_field(&mut s.driver, target, "name");
+    s.driver
+        .send_edit(typing, EditMessage::FieldInput("Grade 78".into()));
+    assert!(s.driver.pdf(s.source).unwrap().has_sibling_draft());
+    // The save this drag asks for knows nothing of those words.
+    assert!(drag_title(&mut s, "pdf") && is_cove_only());
+    assert!(
+        s.driver
+            .run_until(LIMIT, |d| d.prev.save_state(source) == SaveState::Saved)
+    );
+    assert_eq!(field_on_disk(&s.source_path, "name").value, "");
+    assert!(is_cove_only(), "no other app gets the file without them");
+    let_go_at(&mut s, None);
+    assert_eq!(said(&s), Some(prev::fl!("drag-editing-elsewhere")));
+
+    s.driver.send_edit(typing, EditMessage::Deselect);
+    assert!(s.driver.run_until(LIMIT, |d| {
+        d.prev.save_state(typing) == SaveState::Saved
+            && d.prev.save_state(source) == SaveState::Saved
+            && !d.pdf(s.source).unwrap().has_sibling_draft()
+    }));
+    s.driver
+        .prev
+        .windows
+        .get_mut(&s.source)
+        .unwrap()
+        .active_tab_mut()
+        .notice = None;
+    assert!(!drag_title(&mut s, "pdf"), "now the file goes anywhere");
+    assert_eq!(field_on_disk(&s.source_path, "name").value, "Grade 78");
+    TEST_DRAGS.set(None);
+}

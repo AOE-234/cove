@@ -5,6 +5,7 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 #![cfg_attr(test, allow(clippy::disallowed_methods))]
 
+mod beside;
 mod chrome;
 pub use chrome::tips_sheet;
 mod code;
@@ -20,6 +21,7 @@ mod landing;
 mod links;
 mod navigation;
 mod output;
+mod paired_blocks;
 mod pictures;
 mod position;
 mod revert;
@@ -43,7 +45,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use iced::futures::channel::{mpsc, oneshot};
 use iced::widget::image::Handle;
@@ -221,6 +223,8 @@ pub enum Message {
     },
     /// How far to scroll to show the current match, if it is out of view.
     Reveal(u64, find::Target),
+    /// How far to scroll the page beside the editor to the current match.
+    RevealBeside(u64, Option<f32>),
     ToggleInspector,
     InspectorResized(Drag),
     OpenSettings,
@@ -343,6 +347,8 @@ pub struct MarkdownWindow {
     source: Arc<String>,
     chrome: chrome::State,
     blocks: Vec<Id>,
+    /// Tells the blocks apart by their words (see `paired_blocks`).
+    block_keys: Arc<[u64]>,
     geometry: position::Geometry,
     /// The layout `geometry`'s blocks were last measured in.
     measured: Option<position::Layout>,
@@ -674,6 +680,7 @@ impl MarkdownWindow {
             source: Arc::default(),
             chrome: chrome::State::default(),
             blocks: Vec::new(),
+            block_keys: Arc::default(),
             geometry: position::Geometry::default(),
             measured: None,
             query: String::new(),

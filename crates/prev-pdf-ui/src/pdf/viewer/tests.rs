@@ -1080,15 +1080,121 @@ fn rotation_keeps_the_same_point_in_the_middle_of_the_page_view() {
 fn manual_ocr_waits_for_a_slot_and_a_replaced_display_can_be_read_again() {
     let (_dir, mut v) = parsed_pdf();
     let display = v.displays[&0].clone();
-    v.ocr_in_flight.extend([1, 2]);
+    v.ocr_in_flight
+        .extend([1, 2].map(|page| (page, reading(&Ticket::new(), true))));
     let _ = v.request_ocr(0, &display, true);
     assert!(v.ocr_manual_waiting.contains(&0));
     assert_eq!(v.ocr_in_flight.len(), 2);
     v.ocr_manual_waiting.clear();
     v.ocr_attempted.insert(0);
     v.displays.remove(&0);
-    let _ = v.ocr_ready(0, &SharedDisplay(display), Err("superseded".into()), false);
+    let ticket = Ticket::new();
+    v.ocr_in_flight.insert(0, reading(&ticket, false));
+    let display = SharedDisplay(display);
+    let _ = v.ocr_ready(0, &display, Err("superseded".into()), false, &ticket);
     assert!(!v.ocr_attempted.contains(&0));
+}
+
+fn reading(wanted: &Ticket, asked: bool) -> super::ocr::Reading {
+    let wanted = wanted.clone();
+    super::ocr::Reading { wanted, asked }
+}
+
+/// All windows share one reader: a file closed, replaced or changed does not
+/// keep the next one's scan waiting.
+#[test]
+fn a_closed_or_changed_file_gives_up_its_waiting_readings() {
+    let (_dir, mut v) = parsed_pdf();
+    let start = |v: &mut PdfViewer| {
+        let tickets = [Ticket::new(), Ticket::new()];
+        for (page, ticket) in tickets.iter().enumerate() {
+            v.ocr_in_flight.insert(page, reading(ticket, page == 1));
+            v.ocr_attempted.insert(page);
+        }
+        tickets
+    };
+    let [edited, other] = start(&mut v);
+    v.advance_page(0, false);
+    assert!(edited.is_cancelled() && !other.is_cancelled());
+
+    let changed = start(&mut v);
+    let slots: Vec<_> = (0..v.page_count()).map(Some).collect();
+    v.remap(&slots, &HashSet::new());
+    assert!(changed.iter().all(Ticket::is_cancelled));
+    assert!(v.ocr_in_flight.is_empty() && v.ocr_attempted.is_empty());
+
+    let closed = start(&mut v);
+    drop(v);
+    assert!(closed.iter().all(Ticket::is_cancelled));
+}
+
+/// The page was edited while it was read, and is read anew.
+#[test]
+fn a_late_answer_of_an_earlier_reading_leaves_the_new_one_alone() {
+    let (_dir, mut v) = parsed_pdf();
+    let (earlier, present) = (Ticket::new(), Ticket::new());
+    let display = SharedDisplay(v.displays[&0].clone());
+    let bounds = Rect::new(10., 10., 70., 20.);
+    let chars = "words".chars().map(|character| prev_pdf::text::TextChar {
+        character,
+        quad: bounds.into(),
+    });
+    let line = prev_pdf::text::TextLine {
+        bounds,
+        chars: chars.collect(),
+    };
+    let words = Arc::new(TextLayout { lines: vec![line] });
+    let shown = v.texts.get(&0).cloned();
+    v.ocr_in_flight.insert(0, reading(&present, false));
+    v.ocr_attempted.insert(0);
+    for late in [Ok(words.clone()), Err("stopped".into())] {
+        let _ = v.ocr_ready(0, &display, late, false, &earlier);
+        assert!(v.ocr_in_flight[&0].wanted.is(&present));
+        assert!(v.ocr_attempted.contains(&0) && !v.is_page_ocr(0));
+        assert_eq!(v.texts.get(&0), shown.as_ref());
+    }
+    let _ = v.ocr_ready(0, &display, Ok(words), false, &present);
+    assert!(v.is_page_ocr(0) && !v.ocr_in_flight.contains_key(&0));
+}
+
+/// "No longer wanted" is no failure: the page is read once it is back.
+#[test]
+fn a_scan_scrolled_past_gives_up_its_turn_unless_a_person_asked() {
+    let (_dir, mut v) = parsed_pdf();
+    let (passed, shown) = (Ticket::new(), Ticket::new());
+    let show = |v: &mut PdfViewer, page: usize| {
+        let y = v.layout.page_area(page).unwrap().y;
+        let area = Area {
+            x: 0.,
+            y,
+            width: 600.,
+            height: 300.,
+        };
+        let _ = v.update(PdfMessage::ViewChanged(area));
+        assert_eq!(v.layout.visible_pages(&v.view), [page]);
+    };
+    show(&mut v, 0);
+    let readings = [
+        (0, reading(&passed, false)),
+        (1, reading(&Ticket::new(), true)),
+        (2, reading(&shown, false)),
+    ];
+    v.ocr_in_flight.extend(readings);
+    v.ocr_attempted.insert(0);
+    show(&mut v, 2);
+    assert!(passed.is_cancelled() && !shown.is_cancelled());
+    let display = v.displays[&0].clone();
+    assert!(crate::pdf::ocr::recognize_wanted_page(&*display, &passed).is_none());
+    // Asked for by a person: page 2's reading stays, page 0 is read again.
+    for page in [0, 2] {
+        let _ = v.request_ocr(page, &display, true);
+    }
+    assert!(v.ocr_manual_waiting.contains(&0));
+    assert!(v.ocr_in_flight[&2].asked);
+    let display = SharedDisplay(display);
+    let _ = v.ocr_ready(0, &display, Err("stopped".into()), false, &passed);
+    assert!(!v.ocr_attempted.contains(&0) && v.ocr_manual_waiting.contains(&0));
+    assert_eq!(v.ocr_in_flight.len(), 2);
 }
 
 #[test]

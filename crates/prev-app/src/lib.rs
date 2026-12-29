@@ -40,6 +40,8 @@ use iced::futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 pub enum External {
     MemoryPressure,
     OpenPaths(Vec<PathBuf>),
+    /// macOS has started Cove, without files to open.
+    LaunchedAlone,
     OpenRecentInNewTab(PathBuf),
     OpenRecentInNewWindow(PathBuf),
     OpenFinderInNewWindow,

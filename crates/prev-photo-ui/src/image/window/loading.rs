@@ -101,6 +101,7 @@ impl ImageWindow {
             last_shown: None,
             color_prefs: pdf_window::ColorPrefs::default(),
             markup_tools: prev_store::settings::MarkupTools::default(),
+            live_text_enabled: crate::pdf::ocr::BY_ITSELF,
             pending_scroll_to: None,
             forgotten_view_size: None,
             zoom_anchor: None,

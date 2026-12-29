@@ -218,6 +218,10 @@ impl Prev {
                 Task::none()
             }
             Message::External(External::OpenPaths(paths)) => self.open_paths(paths),
+            Message::External(External::LaunchedAlone) => {
+                self.session.launched_alone();
+                Task::none()
+            }
             // AppKit's live submenus post their own commands. Recheck at
             // delivery because a sheet may now cover the original reader.
             Message::External(
@@ -250,6 +254,10 @@ impl Prev {
                     f.current = index;
                     f.peek();
                 }
+                Task::none()
+            }
+            Message::FolderAhead(ticket, read) => {
+                self.on_folder_ahead(ticket, read);
                 Task::none()
             }
             Message::FolderPicture(doc, path, result) => {
@@ -466,10 +474,7 @@ impl Prev {
             }
             Message::Image(id, image_window::Message::Share) => {
                 self.dismiss_reading_menu(id);
-                match self.images_mut(id).and_then(ImageWindow::prepare_share) {
-                    Some(task) => task.map(move |message| Message::Image(id, message)),
-                    None => self.non_pdf_share_menu(id),
-                }
+                self.share_photo(id)
             }
             Message::Image(id, image_window::Message::SharePrepared(origin, result)) => {
                 let Some((window, _)) = self.locate(id) else {
@@ -498,6 +503,8 @@ impl Prev {
                         }
                     } else if images.has_unsaved_metadata() {
                         images.show_unsaved_metadata_notice();
+                    } else if images.share_lacks_changes(origin) {
+                        return self.share_photo(id);
                     }
                 }
                 Task::none()

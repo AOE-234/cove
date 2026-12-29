@@ -477,3 +477,106 @@ fn a_caption_that_goes_on_in_the_second_part_is_not_half_changed() {
     assert!(!supports_xmp(photo.clone()));
     assert!(set_description_and_keywords(photo, Some("Lab 3"), &[]).is_err());
 }
+
+#[test]
+fn an_edited_jpeg_or_png_keeps_captions_comments_and_print_size() {
+    let resource = |number: u16, contents: &[u8]| {
+        let length = (contents.len() as u32).to_be_bytes();
+        [
+            b"8BIM",
+            &number.to_be_bytes()[..],
+            &[0, 0],
+            &length,
+            contents,
+        ]
+        .concat()
+    };
+    let resources = [
+        resource(0x0404, b"\x1c\x02\x78\0\x07At dusk"),
+        resource(0x040c, b"the photo as it was!"),
+        resource(0x03ed, &[1, 44, 0, 0, 0, 1, 0, 1]),
+    ]
+    .concat();
+    let plain = small(image::ImageFormat::Jpeg);
+    let Some(DynImage::Jpeg(mut jpeg)) = crate::xmp::open(plain.clone()) else {
+        panic!("not a JPEG")
+    };
+    let mut head = jpeg.segments()[0].contents().to_vec();
+    head[JFIF_SIZE].copy_from_slice(&[1, 1, 44, 1, 44]);
+    jpeg.segments_mut()[0] = JpegSegment::new_with_contents(markers::APP0, head.into());
+    for (marker, contents) in [
+        (markers::COM, b"Row 3, seat 2".to_vec()),
+        (
+            markers::APP13,
+            [b"Photoshop 3.0\0", &resources[..]].concat(),
+        ),
+    ] {
+        let segment = JpegSegment::new_with_contents(marker, contents.into());
+        jpeg.segments_mut().insert(1, segment);
+    }
+    let jpeg = jpeg.encoder().bytes().to_vec();
+    assert_eq!(copy_only(&jpeg, ImageFormat::Jpeg), None);
+    let saved = turned(&jpeg, ImageFormat::Jpeg);
+    let holds = |file: &[u8], text: &[u8]| file.windows(text.len()).any(|part| part == text);
+    assert!(holds(&saved, b"Row 3, seat 2") && holds(&saved, b"At dusk"));
+    assert!(!holds(&saved, b"the photo as it was!"));
+    let dots = |file: &[u8], format| decode(file, format).unwrap().frames;
+    let bare = turned(&plain, ImageFormat::Jpeg);
+    assert!(dots(&saved, ImageFormat::Jpeg) == dots(&bare, ImageFormat::Jpeg));
+
+    let hex: String = resources.iter().map(|byte| format!("{byte:02x}")).collect();
+    let old = format!(
+        "Raw profile type iptc\0\niptc\n{:8}\n{hex}\n",
+        resources.len()
+    );
+    let size = [&11811u32.to_be_bytes()[..], &11811u32.to_be_bytes(), &[1]].concat();
+    let pieces: [(&[u8; 4], &[u8]); 5] = [
+        (b"gAMA", &100_000u32.to_be_bytes()),
+        (b"cICP", &[12, 13, 0, 1]),
+        (b"pHYs", &size),
+        (b"tEXt", b"Title\0a scan"),
+        (b"tEXt", old.as_bytes()),
+    ];
+    let with = |pieces: &[(&[u8; 4], &[u8])]| {
+        let Some(DynImage::Png(mut png)) = crate::xmp::open(small(image::ImageFormat::Png)) else {
+            panic!("not a PNG")
+        };
+        for (kind, contents) in pieces {
+            let chunk = PngChunk::new(**kind, Bytes::copy_from_slice(contents));
+            png.chunks_mut().insert(1, chunk);
+        }
+        png.encoder().bytes().to_vec()
+    };
+    let png = with(&pieces);
+    let saved_png = turned(&png, ImageFormat::Png);
+    let bare = turned(&with(&[]), ImageFormat::Png);
+    assert!(dots(&saved_png, ImageFormat::Png) == dots(&bare, ImageFormat::Png));
+    let kept = crate::xmp::open(saved_png.clone()).unwrap();
+    let DynImage::Png(chunks) = &kept else {
+        panic!("not a PNG")
+    };
+    for (kind, contents) in &pieces[..4] {
+        let chunk = chunks.chunk_by_type(**kind);
+        assert_eq!(chunk.map(|chunk| &chunk.contents()[..]), Some(*contents));
+        let place = |kind: &[u8; 4]| chunks.chunks().iter().position(|c| &c.kind() == kind);
+        assert!(place(kind) < place(b"IDAT"));
+    }
+    let captions = from_text(&kept, |details| details.starts_with(b"8BIM")).unwrap();
+    assert!(holds(&captions, b"At dusk") && !holds(&captions, b"as it was"));
+
+    let sips = |file: &[u8], extension: &str| {
+        let path = tempfile_dir(extension).join(format!("sized.{extension}"));
+        std::fs::write(&path, file).unwrap();
+        let mut sips = std::process::Command::new("/usr/bin/sips");
+        let said = sips.args(["-g", "dpiWidth"]).arg(&path).output().unwrap();
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        String::from_utf8(said.stdout).unwrap()
+    };
+    for (file, extension) in [(&saved, "jpg"), (&saved_png, "png")] {
+        let said = sips(file, extension);
+        assert!(
+            said.contains("dpiWidth: 300") || said.contains("299.9"),
+            "{said}"
+        );
+    }
+}

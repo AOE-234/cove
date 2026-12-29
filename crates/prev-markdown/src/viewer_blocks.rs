@@ -2,6 +2,29 @@
 use super::*;
 use iced::widget::column;
 
+/// The number of the first text in the block at `index`. Each block's texts
+/// are counted from there, so that they stay in step with their block.
+pub(super) fn first_text(index: usize) -> usize {
+    index << 20
+}
+
+/// `message` from the text numbered `block`, which may have had another
+/// number when it was laid out.
+fn from_text(message: Message, block: usize) -> Message {
+    match message {
+        Message::LinkHovered(_, link) => Message::LinkHovered(block, link),
+        Message::RightClickWord { offset, plain, .. } => Message::RightClickWord {
+            block,
+            offset,
+            plain,
+        },
+        Message::TextSelected(Some(selection)) => {
+            Message::TextSelected(Some(chrome::Selection { block, ..selection }))
+        }
+        message => message,
+    }
+}
+
 const PROSE_LINE: text::LineHeight = text::LineHeight::Relative(1.6);
 
 impl MarkdownWindow {
@@ -26,14 +49,16 @@ impl MarkdownWindow {
     ) -> Element<'a, Message> {
         let scheme = ui::Scheme::of(theme);
         let interactive = std::ptr::eq(found, &self.found);
-        let viewer = Viewer {
+        // Matches are numbered in the source there, not as on the page.
+        let beside = interactive && self.search_source();
+        let mut viewer = Viewer {
             images: &self.images,
             rich: &self.rich,
             extra_rich,
             rich_show_source: &self.rich_show_source,
             finder: find::Finder::new(
                 query,
-                self.current,
+                self.current.filter(|_| !beside),
                 found,
                 find::Look::new(
                     theme,
@@ -81,18 +106,22 @@ impl MarkdownWindow {
         };
         let preferences = settings(theme, f32::from(self.font_size));
         if interactive {
-            column(
-                self.items
-                    .iter()
-                    .zip(&self.blocks)
-                    .enumerate()
-                    .map(|(i, (item, id))| {
-                        let block = markdown::item(&viewer, preferences, item, i);
-                        container(block).id(id.clone()).width(Fill).into()
-                    }),
-            )
-            .spacing(preferences.spacing.0)
-            .into()
+            let blocks = column(self.items.iter().zip(&self.blocks).enumerate().map(
+                |(i, (item, id))| {
+                    viewer.text_index.set(first_text(i));
+                    if let Some(at) = self.results.beside.as_ref().filter(|_| beside) {
+                        if i == at.blocks.start {
+                            viewer.finder.current_from_here(at.nth);
+                        } else if i == at.blocks.end {
+                            viewer.finder.current_from_here(None);
+                        }
+                    }
+                    let block = markdown::item(&viewer, preferences, item, i);
+                    container(block).id(id.clone()).width(Fill).into()
+                },
+            ))
+            .spacing(preferences.spacing.0);
+            paired_blocks::paired(blocks, self.block_keys.clone())
         } else {
             markdown::view_with(&self.items, preferences, &viewer)
         }
@@ -620,8 +649,9 @@ impl<'a> Viewer<'a> {
                 color.into_rgba8().hash(&mut hash);
             }
         }
+        // Not the number of the text: what is laid out stays good when the
+        // text moves along with its block.
         let key = (
-            block,
             hash.finish(),
             size.0.to_bits(),
             weight,
@@ -631,12 +661,15 @@ impl<'a> Viewer<'a> {
             self.selected
                 .filter(|s| s.block == block)
                 .map(|s| s.range.clone()),
-            self.hovered_link.filter(|(at, _)| *at == block),
+            self.hovered_link
+                .filter(|(at, _)| *at == block)
+                .map(|(_, url)| url),
         );
         let viewer = self.clone();
         let content = iced::widget::lazy(key, move |_| {
             viewer.draw_text(block, &spans, size, weight, marks.clone())
         });
+        let content = Element::from(content).map(move |message| from_text(message, block));
         self.finder.track(first, content)
     }
 

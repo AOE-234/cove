@@ -158,7 +158,10 @@ impl PdfViewer {
                     Task::none()
                 };
                 let thumbnail = if self.thumbnails_waiting.remove(&page) {
-                    self.request_preview(page, &display, 12)
+                    // One no longer shown is drawn after what is in view.
+                    let shown = self.thumbnail_pages.contains(&page);
+                    let priority = if shown { 12 } else { TEXT_PRIORITY - 1 };
+                    self.request_preview(page, &display, priority)
                 } else {
                     Task::none()
                 };
@@ -227,7 +230,8 @@ impl PdfViewer {
                 read_from,
                 result,
                 manual,
-            } => self.ocr_ready(page, &read_from, result, manual),
+                ticket,
+            } => self.ocr_ready(page, &read_from, result, manual, &ticket),
             PdfMessage::RecognizePageText(page) => self.recognize_page_text(page),
             PdfMessage::UseNativePageText(page) => self.use_native_page_text(page),
             PdfMessage::SearchOcrPage {

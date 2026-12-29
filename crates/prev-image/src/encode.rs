@@ -307,12 +307,12 @@ fn heif_exif(original: &[u8]) -> Option<Vec<u8>> {
     }
     let exif = crate::exif_read::photo(original).ok()??;
     let mut block = exif.buf().to_vec();
-    crate::exif_edit::remove_gps(&mut block).ok()?;
+    crate::details::Sweep::default().tiff(&mut block).ok()?;
     Some(block)
 }
 
 /// Copies EXIF, the ICC color profile and XMP from `original` into
-/// `encoded`, less what described the picture before: how it was turned and
+/// `encoded`, and between two JPEGs or PNGs also what else they say, less what described the picture before: how it was turned and
 /// its small preview. A HEIC or AVIF photo gives its date and camera but not
 /// where it was taken. BMP has no profile: its colours are converted to sRGB.
 pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
@@ -351,33 +351,47 @@ pub fn carry_metadata(original: &[u8], encoded: Vec<u8>) -> Vec<u8> {
         return bmp_in_srgb(encoded, profile.as_deref());
     }
     let xmp = match &source {
-        Some(source) => crate::xmp::packet(source),
+        Some(source) => crate::xmp::packet(source).or_else(|| {
+            let packet = |text: &[u8]| text.trim_ascii_start().starts_with(b"<");
+            Some(crate::notes::from_text(source, packet)?.into())
+        }),
         None => crate::tiff_meta::xmp(original),
     };
     let exif = match &source {
-        Some(source) => crate::notes::exif(source),
+        Some(source) => crate::notes::exif(source).or_else(|| {
+            let block = crate::notes::from_text(source, |b| b.starts_with(b"Exif\0\0"))?;
+            Some(block.slice(6..))
+        }),
         None => heif_exif(original).map(Bytes::from),
     };
-    if profile.is_none() && xmp.is_none() && exif.is_none() {
-        return encoded;
-    }
     let encoded = Bytes::from(encoded);
     let Some(mut target) = crate::xmp::open(encoded.clone()) else {
         return encoded.into();
     };
-    target.set_icc_profile(profile);
+    let mut carried = profile.is_some();
+    if let Some(source) = &source {
+        carried |= crate::notes::carry_rest(source, &mut target);
+    }
+    if profile.is_some() {
+        target.set_icc_profile(profile);
+    }
     // Notes that do not fit, which only another format can hold, stay behind.
     let most = crate::notes::most_exif(&target);
     if let Some(exif) = exif.and_then(|e| crate::tiff_meta::edited_exif(&e, most)) {
         crate::notes::set_exif(&mut target, exif.into());
+        carried = true;
     }
     if let Some(packet) = xmp {
+        carried = true;
         let packet = crate::xmp::for_edited(packet);
         if crate::xmp::set_packet(&mut target, &packet)
             && let Some(source) = &source
         {
             crate::xmp::carry_further(source, &mut target, &packet);
         }
+    }
+    if !carried {
+        return encoded.into();
     }
     crate::xmp::into_bytes(target)
 }

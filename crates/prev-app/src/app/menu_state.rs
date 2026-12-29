@@ -355,6 +355,14 @@ impl Prev {
         })
     }
 
+    /// Offers the photo's file, or a copy once one with its marks is made.
+    pub(super) fn share_photo(&mut self, doc: DocId) -> Task<Message> {
+        match (self.images_mut(doc)).and_then(prev::image::window::ImageWindow::prepare_share) {
+            Some(task) => task.map(move |message| Message::Image(doc, message)),
+            None => self.non_pdf_share_menu(doc),
+        }
+    }
+
     pub(super) fn non_pdf_share_menu(&self, doc: DocId) -> Task<Message> {
         if let Some((id, _)) = self.locate(doc) {
             let window = &self.windows[&id];

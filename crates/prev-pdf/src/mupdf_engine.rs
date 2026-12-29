@@ -11,8 +11,8 @@ use mupdf::{Colorspace, Device, DisplayList, IRect, Matrix, MetadataName, Pixmap
 
 use crate::annotation::{Annotation, Field, Removed, StampContent};
 use crate::engine::{
-    Bitmap, CropBox, Document, Engine, Error, ExportOptions, KeptObjects, Lifted, Link, LinkTarget,
-    Metadata, OutlineItem, PageDisplay, RedactionCheck, RemovedPage, Result,
+    Bitmap, ContentsPage, CropBox, Document, Engine, Error, ExportOptions, KeptObjects, Lifted,
+    Link, LinkTarget, Metadata, OutlineItem, PageDisplay, RedactionCheck, RemovedPage, Result,
 };
 use crate::geometry::{PixelRect, Point, Quad, Rect, Size};
 use crate::mupdf_visibility::Visibility;
@@ -175,11 +175,8 @@ impl MupdfDocument {
             })
             .collect()
     }
-    fn linked_contents(&self, page_count: usize) -> Vec<OutlineItem> {
+    fn linked_contents(opening: Vec<ContentsPage>) -> Vec<OutlineItem> {
         // Find the cue across the entire opening range before choosing a block.
-        let opening: Vec<_> = (0..page_count.min(20))
-            .map(|index| self.contents_page(index, page_count).unwrap_or_default())
-            .collect();
         let cue = opening.iter().position(|page| page.cue);
         let (first, minimum) = cue.map_or((0, 4), |index| (index, 3));
         let qualifies =
@@ -363,13 +360,28 @@ impl Document for MupdfDocument {
     }
 
     fn outline(&self) -> Result<Vec<OutlineItem>> {
-        let outlines = self.document.outlines()?;
-        let page_count = self.page_count()?;
-        if outlines.is_empty() {
-            Ok(self.linked_contents(page_count))
-        } else {
-            Ok(Self::outline_items(outlines, page_count))
+        let mut read = Vec::new();
+        loop {
+            if let Some(outline) = self.outline_step(&mut read)? {
+                return Ok(outline);
+            }
         }
+    }
+
+    fn outline_step(&self, read: &mut Vec<ContentsPage>) -> Result<Option<Vec<OutlineItem>>> {
+        let page_count = self.page_count()?;
+        if read.is_empty() {
+            let outlines = self.document.outlines()?;
+            if !outlines.is_empty() {
+                return Ok(Some(Self::outline_items(outlines, page_count)));
+            }
+        }
+        if read.len() < page_count.min(20) {
+            let page = self.contents_page(read.len(), page_count);
+            read.push(page.unwrap_or_default());
+            return Ok(None);
+        }
+        Ok(Some(Self::linked_contents(std::mem::take(read))))
     }
 
     fn links(&self, index: usize) -> Result<Vec<Link>> {
@@ -900,13 +912,6 @@ impl PageDisplay for MupdfPage {
             .clone()
             .map_err(Error::Engine)
     }
-}
-
-#[derive(Default)]
-struct ContentsPage {
-    cue: bool,
-    destinations: usize,
-    entries: Vec<OutlineItem>,
 }
 
 fn contents_label(link: Rect, lines: &[(Rect, String)]) -> Option<(f32, String)> {

@@ -41,6 +41,7 @@ impl MarkdownWindow {
         }
         self.results.lines.get_mut().clear();
         self.current = None;
+        self.results.beside = None;
         if self.query.trim().is_empty() {
             return Task::none();
         }
@@ -107,7 +108,8 @@ impl MarkdownWindow {
             {
                 self.edit.editor_mut().move_to(hit.cursor());
             }
-            return self.follow_results(false);
+            let page = self.follow_beside();
+            return Task::batch([self.follow_results(false), page]);
         }
         let generation = self.results.generation;
         iced::advanced::widget::operate(find::Reveal::new(self.find_scroll_id(), self.current))

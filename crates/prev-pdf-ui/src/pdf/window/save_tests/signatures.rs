@@ -213,7 +213,10 @@ fn signatures_on_a_locked_rotated_form_survive_close_share_print_and_export() {
         drag(
             &mut pdf,
             corner,
-            Point::new(corner.x + 36., corner.y + 0.2 * moved.height()),
+            Point::new(
+                corner.x + 0.2 * moved.width(),
+                corner.y + 0.2 * moved.height(),
+            ),
         );
         let resized = reopened_rect(&pdf);
         assert!((resized.width() - rect.width() * 1.2).abs() < 0.01);
@@ -253,6 +256,52 @@ fn signatures_on_a_locked_rotated_form_survive_close_share_print_and_export() {
     }
 }
 
+/// Typed, kept in the library, read again, placed, saved and reopened.
+#[test]
+fn typed_names_are_placed_with_letters_of_one_height() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut widths = Vec::new();
+    for (at, name) in ["Ada Lovelace", "jj", "J", "Maximiliane Schmidt"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut pdf = open_form(&dir.path().join(format!("typed-{at}.pdf")), 0);
+        for message in [
+            Message::NewSignature,
+            Message::SignatureTab(SignatureTab::Type),
+            Message::SignatureText(name.into()),
+            Message::SaveSignature,
+        ] {
+            let mut task = pdf.update(message);
+            while let Some(message) = all_outputs(task).pop() {
+                task = pdf.update(message);
+            }
+        }
+        let named = |s: &LoadedSignature| s.signature.description == name;
+        let index = pdf.signatures.iter().position(named).unwrap();
+        let image = pdf.signatures[index].bitmap.clone();
+        save(&mut pdf, Message::PlaceSignature(index));
+        let rect = reopened_rect(&pdf);
+        let points = rect.width() / image.width as f32;
+        assert!((rect.height() / image.height as f32 - points).abs() < 0.001);
+        widths.push((rect.width(), points));
+        if at == 1 {
+            // A size a person gives it stays.
+            let corner = Point::new(rect.x1, rect.y1);
+            let by = Point::new(corner.x + rect.width(), corner.y + rect.height());
+            drag(&mut pdf, corner, by);
+            assert!((reopened_rect(&pdf).width() - 2. * rect.width()).abs() < 0.1);
+        }
+        let removed = test_output(pdf.update(Message::RemoveSignature(index)));
+        let _ = pdf.update(removed);
+    }
+    assert!((widths[0].0 - 180.).abs() < 0.2, "{widths:?}");
+    assert!(widths[1].0 < 40. && widths[3].0 > 200., "{widths:?}");
+    for (_, points) in &widths {
+        assert!((points - widths[0].1).abs() < 0.0005, "{widths:?}");
+    }
+}
+
 #[test]
 fn tall_signature_fits_the_page_without_distortion() {
     let (_dir, mut pdf) = crate::pdf::window::tests::open_test_pdf();
@@ -266,6 +315,7 @@ fn tall_signature_fits_the_page_without_distortion() {
         Message::Edit(EditMessage::PlaceStamp {
             image,
             subject: "Signature".into(),
+            width: None,
         }),
     );
     let rect = MupdfEngine

@@ -263,7 +263,9 @@ fn signatures_moving_marks_eraser_and_drag_paper_switch() {
     let strokes = vec![vec![(10., 10.), (60., 40.), (110., 10.)]];
     for sig in [
         signature::from_strokes(&strokes, 3., signature::INK).unwrap(),
-        signature::from_text("Example Name", signature::INK).unwrap(),
+        signature::from_text("Example Name", signature::INK)
+            .unwrap()
+            .0,
     ] {
         let bitmap = signature::decode(&sig).unwrap();
         let mut doc = MupdfEngine.open_bytes(&fixture::form_fixture()).unwrap();

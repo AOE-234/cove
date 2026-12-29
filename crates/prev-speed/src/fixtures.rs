@@ -168,9 +168,33 @@ fn scan_jpeg(page: usize) -> Vec<u8> {
     bytes
 }
 
+/// A drawing: `curves` short curves, which take as long to read as they do in
+/// a map.
+fn curves(page: usize, curves: usize) -> Vec<u8> {
+    let mut noise = Noise(0x51ed_270b ^ (page as u32 + 1));
+    let mut content = String::from("0.3 w\n");
+    for _ in 0..curves {
+        let (x, y) = (noise.next() % 580, noise.next() % 760);
+        let _ = writeln!(
+            content,
+            "{x} {y} m {} {} {} {} {} {} c S",
+            x + 5,
+            y + 9,
+            x + 12,
+            y + 3,
+            x + 20,
+            y + 14
+        );
+    }
+    content.into_bytes()
+}
+
 enum Content {
     Text,
     Scan,
+    /// Pages already made into pictures of [`SCAN`]'s size.
+    Pictures(Vec<Vec<u8>>),
+    Curves(usize),
 }
 
 /// A PDF of `pages` pages and, with `form`, a text field on the first page.
@@ -184,13 +208,17 @@ fn document(pages: usize, content: Content, form: bool) -> Vec<u8> {
     let mut kids = Vec::new();
     for page in 0..pages {
         let id = pdf.reserve();
-        let (contents, resources) = match content {
+        let (contents, resources) = match &content {
             Content::Text => (
                 pdf.stream("", &text_content(page)),
                 format!("<< /Font << /F1 {font} 0 R >> >>"),
             ),
-            Content::Scan => {
-                let jpeg = scan_jpeg(page);
+            Content::Curves(count) => (pdf.stream("", &curves(page, *count)), "<< >>".to_owned()),
+            Content::Scan | Content::Pictures(_) => {
+                let jpeg = match &content {
+                    Content::Pictures(pictures) => pictures[page].clone(),
+                    _ => scan_jpeg(page),
+                };
                 let image = pdf.stream(
                     &format!(
                         "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
@@ -250,6 +278,46 @@ fn document(pages: usize, content: Content, form: bool) -> Vec<u8> {
 
 pub fn text_pdf(pages: usize) -> Vec<u8> {
     document(pages, Content::Text, false)
+}
+
+/// Pages that take about 40 ms each to read.
+pub fn heavy_pdf(pages: usize) -> Vec<u8> {
+    document(pages, Content::Curves(60_000), false)
+}
+
+/// Typed pages as a scanner makes them, so that there are words to recognize.
+pub fn typed_scan_pdf(pages: usize) -> Vec<u8> {
+    use iced::futures::executor::block_on;
+    use prev_pdf::worker::{DocumentHandle, flatten};
+    let dir = tempfile::tempdir().expect("a folder for the typed pages");
+    let path = dir.path().join("typed.pdf");
+    std::fs::write(&path, text_pdf(pages)).expect("write the typed pages");
+    let engine = std::sync::Arc::new(prev_pdf::mupdf_engine::MupdfEngine);
+    let (handle, opened) = DocumentHandle::open(engine, path);
+    flatten(block_on(opened)).expect("open the typed pages");
+    let pictures = (0..pages)
+        .map(|page| {
+            let display = flatten(block_on(handle.display(page))).expect("read the page");
+            let (width, height) = SCAN;
+            let area = prev_pdf::geometry::PixelRect {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            };
+            let drawn = display
+                .render(width as f32 / PAGE.0, area)
+                .expect("draw the page");
+            let picture =
+                image::RgbaImage::from_raw(width, height, drawn.pixels).expect("a whole picture");
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
+                .encode_image(&image::DynamicImage::from(picture).to_rgb8())
+                .expect("encode the page");
+            jpeg
+        })
+        .collect();
+    document(pages, Content::Pictures(pictures), false)
 }
 
 pub fn scan_pdf(pages: usize) -> Vec<u8> {

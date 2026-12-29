@@ -322,9 +322,20 @@ impl PdfViewer {
             EditMessage::ToggleField => self.toggle_field(),
             EditMessage::CommitField => self.commit_field(),
             EditMessage::Choose(value) => self.choose_field(value),
-            EditMessage::PlaceStamp { image, subject } => {
+            EditMessage::PlaceStamp {
+                image,
+                subject,
+                width,
+            } => {
                 let page = self.current.min(self.page_count().saturating_sub(1));
-                self.place_stamp(page, image, subject, String::new(), SIGNATURE_WIDTH, None)
+                self.place_stamp(
+                    page,
+                    image,
+                    subject,
+                    String::new(),
+                    width.unwrap_or(SIGNATURE_WIDTH),
+                    None,
+                )
             }
             EditMessage::PasteImage(image, at) => self.paste_image(image, at),
             EditMessage::PasteText(text, at) => self.paste_text(text, at),

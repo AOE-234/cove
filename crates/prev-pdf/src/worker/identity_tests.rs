@@ -154,3 +154,49 @@ fn rename_stopped_latches_writes_stopped_on_worker() {
     }))));
     assert_eq!(again, Err(Error::WritesStopped(WriteStop::Failed)));
 }
+
+#[test]
+fn contents_asked_for_during_find_do_not_wait_for_its_end() {
+    let mut doc = crate::PictureDocument::new();
+    let bitmap = Bitmap {
+        width: 8,
+        height: 8,
+        pixels: vec![255; 8 * 8 * 4],
+    };
+    for _ in 0..60 {
+        let size = Size::new(200.0, 200.0);
+        doc.add(&bitmap, size, Rect::new(0.0, 0.0, 200.0, 200.0))
+            .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("long.pdf");
+    fs::write(&path, doc.finish().unwrap()).unwrap();
+    let engine: Arc<dyn Engine> = Arc::new(MupdfEngine);
+    let document = engine.open(&path).unwrap();
+    let mut thread = DocumentThread::new(document, engine, path, None, Arc::default());
+    let (_requests, queue) = mpsc::channel();
+    let (events, mut found) = stream::unbounded();
+    let find = Request::Search {
+        view: None,
+        origin: 0,
+        needle: "tide".into(),
+        ticket: Ticket::new(),
+        events,
+    };
+    thread.handle(find, &queue);
+    let (reply, mut contents) = oneshot::channel();
+    thread.handle(Request::Outline(reply), &queue);
+    while contents.try_recv().unwrap().is_none() {
+        assert!(!thread.searches.is_empty(), "Find ended first");
+        thread.advance();
+    }
+    // And Find goes on to its end.
+    while !thread.searches.is_empty() {
+        thread.advance();
+    }
+    let mut last = None;
+    while let Ok(event) = found.try_recv() {
+        last = Some(event);
+    }
+    assert!(matches!(last, Some(SearchEvent::Finished)));
+}

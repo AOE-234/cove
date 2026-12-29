@@ -279,6 +279,7 @@ fn nothing_added_during_a_page_change_lands_on_another_page() {
             edit(EditMessage::PlaceStamp {
                 image: Arc::new(picture()),
                 subject: "Signature".into(),
+                width: None,
             }),
         ),
         (
@@ -563,6 +564,7 @@ fn split_menu_waits_for_a_page_change_in_the_main_view() {
 
 mod arrivals;
 mod arriving;
+mod bookmark_lists;
 mod chosen;
 mod edits;
 mod first_time;

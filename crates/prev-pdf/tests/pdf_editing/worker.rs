@@ -4,8 +4,8 @@ use crate::common::{self, assemble_pdf, stream_object};
 use crate::harness::{display_of, edit_doc, markup_of, note, open_handle, save_handle};
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures::StreamExt;
 use futures::executor::block_on;
@@ -157,12 +157,12 @@ fn opens_renders_cancels_authenticates_and_reports_errors() {
 }
 
 /// Whether a page is being drawn, and whether it may go on.
-type Gate = Arc<(std::sync::Mutex<(bool, bool)>, std::sync::Condvar)>;
+type Gate = Arc<(Mutex<(bool, bool)>, std::sync::Condvar)>;
 
 struct GatedPage {
     name: &'static str,
     gate: Gate,
-    rendered: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    rendered: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl PageDisplay for GatedPage {
@@ -200,7 +200,7 @@ fn render_pool_priority_and_job_raising() {
     let run_gated = |raise: bool| -> Vec<&'static str> {
         let pool = RenderPool::new(1);
         let gate = Gate::default();
-        let rendered = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rendered = Arc::new(Mutex::new(Vec::new()));
         let page = |name| {
             Arc::new(GatedPage {
                 name,
@@ -584,9 +584,9 @@ impl Engine for StubSaveEngine {
     }
 }
 
-/// The document, its save bytes, whether page edits fail midway, and how many
-/// pages were opened.
-struct StubSave(Box<dyn Document>, Vec<u8>, bool, Arc<AtomicUsize>);
+/// The document, its save bytes, whether page edits fail midway, and the
+/// pages opened, in order.
+struct StubSave(Box<dyn Document>, Vec<u8>, bool, Arc<Mutex<Vec<usize>>>);
 
 macro_rules! forward_to_mupdf {
     ($(fn $name:ident($receiver:ident: $receiver_type:ty $(, $arg:ident: $ty:ty)*) -> $result:ty;)*) => {
@@ -609,7 +609,7 @@ impl Document for StubSave {
     }
 
     fn display(&self, index: usize) -> Result<Arc<dyn PageDisplay>> {
-        self.3.fetch_add(1, Ordering::SeqCst);
+        self.3.lock().unwrap().push(index);
         self.0.display(index)
     }
 
@@ -806,7 +806,7 @@ fn unreadable_short_or_lossy_saves_never_replace_the_original_file() {
     assert_eq!(MupdfEngine.open(&path).unwrap().page_count().unwrap(), 3);
 }
 
-struct NamesItsThread(std::sync::Mutex<String>);
+struct NamesItsThread(Mutex<String>);
 
 impl Engine for NamesItsThread {
     fn open(&self, path: &Path) -> Result<Box<dyn Document>> {

@@ -94,7 +94,11 @@ fn key_symbols_sit_in_the_middle_of_their_badges() {
 fn inspector_labels_share_the_line_of_their_values() {
     let mut app = photo_app(1040.);
     app.shortcut(Action::Inspector);
-    finish(&mut app);
+    let asked = Instant::now();
+    while labels(&mut app, "Format").is_empty() {
+        assert!(asked.elapsed() < Duration::from_secs(60), "still loading");
+        finish(&mut app);
+    }
     for (label, value) in [("Format", "PNG"), ("Dimensions", "320 × 240")] {
         let label = labels(&mut app, label)[0];
         let (_, value) = laid_out_labels(&mut app)

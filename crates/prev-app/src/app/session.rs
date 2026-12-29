@@ -19,6 +19,8 @@ pub struct Session {
     pub error: Option<String>,
     pub closed: VecDeque<Closed>,
     pending: Option<(Request, iced::task::Handle)>,
+    /// Ends the wait for files at a launch.
+    alone: Option<iced::futures::channel::oneshot::Sender<()>>,
     pub ticket: u64,
     pub sleeping: BTreeMap<DocId, Ready>,
     pub opening: BTreeMap<DocId, Opening>,
@@ -131,10 +133,21 @@ impl Session {
         }
     }
 
+    /// No files come with this launch, so nothing is left to wait for.
+    pub(super) fn launched_alone(&mut self) {
+        if let Some(tell) = self.alone.take() {
+            let _ = tell.send(());
+        }
+    }
+
     fn check(&mut self, request: Request) -> Task<Message> {
         self.ticket += 1;
         let ticket = self.ticket;
-        let launch = matches!(request.intent, Intent::Launch);
+        let launch = matches!(request.intent, Intent::Launch).then(|| {
+            let (tell, alone) = iced::futures::channel::oneshot::channel();
+            self.alone = Some(tell);
+            alone
+        });
         let files = request.files().map(|(file, _)| file.clone()).collect();
         let (task, handle) = Task::perform(check::files(files, launch), move |kinds| {
             Message::SessionChecked(ticket, kinds)

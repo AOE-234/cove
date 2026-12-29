@@ -75,24 +75,13 @@ lto = "fat"
 codegen-units = 1
 strip = true
 
-# Favor size in interface and support libraries. Keep PDF, image
-# and GPU rendering paths at the release default.
-[profile.release.package.prev-app]
-opt-level = "z"
-
-[profile.release.package.prev-chrome]
-opt-level = "z"
-
-[profile.release.package.prev-markdown]
-opt-level = "z"
-
+# Favor size in support libraries. Keep PDF, image and GPU rendering paths, and
+# the interface libraries that run on every frame, key or scroll, at the release
+# default: a long note scrolls and types about 40% quicker for 3 MB (29 Dec 2026).
 [profile.release.package.prev-store]
 opt-level = "z"
 
 [profile.release.package.prev-assist]
-opt-level = "z"
-
-[profile.release.package.scramble-ui]
 opt-level = "z"
 
 [profile.release.package.naga]
@@ -110,22 +99,13 @@ opt-level = "z"
 [profile.release.package.tokio]
 opt-level = "z"
 
-[profile.release.package.winit]
-opt-level = "z"
-
 [profile.release.package.muda]
-opt-level = "z"
-
-[profile.release.package.iced_widget]
 opt-level = "z"
 
 [profile.release.package.regex-automata]
 opt-level = "z"
 
 [profile.release.package.regex-syntax]
-opt-level = "z"
-
-[profile.release.package.pulldown-cmark]
 opt-level = "z"
 
 [profile.release.package.toml]
@@ -141,21 +121,6 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.release.package.aho-corasick]
-opt-level = "z"
-
-[profile.release.package.i18n-embed]
-opt-level = "z"
-
-[profile.release.package.fluent-bundle]
-opt-level = "z"
-
-[profile.release.package.iced_winit]
-opt-level = "z"
-
-[profile.release.package.iced_core]
-opt-level = "z"
-
-[profile.release.package.iced_runtime]
 opt-level = "z"
 
 [profile.release.package.iced_program]

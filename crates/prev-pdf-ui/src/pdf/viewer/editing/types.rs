@@ -91,6 +91,8 @@ pub enum EditMessage {
     PlaceStamp {
         image: Arc<Bitmap>,
         subject: String,
+        /// In points, where it is not that of any signature.
+        width: Option<f32>,
     },
     /// Pastes an image at its own size where it fits: near a point of a
     /// page, in view or not, or in the middle of the view.

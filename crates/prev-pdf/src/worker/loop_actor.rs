@@ -21,8 +21,11 @@ impl DocumentThread {
             displays: HashMap::new(),
             recent: VecDeque::new(),
             searches: VecDeque::new(),
+            contents: None,
+            contents_turn: false,
             words: ReadWords::default(),
-            next: None,
+            waiting: VecDeque::new(),
+            in_front: Arc::default(),
             revision: 0,
             typing_on_disk: false,
             redacted: None,
@@ -73,6 +76,9 @@ impl DocumentThread {
         self.displays.clear();
         self.recent.clear();
         self.words = ReadWords::default();
+        if let Some(contents) = &mut self.contents {
+            contents.read.clear();
+        }
     }
 
     fn markup(&self, page: usize) -> Result<PageMarkup> {
@@ -93,16 +99,13 @@ impl DocumentThread {
         queue: &mpsc::Receiver<Request>,
     ) {
         let mut done = vec![(self.edit(page, edit), reply)];
-        while let Ok(request) = queue.try_recv() {
-            match request {
-                Request::Edit(same, edit, reply) if same == page => {
-                    done.push((self.edit(page, *edit), reply));
-                }
-                other => {
-                    self.next = Some(other);
-                    break;
-                }
-            }
+        loop {
+            self.waiting.extend(queue.try_iter());
+            let same = |next: &mut Request| matches!(next, Request::Edit(at, ..) if *at == page);
+            let Some(Request::Edit(_, edit, reply)) = self.waiting.pop_front_if(same) else {
+                break;
+            };
+            done.push((self.edit(page, *edit), reply));
         }
         if let Some(last) = done
             .iter_mut()
@@ -306,29 +309,91 @@ impl DocumentThread {
 
     pub(super) fn run(&mut self, requests: mpsc::Receiver<Request>) {
         loop {
-            // Serve requests first; move a search on whenever the queue is idle.
-            let request = if let Some(request) = self.next.take() {
-                Some(request)
-            } else if !self.searches.is_empty() {
-                match requests.try_recv() {
-                    Ok(request) => Some(request),
-                    Err(TryRecvError::Empty) => None,
-                    Err(TryRecvError::Disconnected) => return,
-                }
-            } else {
-                match requests.recv() {
-                    Ok(request) => Some(request),
-                    Err(_) => return,
-                }
+            // Serve requests first; move a search on whenever the queue is
+            // idle, Find and the contents by turns.
+            self.waiting.extend(requests.try_iter());
+            if let Some(request) = self.next_request() {
+                self.handle(request, &requests);
+                continue;
+            }
+            let request = match self.search_wait() {
+                Some(wait) => requests.recv_timeout(wait),
+                None => requests.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match request {
-                Some(request) => self.handle(request, &requests),
-                None => self.advance_search(),
+                Ok(request) => self.waiting.push_back(request),
+                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => self.advance(),
             }
         }
     }
 
-    fn handle(&mut self, request: Request, queue: &mpsc::Receiver<Request>) {
+    /// The next step of Find or of the search for contents. With both under
+    /// way neither waits for the other's end.
+    pub(super) fn advance(&mut self) {
+        let contents = self.contents.is_some() && self.contents_turn;
+        self.contents_turn = !contents && !self.searches.is_empty();
+        if self.contents_turn {
+            self.advance_search();
+        } else {
+            self.advance_contents();
+        }
+    }
+
+    /// The oldest request, unless a page in front is asked for behind others
+    /// that are only read. Nothing passes an edit or a save.
+    fn next_request(&mut self) -> Option<Request> {
+        let in_front = self.in_front.lock().unwrap_or_else(|e| e.into_inner());
+        let read = self.waiting.iter().map_while(|request| match request {
+            Request::Display(page, _) | Request::Links(page, _) | Request::Markup(page, _) => {
+                Some(*page)
+            }
+            _ => None,
+        });
+        let first = read
+            .enumerate()
+            .filter_map(|(at, page)| Some((in_front.iter().position(|&p| p == page)?, at)))
+            .min();
+        self.waiting.remove(first.map_or(0, |(_, at)| at))
+    }
+
+    /// How long the next step of a search waits for a request, if one is
+    /// under way.
+    fn search_wait(&self) -> Option<Duration> {
+        let first_page_due =
+            |contents: &ContentsSearch| contents.read.is_empty() && self.displays.is_empty();
+        match &self.contents {
+            _ if !self.searches.is_empty() => Some(Duration::ZERO),
+            Some(contents) if first_page_due(contents) => Some(FIRST_PAGE_WAIT),
+            Some(_) => Some(Duration::ZERO),
+            None => None,
+        }
+    }
+
+    /// Looks for the contents on one more page, and answers once they are
+    /// known.
+    fn advance_contents(&mut self) {
+        let Some(mut contents) = self.contents.take() else {
+            return;
+        };
+        contents.asked.retain(|reply| !reply.is_canceled());
+        if contents.asked.is_empty() {
+            return;
+        }
+        let outline = match self.document.outline_step(&mut contents.read) {
+            Ok(None) => {
+                self.contents = Some(contents);
+                return;
+            }
+            Ok(Some(outline)) => Ok(outline),
+            Err(error) => Err(error),
+        };
+        for reply in contents.asked {
+            let _ = reply.send(outline.clone());
+        }
+    }
+
+    pub(super) fn handle(&mut self, request: Request, queue: &mpsc::Receiver<Request>) {
         match request {
             Request::Authenticate(password, reply) => {
                 let result = if self.document.authenticate(&password) {
@@ -346,7 +411,11 @@ impl DocumentThread {
                 let _ = reply.send(self.document.links(page));
             }
             Request::Outline(reply) => {
-                let _ = reply.send(self.document.outline());
+                let contents = self.contents.get_or_insert_with(|| ContentsSearch {
+                    read: Vec::new(),
+                    asked: Vec::new(),
+                });
+                contents.asked.push(reply);
             }
             Request::Markup(page, reply) => {
                 let _ = reply.send(self.markup(page));
@@ -514,8 +583,8 @@ impl DocumentThread {
             // An edit or a page to show goes ahead of a slow page.
             match next.recv_timeout(SEARCH_WAIT) {
                 Ok(found) => search.report(found),
-                Err(mpsc::RecvTimeoutError::Timeout) => search.ahead.push_front(next),
-                Err(mpsc::RecvTimeoutError::Disconnected) => {}
+                Err(RecvTimeoutError::Timeout) => search.ahead.push_front(next),
+                Err(RecvTimeoutError::Disconnected) => {}
             }
         } else {
             let _ = search.events.unbounded_send(SearchEvent::Finished);

@@ -6,10 +6,7 @@ use crate::pdf::{
     canvas::PageCanvas,
     markup::Tool,
     test_fixtures as fixture,
-    viewer::{
-        SharedDisplay,
-        editing::{self, EditMessage},
-    },
+    viewer::editing::{self, EditMessage},
 };
 use iced::{
     Color, Element, Task, Theme,
@@ -280,12 +277,7 @@ fn highlighter_preview_lifecycle_text_caching_and_error_recovery() {
         let (_d, mut v) = document();
         if recognized {
             let text = v.texts[&0].clone();
-            let read = v.update(PdfMessage::OcrReady {
-                page: 0,
-                read_from: SharedDisplay(v.image_display(0).unwrap()),
-                result: Ok(Arc::new((*text).clone())),
-                manual: true,
-            });
+            let read = v.recognized(0, Arc::new((*text).clone()));
             drain(&mut v, read);
         }
         let words = v.texts[&0].clone();

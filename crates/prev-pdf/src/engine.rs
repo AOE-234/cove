@@ -130,6 +130,11 @@ pub trait Document {
     /// on, with dates as the PDF stores them (`D:YYYYMMDDHHmmSS…`).
     fn metadata(&self) -> Metadata;
     fn outline(&self) -> Result<Vec<OutlineItem>>;
+    /// The same in short steps: `None` after each page read into `read`,
+    /// which starts empty.
+    fn outline_step(&self, _read: &mut Vec<ContentsPage>) -> Result<Option<Vec<OutlineItem>>> {
+        self.outline().map(Some)
+    }
     fn links(&self, index: usize) -> Result<Vec<Link>>;
     /// A parsed page that can be rendered on any thread, any number of times.
     fn display(&self, index: usize) -> Result<Arc<dyn PageDisplay>>;
@@ -539,6 +544,14 @@ pub struct OutlineItem {
     pub title: String,
     pub target: Option<LinkTarget>,
     pub children: Vec<OutlineItem>,
+}
+
+/// What one of the opening pages says of a table of contents.
+#[derive(Default)]
+pub struct ContentsPage {
+    pub(crate) cue: bool,
+    pub(crate) destinations: usize,
+    pub(crate) entries: Vec<OutlineItem>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

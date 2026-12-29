@@ -17,7 +17,19 @@ use std::time::{Duration, Instant};
 /// Recognizes text on `display` and returns a page-space `TextLayout`.
 /// Returns an empty `TextLayout` on blank pages or platforms without Vision.
 pub fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
-    macos::recognize_page(display).map_err(unread)
+    macos::draw(display).and_then(macos::read).map_err(unread)
+}
+
+/// The same for a page read without being asked: `None` if `wanted` was given
+/// up by the time it is this page's turn.
+pub fn recognize_wanted_page(
+    display: &dyn PageDisplay,
+    wanted: &prev_pdf::worker::Ticket,
+) -> Option<Result<TextLayout, String>> {
+    static NEXT: Mutex<()> = Mutex::new(());
+    let drawn = (!wanted.is_cancelled()).then(|| macos::draw(display))?;
+    let _turn = NEXT.lock().unwrap_or_else(|e| e.into_inner());
+    (!wanted.is_cancelled()).then(|| drawn.and_then(macos::read).map_err(unread))
 }
 
 /// Recognize a picture off the UI thread, with coordinates as fractions of its size.
@@ -286,14 +298,18 @@ mod macos {
         !pixels.iter().step_by(31).any(inked) && !pixels.iter().any(inked)
     }
 
-    pub(super) fn recognize_page(display: &dyn PageDisplay) -> Result<TextLayout, String> {
+    /// A page's picture, the page's size, and the picture's size in points.
+    type Drawn = (prev_pdf::engine::Bitmap, prev_pdf::geometry::Size, f32, f32);
+
+    /// Draws the page for [`read`]; `None` for one without a size.
+    pub(super) fn draw(display: &dyn PageDisplay) -> Result<Option<Drawn>, String> {
         let size = display.size();
         if !(size.width.is_finite()
             && size.height.is_finite()
             && size.width > 1.0
             && size.height > 1.0)
         {
-            return Ok(TextLayout::default());
+            return Ok(None);
         }
         let mut scale = TARGET_SCALE;
         let max_side = size.width.max(size.height);
@@ -323,7 +339,14 @@ mod macos {
             .map_err(|err| err.to_string())?;
         let width = bitmap.width as f32 / scale;
         let height = bitmap.height as f32 / scale;
-        recognize(bitmap, size, width, height)
+        Ok(Some((bitmap, size, width, height)))
+    }
+
+    pub(super) fn read(drawn: Option<Drawn>) -> Result<TextLayout, String> {
+        drawn.map_or_else(
+            || Ok(TextLayout::default()),
+            |(bitmap, size, width, height)| recognize(bitmap, size, width, height),
+        )
     }
 
     pub(super) fn recognize(

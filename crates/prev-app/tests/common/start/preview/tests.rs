@@ -122,32 +122,41 @@ fn a_file_put_in_anothers_place_has_another_key() {
 }
 
 #[test]
-fn one_worker_discards_cancelled_or_duplicate_completions_and_uses_current_rows() {
+fn a_few_workers_discard_cancelled_or_duplicate_completions_and_use_current_rows() {
     let mut previews = Previews::default();
-    let a = key("a.pdf", 1, 1);
-    let b = key("b.pdf", 1, 1);
-    let (asked, job) = previews.want([a.clone(), b.clone()]).unwrap();
-    assert_eq!(asked, a);
-    assert!(previews.want([b.clone()]).is_none());
-    assert!(job.load(Ordering::Relaxed));
-    previews.finish(a.clone(), &job, pixels(1, 1));
+    let [a, b, c, d] = ["a.pdf", "b.pdf", "c.pdf", "d.pdf"].map(|name| key(name, 1, 1));
+    // One slow file does not hold up the others, in the order of the rows.
+    let rows = [a.clone(), b.clone(), c.clone(), d.clone()];
+    let first = previews.want(rows.clone());
+    let jobs: Vec<_> = (first.into_iter())
+        .chain(std::iter::from_fn(|| previews.next()))
+        .collect();
+    let asked: Vec<_> = jobs.iter().map(|(key, _)| key.clone()).collect();
+    assert_eq!(asked, rows[..WORKERS]);
+    previews.finish(b.clone(), &jobs[1].1, pixels(1, 1));
+    assert!(previews.get(&b).is_some() && previews.get(&a).is_none());
+    let (asked, fourth) = previews.next().unwrap();
+    assert_eq!(asked, d);
+    // Scrolled past: a cancelled worker keeps its place until it returns.
+    assert!(previews.want([d.clone(), key("e.pdf", 1, 1)]).is_none());
+    assert!(jobs[0].1.load(Ordering::Relaxed) && jobs[2].1.load(Ordering::Relaxed));
+    assert!(!fourth.load(Ordering::Relaxed));
+    previews.finish(a.clone(), &jobs[0].1, pixels(1, 1));
     assert!(previews.get(&a).is_none());
-    let (asked, current) = previews.want([b.clone()]).unwrap();
-    assert_eq!(asked, b);
-    previews.finish(a.clone(), &job, pixels(1, 1));
-    assert!(previews.want([b.clone()]).is_none());
-    previews.finish(b.clone(), &current, pixels(1, 1));
-    assert!(previews.get(&b).is_some());
-    let (_, old) = previews.want([a.clone()]).unwrap();
-    previews.switch_off();
-    assert!(previews.want([a.clone()]).is_none());
-    previews.finish(a.clone(), &old, pixels(1, 1));
-    assert!(previews.is_empty());
-    let (_, current) = previews.want([a.clone()]).unwrap();
-    previews.finish(a.clone(), &old, pixels(1, 1));
+    // A second answer from the same worker frees nothing.
+    previews.finish(a.clone(), &jobs[0].1, pixels(1, 1));
+    assert_eq!(previews.running().len(), WORKERS - 1);
+    let (_, current) = previews.want([a.clone(), d.clone()]).unwrap();
+    previews.finish(a.clone(), &jobs[0].1, pixels(1, 1));
     assert!(previews.get(&a).is_none());
     previews.finish(a.clone(), &current, pixels(1, 1));
     assert!(previews.get(&a).is_some());
+    previews.switch_off();
+    assert!(fourth.load(Ordering::Relaxed));
+    for (key, job) in [(&c, &jobs[2].1), (&d, &fourth)] {
+        previews.finish(key.clone(), job, pixels(1, 1));
+    }
+    assert!(previews.is_empty());
 }
 
 #[test]

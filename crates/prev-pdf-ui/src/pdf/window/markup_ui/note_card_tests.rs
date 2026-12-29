@@ -163,6 +163,20 @@ fn a_size_can_be_typed_with_a_comma() {
     assert_eq!(typed_size("1,2,5"), None);
 }
 
+/// Counts the words laid out, which a gap in a card's place has none of.
+#[derive(Default)]
+struct Built(usize);
+
+impl iced::advanced::widget::Operation for Built {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+
+    fn text(&mut self, _: Option<&iced::widget::Id>, _: iced::Rectangle, _: &str) {
+        self.0 += 1;
+    }
+}
+
 #[test]
 fn note_cards_keep_the_same_pixels_after_scrolling_expanding_and_filtering() {
     use iced::advanced::renderer::{Headless, Style};
@@ -213,6 +227,8 @@ fn note_cards_keep_the_same_pixels_after_scrolling_expanding_and_filtering() {
             },
         );
         ui.operate(&renderer, &mut scroll);
+        let mut built = Built::default();
+        ui.operate(&renderer, &mut built);
         ui.draw(
             &mut renderer,
             &Theme::Light,
@@ -221,7 +237,8 @@ fn note_cards_keep_the_same_pixels_after_scrolling_expanding_and_filtering() {
             },
             iced::mouse::Cursor::Unavailable,
         );
-        renderer.screenshot(iced::Size::new((width * 2.) as u32, 940), 2., Color::WHITE)
+        let size = iced::Size::new((width * 2.) as u32, 940);
+        (renderer.screenshot(size, 2., Color::WHITE), built.0)
     };
     for (step, y, width) in [
         (0, 0., 270.),
@@ -230,6 +247,9 @@ fn note_cards_keep_the_same_pixels_after_scrolling_expanding_and_filtering() {
         (3, 950., 312.),
         (4, 2000., 312.),
         (5, 50000., 312.),
+        (6, 600., 312.),
+        (7, 600., 312.),
+        (8, 600., 312.),
     ] {
         w.results.rail_y = y;
         match step {
@@ -238,13 +258,30 @@ fn note_cards_keep_the_same_pixels_after_scrolling_expanding_and_filtering() {
             }
             3 => w.note_filter = super::super::NoteFilter::NotesAndText,
             4 => w.note_folders[0].collapsed = true,
+            // A note above the view grows, a card is pressed, one opens.
+            6 => {
+                let mut notes = w.notes.clone();
+                notes[0].1[30].contents = "Check the units. ".repeat(20);
+                w.replace_notes(1, notes);
+            }
+            7 => {
+                let pressed = iced::Point::new(100., 300.);
+                let _ = w.update(Message::NoteCardPressed(0, "40".into(), pressed));
+                assert!(w.note_drag.is_some());
+            }
+            8 => {
+                w.expanded_notes.insert((0, "30".into()));
+            }
             _ => {}
         }
-        let actual = draw(&w, width);
+        let (actual, built) = draw(&w, width);
         w.results.note_heights.take();
-        let full = draw(&w, width);
+        let (full, all) = draw(&w, width);
         assert!(full.iter().any(|&c| c < 170));
-        assert!(actual == full && draw(&w, width) == full, "step {step}");
+        assert!(actual == full && draw(&w, width).0 == full, "step {step}");
+        if step >= 6 {
+            assert!(built * 2 < all, "step {step}: {built} of {all} built");
+        }
     }
 }
 

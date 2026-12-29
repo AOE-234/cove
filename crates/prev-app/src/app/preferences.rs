@@ -1,4 +1,5 @@
 use super::{column, *};
+use prev_store::{bookmarks::BookmarkStore, note_folders::NoteFolderStore};
 
 use std::{
     io,
@@ -128,12 +129,42 @@ impl Prev {
             self.storage_errors[storage.index()] = Some(problem);
             return;
         }
+        let folders = self.settings.locations().note_folders;
+        if storage == Storage::Bookmarks
+            && let new = path.with_file_name("note-folders.toml")
+            && let Err(error) = NoteFolderStore::follow(&folders, &new)
+        {
+            self.storage_errors[storage.index()] = Some(prev::fl!(
+                "settings-note-folders-move-failed",
+                path = shown_path(&new),
+                error = error.to_string()
+            ));
+            return;
+        }
+        // Last, so that a move refused above leaves no early copy, which
+        // would count at the next try.
+        if storage == Storage::Bookmarks
+            && let Err(error) = BookmarkStore::follow(&self.settings.locations().bookmarks, &path)
+        {
+            self.storage_errors[storage.index()] = Some(prev::fl!(
+                "settings-bookmarks-move-failed",
+                path = shown_path(&path),
+                error = error.to_string()
+            ));
+            return;
+        }
         match storage {
             Storage::Signatures => self.settings.signatures = path,
             Storage::Versions => self.settings.versions = path,
             Storage::Bookmarks => self.settings.bookmarks = path,
         }
         prev_store::paths::set_locations(self.settings.locations());
+        // Before anything is written there: what is open shows the old place.
+        self.for_each_pdf_mut(|_, pdf| match storage {
+            Storage::Signatures => pdf.forget_signatures(),
+            Storage::Versions => {}
+            Storage::Bookmarks => pdf.reload_lists(),
+        });
         self.save_settings();
         self.storage_errors[storage.index()] = None;
         self.storage_editing = None;

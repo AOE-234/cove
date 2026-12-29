@@ -350,7 +350,7 @@ impl Prev {
     }
 
     /// Starts making the previews of the rows the start windows show, in
-    /// their order, one at a time, each off the update thread; rows no
+    /// their order, a few at a time, each off the update thread; rows no
     /// longer shown are no longer waited for.
     pub(super) fn make_previews(&mut self) -> Task<Message> {
         if !self.previews_on() {
@@ -364,14 +364,14 @@ impl Prev {
             .iter()
             .flat_map(|rows| start::wanted_previews(self.recent(), rows, open))
             .collect();
-        self.previews
-            .want(wanted)
-            .map_or_else(Task::none, |(key, cancel)| {
-                Task::perform(
-                    start::preview::spawn(key.clone(), cancel.clone()),
-                    move |picture| Message::StartPreview(key.clone(), cancel.clone(), picture),
-                )
-            })
+        let first = self.previews.want(wanted);
+        let others = std::iter::from_fn(|| self.previews.next());
+        Task::batch(first.into_iter().chain(others).map(|(key, cancel)| {
+            Task::perform(
+                start::preview::spawn(key.clone(), cancel.clone()),
+                move |picture| Message::StartPreview(key.clone(), cancel.clone(), picture),
+            )
+        }))
     }
 
     /// Gives the start windows the smallest size for the current count of

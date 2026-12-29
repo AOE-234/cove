@@ -8,15 +8,16 @@ use std::fs;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, TryRecvError};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::Duration;
 
 use futures_channel::{mpsc as stream, oneshot};
 
 use crate::annotation::{Annotation, Field, Removed, StampContent};
 use crate::engine::{
-    Bitmap, CropBox, Document, Engine, Error, ExportOptions, Lifted, Link, Metadata, OutlineItem,
-    PageDisplay, RemovedPage, Result, WriteStop,
+    Bitmap, ContentsPage, CropBox, Document, Engine, Error, ExportOptions, Lifted, Link, Metadata,
+    OutlineItem, PageDisplay, RemovedPage, Result, WriteStop,
 };
 use crate::geometry::{PixelRect, Rect, Size};
 use crate::sharpen::Enhancements;
@@ -38,7 +39,11 @@ pub const WORKER_STACK: usize = 16 << 20;
 /// Pages Find has open at once, waiting for or being read by a worker.
 const SEARCH_AHEAD: usize = 16;
 /// The longest a search holds up the other requests while it waits for a page.
-const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_millis(4);
+const SEARCH_WAIT: Duration = Duration::from_millis(4);
+
+/// A window asks for the contents a frame before its first page. The longest
+/// the contents wait for that page.
+const FIRST_PAGE_WAIT: Duration = Duration::from_millis(50);
 
 /// Marks work as no longer wanted. Cancelled jobs are skipped and their
 /// futures resolve to `Err(Canceled)`.
@@ -240,6 +245,7 @@ pub struct DocumentHandle {
     requests: mpsc::Sender<Request>,
     figures: figures::Shared,
     stamp: Arc<Mutex<Option<FileStamp>>>,
+    in_front: Arc<Mutex<Vec<usize>>>,
 }
 
 impl std::fmt::Debug for DocumentHandle {
@@ -265,6 +271,8 @@ impl DocumentHandle {
         let shared_stamp = Arc::new(Mutex::new(None));
         let worker_stamp = Arc::clone(&shared_stamp);
         let figures = figures::Shared::default();
+        let in_front: Arc<Mutex<Vec<usize>>> = Arc::default();
+        let read_first = Arc::clone(&in_front);
         let shared = figures.clone();
         // A crash note names the thread, so its name says nothing of the file.
         std::thread::Builder::new()
@@ -280,6 +288,7 @@ impl DocumentHandle {
                 };
                 let mut thread = DocumentThread::new(document, engine, path, stamp, worker_stamp);
                 thread.figures.shared = shared;
+                thread.in_front = read_first;
                 let _ = opened_sender.send(if thread.document.needs_password() {
                     Ok(Opened::NeedsPassword)
                 } else {
@@ -293,6 +302,7 @@ impl DocumentHandle {
                 requests,
                 stamp: shared_stamp,
                 figures,
+                in_front,
             },
             opened,
         )
@@ -319,6 +329,12 @@ impl DocumentHandle {
         password: String,
     ) -> oneshot::Receiver<Result<Option<DocumentInfo>>> {
         self.request(|sender| Request::Authenticate(password, sender))
+    }
+
+    /// The pages to read before any others asked for, the first one first.
+    /// The others keep their place behind them; none is left out.
+    pub fn read_first(&self, pages: Vec<usize>) {
+        *self.in_front.lock().unwrap_or_else(|e| e.into_inner()) = pages;
     }
 
     pub fn display(&self, page: usize) -> oneshot::Receiver<Result<Arc<dyn PageDisplay>>> {
@@ -527,6 +543,12 @@ fn search_pool() -> &'static RenderPool {
     POOL.get_or_init(|| RenderPool::new(RenderPool::default_threads()))
 }
 
+/// The table of contents being looked for, and who asked.
+struct ContentsSearch {
+    read: Vec<ContentsPage>,
+    asked: Vec<oneshot::Sender<Result<Vec<OutlineItem>>>>,
+}
+
 struct DocumentThread {
     document: Box<dyn Document>,
     figures: figures::Figures,
@@ -539,9 +561,13 @@ struct DocumentThread {
     displays: HashMap<usize, Arc<dyn PageDisplay>>,
     recent: VecDeque<usize>,
     searches: VecDeque<ActiveSearch>,
+    contents: Option<ContentsSearch>,
+    /// Find has just had its step, so the contents may have one.
+    contents_turn: bool,
     words: ReadWords,
-    /// Taken from the queue while looking for more edits, and served next.
-    next: Option<Request>,
+    /// Taken from the queue and not yet served, in order.
+    waiting: VecDeque<Request>,
+    in_front: Arc<Mutex<Vec<usize>>>,
     /// Counts the changes made to the document, in the order it made them.
     revision: u64,
     /// Set for good once the document must not write its file again.

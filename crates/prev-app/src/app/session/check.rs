@@ -4,7 +4,7 @@
 use super::*;
 use iced::futures::{
     StreamExt,
-    channel::mpsc,
+    channel::{mpsc, oneshot},
     future::{Either, select},
 };
 use std::sync::{Arc, Mutex};
@@ -24,11 +24,18 @@ fn probe(file: &Reference) -> Option<FileKind> {
     Some(kind)
 }
 
-pub(super) async fn files(files: Vec<Reference>, launch: bool) -> Vec<Option<FileKind>> {
+pub(super) async fn files(
+    files: Vec<Reference>,
+    launch: Option<oneshot::Receiver<()>>,
+) -> Vec<Option<FileKind>> {
     // Finder supplies launch files asynchronously on macOS. Give those
-    // messages priority over showing any previously open file.
-    if launch {
-        futures_timer::Delay::new(Duration::from_millis(120)).await;
+    // messages priority over showing any previously open file, until macOS
+    // says that it started Cove without files.
+    if let Some(alone) = launch {
+        let mut longest = futures_timer::Delay::new(Duration::from_millis(120));
+        if let Either::Left((Err(_), _)) = select(alone, &mut longest).await {
+            longest.await;
+        }
     }
     collect(files, probe, WAIT).await
 }

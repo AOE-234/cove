@@ -185,6 +185,19 @@ fn main() {
         }
         Some("scroll") => scroll::run(&dir(), args.get(2).map(String::as_str)),
         Some("viewer") => viewer_bench::run(&dir(), rounds(2, 5)),
+        // What a hand waits for (29 Dec 2026), one command for each wait.
+        Some("felt-first-page") => viewer_bench::first_page(&dir(), rounds(2, 12)),
+        Some("felt-passed") => viewer_bench::passed(&dir(), rounds(2, 5)),
+        Some("felt-first-letter") => media_bench::first_letter(&dir()),
+        Some("felt-second-press") => folder_bench::second_press(&dir(), rounds(2, 10)),
+        Some("felt-next-file") => folder_bench::next_file(&dir(), rounds(2, 8)),
+        Some("felt-passed-photos") => folder_bench::passed_photos(&dir(), rounds(2, 8)),
+        Some("felt-steady-photos") => folder_bench::steady_photos(&dir(), rounds(2, 8)),
+        Some("felt-save-wait") => save_wait::run_all(&dir(), rounds(2, 12)),
+        Some("felt-start") => folder_bench::start(&dir(), rounds(2, 8)),
+        Some("felt-return") => media_bench::return_key(&dir()),
+        Some("felt-find-beside") => media_bench::find_beside(&dir()),
+        Some("felt-notes") => markup_bench::notes(&dir(), rounds(2, 10)),
         Some("heic") => heic(&dir(), rounds(2, 5)),
         Some("fonts") => fonts(),
         Some("markdown") => markdown_bench(rounds(2, 5)),
@@ -568,4 +581,5 @@ fn fonts() {
 }
 
 mod save;
+mod save_wait;
 use save::save;

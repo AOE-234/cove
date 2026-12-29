@@ -233,9 +233,7 @@ fn a_locked_version_hides_every_view_of_the_unlocked_one() {
 fn a_shorter_file_drops_the_bookmarks_it_has_no_pages_for() {
     let (dir, path, mut a) = open(&WIDTHS);
     for page in [1, 4] {
-        let title = String::new();
-        let rows = &mut a.bookmarks.borrow_mut().rows;
-        rows.push(Bookmark { page, title });
+        let _ = a.toggle_bookmark(page);
     }
     let (_other, short, _) = open(&WIDTHS[..2]);
     let next = dir.path().join("next.pdf");
@@ -260,7 +258,6 @@ fn moving_pages_never_drops_bookmarks_that_could_not_be_read_at_opening() {
         let (_dir, _path, mut a) = open(&WIDTHS);
         let _ = a.toggle_bookmark(3);
         *a.bookmarks.borrow_mut() = Default::default();
-        a.bookmarks.borrow_mut().unread = true;
         mode(if readable_again { 0o644 } else { 0 });
         let moved = a.viewer_mut().unwrap().move_pages(&[3], 0);
         let moved = a.viewer_task(moved);

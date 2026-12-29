@@ -822,14 +822,14 @@ impl ImageWindow {
             let mut transforms = rotations();
             transforms.push(action(
                 bar::sharpen::ICON,
-                bar::sharpen::NAME.into(),
+                crate::fl!("context-sharpen"),
                 Action::Sharpen,
                 editable.then_some(Message::OpenSharpen),
             ));
             if self.is_sharpened() {
                 transforms.push(doc::menu_row(
                     Icon::History,
-                    bar::sharpen::RESTORE,
+                    crate::fl!("context-sharpen-restore"),
                     "",
                     editable.then_some(Message::Edit(Edit::Sharpen(None))),
                 ));
@@ -869,7 +869,8 @@ pub struct ShareOrigin {
     item: usize,
     load: u64,
     pixels: u64,
-    markup: u64,
+    /// Which markup, and how many of its edits were sent by then.
+    markup: (u64, u64),
     metadata: u64,
 }
 
@@ -889,7 +890,9 @@ impl ImageWindow {
                     .as_ref()
                     .map_or(s.shown_generation, |e| e.generation)
             }),
-            markup: self.markup().map_or(0, |markup| markup.window.edits()),
+            markup: self
+                .markup()
+                .map_or((0, 0), |markup| (markup.id, markup.edits_sent())),
             metadata: self.items[self.current].metadata_revision,
         }
     }
@@ -899,9 +902,19 @@ impl ImageWindow {
             && !self
                 .markup()
                 .is_some_and(|markup| markup.window.is_typing())
+            && !self.arrives_at(origin.item)
             && !self.has_unsaved_metadata()
             && self.metadata_running == 0
             && !self.share_status().stale
+    }
+
+    /// Whether the photo a copy was made of still shows and only changed
+    /// since: the copy is then made anew, with what was marked meanwhile.
+    pub fn share_lacks_changes(&self, origin: ShareOrigin) -> bool {
+        let now = self.share_origin();
+        (now.item, now.load) == (origin.item, origin.load)
+            && now.metadata == origin.metadata
+            && !self.has_unsaved_metadata()
     }
 
     /// File > Share uses the original when possible. When a marked-up or
@@ -927,15 +940,16 @@ impl ImageWindow {
         let Some(frame) = self.printed_frame() else {
             return Some(Task::none());
         };
-        let mut origin = self.share_origin();
-        let commit = self.items[self.current]
+        let index = self.current;
+        let commit = self.items[index]
             .markup
             .as_mut()
             .map_or_else(Task::none, |markup| {
-                let (task, typing) = markup.window.commit_markup_typing();
-                origin.markup += typing;
-                task.map(super::markup::wrap(origin.item))
+                let (task, _) = markup.window.commit_markup_typing();
+                task.map(super::markup::wrap(index))
             });
+        // The document's thread draws the marks after every edit sent by now.
+        let origin = self.share_origin();
         let revision = self.shown().and_then(|s| s.image.revision.clone());
         let painted = self.marked_frame(origin.item, frame, crate::fl!("export-stopped"));
         let original = self.current_path().to_path_buf();

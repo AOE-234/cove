@@ -73,6 +73,7 @@ impl Prev {
         if window.closing_native || self.quitting || self.system_terminating {
             return Task::none();
         }
+        self.close_next.clear();
         let scope = Scope::Window(id);
         if let Some(doc) = confirmed {
             window.confirmed_photo_closes.push(doc);
@@ -116,6 +117,36 @@ impl Prev {
             window.confirmed_photo_closes.retain(|kept| *kept != doc);
         }
         Some(self.focus_doc(doc))
+    }
+
+    /// Closes tabs `docs`. Those that would ask first wait in line, so that
+    /// one question shows at a time.
+    pub(super) fn close_tabs(&mut self, docs: Vec<DocId>) -> Task<Message> {
+        let (ask, rest): (Vec<_>, Vec<_>) = docs.into_iter().partition(|doc| self.would_ask(*doc));
+        // One that asks already is shown again in its turn.
+        self.close_prompts.retain(|doc, _| !ask.contains(doc));
+        self.close_next = ask;
+        Task::batch(rest.into_iter().map(|doc| self.begin_tab_close(doc, false)))
+    }
+
+    fn would_ask(&self, doc: DocId) -> bool {
+        let Some(Content::Document(document)) = self.tab(doc).map(|tab| &tab.content) else {
+            return false;
+        };
+        (document.images.as_ref()).is_some_and(|images| images.marks_at_risk())
+            || (document.markdown.as_ref()).is_some_and(|md| md.has_unsaved_edits())
+    }
+
+    /// Goes on with the next tab in line once no tab asks.
+    fn close_next_tab(&mut self) -> Task<Message> {
+        let mut tasks = Vec::new();
+        while !self.close_next.is_empty()
+            && !(self.close_prompts.values()).any(|scope| *scope == Scope::Tab)
+        {
+            let doc = self.close_next.remove(0);
+            tasks.push(self.begin_tab_close(doc, false));
+        }
+        Task::batch(tasks)
     }
 
     pub(super) fn begin_tab_close(&mut self, doc: DocId, confirmed: bool) -> Task<Message> {
@@ -192,7 +223,8 @@ impl Prev {
                 }
             }
             Some(Scope::Quit) => self.cancel_quit(),
-            _ => {}
+            Some(Scope::Tab) => self.close_next.clear(),
+            None => {}
         }
     }
 
@@ -226,13 +258,14 @@ impl Prev {
         if confirm_system_quit {
             self.system_quit_check_queued = false;
         }
+        let next = self.close_next_tab();
         if self.closing.is_empty() && !self.quit_in_progress() {
-            return Task::none();
+            return next;
         }
         // Only leaving Cove waits for its lists to reach the disk
         // (`finish_quit` and `exit_if_done`), not each tab closed.
         self.submit_places();
-        let mut tasks = Vec::new();
+        let mut tasks = vec![next];
         let mut ready_windows = std::collections::BTreeSet::new();
         let mut ready_tabs = Vec::new();
         let docs: Vec<_> = self.closing.keys().copied().collect();
@@ -585,6 +618,7 @@ impl Prev {
     }
 
     pub fn begin_quit(&mut self) -> Task<Message> {
+        self.close_next.clear();
         let mut docs = self.all_docs();
         // Preserve the prompts on every photo window with unexported edits.
         let mut first = None;

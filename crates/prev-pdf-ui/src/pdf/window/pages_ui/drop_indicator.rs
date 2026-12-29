@@ -193,7 +193,7 @@ impl PdfWindow {
             self.show_half_redacted();
             return Task::none();
         }
-        if !self.drag_holds(&drag) {
+        if !self.drag_holds(&drag) || self.others_typing() {
             return Task::none();
         }
         let commit = self.commit_typing();

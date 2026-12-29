@@ -32,9 +32,16 @@ pub(super) enum Late {
 
 impl PdfWindow {
     fn leaving_waits(&self, way: &Leaving) -> bool {
-        // An export names pages by number, and the document may already hold a
-        // page change this window has not heard of. The others take it all.
-        self.arriving() || (matches!(way, Leaving::Export(..)) && self.page_commands_wait())
+        self.arriving() || self.pages_hold(way)
+    }
+
+    /// An export names pages by number, and the document may already hold a
+    /// page change this window has not heard of. The others take it all, but
+    /// for an Undo or Redo that waits for the pages.
+    fn pages_hold(&self, way: &Leaving) -> bool {
+        self.page_commands_wait()
+            && (matches!(way, Leaving::Export(..))
+                || (self.viewer()).is_some_and(|viewer| viewer.edit.pressed_early.is_some()))
     }
 
     pub(super) fn leave(&mut self, way: Leaving) -> Task<Message> {
@@ -50,7 +57,33 @@ impl PdfWindow {
         Task::batch([commit, late])
     }
 
+    /// Words being typed in another tab of this file are not in the document
+    /// yet, and only that tab can put them in. Says so, as Share does.
+    pub(super) fn others_typing(&mut self) -> bool {
+        let typing = self.sibling_holds_edits();
+        if typing {
+            self.notice = Some(crate::fl!("pdf-editing-elsewhere"));
+        }
+        typing
+    }
+
     fn leave_now(&mut self, way: Leaving) -> Task<Message> {
+        if self.sibling_holds_edits() {
+            match way {
+                Leaving::Print => _ = self.others_typing(),
+                // The choices made stay up, to try again.
+                Leaving::Export(mut export, _) => {
+                    export.error = Some(crate::fl!("pdf-editing-elsewhere"));
+                    self.export_dialog = Some(*export);
+                }
+                // Whoever asked is told, there.
+                Leaving::Copy(_, send) => {
+                    let refused = std::future::ready(Err(crate::fl!("pdf-editing-elsewhere")));
+                    let _ = send.send(Box::pin(refused));
+                }
+            }
+            return Task::none();
+        }
         match way {
             Leaving::Print => self.print_copy(),
             Leaving::Export(export, target) => self.run_export_with(*export, target),
@@ -91,10 +124,9 @@ impl PdfWindow {
 
     /// What need not wait goes on now.
     fn go_on(&mut self) -> Task<Message> {
-        let pages_wait = self.page_commands_wait();
         let (still, now): (Vec<_>, Vec<_>) = std::mem::take(&mut self.leaving)
             .into_iter()
-            .partition(|way| pages_wait && matches!(way, Leaving::Export(..)));
+            .partition(|way| self.pages_hold(way));
         self.leaving = still;
         if now.is_empty() {
             return Task::none();

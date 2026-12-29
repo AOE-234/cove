@@ -12,7 +12,7 @@ pub(super) struct NoteDrag {
     id: String,
     start: iced::Point,
     position: iced::Point,
-    moving: bool,
+    pub(super) moving: bool,
     over: Option<Option<u64>>,
 }
 

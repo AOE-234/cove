@@ -432,3 +432,134 @@ fn a_deleted_caption_does_not_come_back_from_the_camera() {
         assert_eq!(remove_location(emptied.clone()).unwrap(), emptied);
     }
 }
+
+/// IPTC fields in Photoshop's resources, beside a print size.
+fn resources() -> Vec<u8> {
+    let field = |number: u8, text: &str| {
+        [&[0x1c, 2, number, 0, text.len() as u8], text.as_bytes()].concat()
+    };
+    let captions = [
+        field(90, "Paris"),
+        field(120, "At dusk"),
+        field(101, "Peru"),
+    ]
+    .concat();
+    let one = |number: u16, contents: &[u8]| {
+        let mut out = [b"8BIM", &number.to_be_bytes()[..], &[0, 0]].concat();
+        out.extend((contents.len() as u32).to_be_bytes());
+        out.extend(contents);
+        out.resize(out.len().next_multiple_of(2), 0);
+        out
+    };
+    [
+        one(0x03ed, &[0, 72, 0, 0, 0, 1, 0, 1]),
+        one(0x0404, &captions),
+    ]
+    .concat()
+}
+
+fn holds(file: &[u8], text: &[u8]) -> bool {
+    file.windows(text.len()).any(|part| part == text)
+}
+
+#[test]
+fn photo_details_are_cleared_wherever_a_file_keeps_them() {
+    use img_parts::jpeg::{JpegSegment, markers::APP13};
+    use img_parts::png::PngChunk;
+    let packet = format!(
+        "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"{RDF}\"><rdf:Description \
+         xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\" photoshop:City=\"Paris\" \
+         photoshop:Headline=\"Beach\" xmlns:e=\"http://iptc.org/std/Iptc4xmpExt/2008-02-29/\">\
+         <e:LocationShown><rdf:Bag><rdf:li e:CountryName=\"Peru\"/></rdf:Bag></e:LocationShown>\
+         </rdf:Description></rdf:RDF></x:xmpmeta>"
+    );
+    let Some(DynImage::Jpeg(mut worded)) =
+        crate::xmp::open(crate::xmp::embed(jpeg(), packet.as_bytes()))
+    else {
+        panic!("not a JPEG")
+    };
+    let both = [&b"Photoshop 3.0\0"[..], &resources()].concat();
+    // Longer than one segment, as some programs write it.
+    let (first, second) = both.split_at(50);
+    let second = [&b"Photoshop 3.0\0"[..], second].concat();
+    for (at, part) in [first.to_vec(), second].into_iter().enumerate() {
+        let part = JpegSegment::new_with_contents(APP13, part.into());
+        worded.segments_mut().insert(at, part);
+    }
+    let worded = worded.encoder().bytes().to_vec();
+    let paired = [jpeg(), with_gps(jpeg())].concat();
+    // The details stand in the second directory, which the first names.
+    let mut nested = fixture::exif(1);
+    let first = nested.len() as u32;
+    nested[4..8].copy_from_slice(&first.to_le_bytes());
+    nested.extend([1, 0, 0x4a, 1, 4, 0, 1, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0]);
+    let hex = |name: &str, data: &[u8]| {
+        let digits: String = data.iter().map(|byte| format!("{byte:02x}")).collect();
+        format!("\n{name}\n{:8}\n{digits}\n", data.len()).into_bytes()
+    };
+    let old_png = |kind, name: &str, data: &[u8]| {
+        let Some(DynImage::Png(mut png)) = crate::xmp::open(png()) else {
+            panic!("not a PNG")
+        };
+        let keyword = format!("Raw profile type {name}");
+        let text = crate::xmp::png_text_contents(kind, &keyword, &hex(name, data));
+        let title = PngChunk::new(*b"tEXt", Bytes::from_static(b"Title\0a scan"));
+        png.chunks_mut().insert(1, PngChunk::new(kind, text.into()));
+        png.chunks_mut().insert(1, title);
+        png.encoder().bytes().to_vec()
+    };
+    let block = [&b"Exif\0\0"[..], &fixture::exif(1)].concat();
+    for (name, file) in [
+        ("words", worded),
+        ("pair", paired),
+        ("nested", nested),
+        ("text", old_png(*b"tEXt", "exif", &block)),
+        ("packed", old_png(*b"zTXt", "iptc", &resources())),
+    ] {
+        assert_eq!(read(&file).unsure, Some(Unsure::Place), "{name}");
+        let cleaned = remove_location(file.clone()).expect(name);
+        let details = read(&cleaned);
+        assert_eq!((details.location, details.unsure), (None, None), "{name}");
+        assert_eq!(remove_location(cleaned.clone()).unwrap(), cleaned, "{name}");
+        let latitude: Vec<u8> = fixture::LATITUDE
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        for gone in [
+            &b"Paris"[..],
+            b"Peru",
+            b"GPS",
+            &latitude,
+            &hex("", &latitude)[11..],
+        ] {
+            assert!(!holds(&cleaned, gone), "{name}");
+        }
+        for kept in [&b"At dusk"[..], b"Beach", b"prevcam", b"Title\0a scan"] {
+            assert_eq!(holds(&cleaned, kept), holds(&file, kept), "{name}");
+        }
+        if name != "packed" {
+            assert_eq!(cleaned.len(), file.len(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn photo_details_that_cannot_be_cleared_are_not_called_clear() {
+    use img_parts::jpeg::{JpegSegment, markers::APP13};
+    let Some(DynImage::Jpeg(mut damaged)) = crate::xmp::open(jpeg()) else {
+        panic!("not a JPEG")
+    };
+    let mut cut = [&b"Photoshop 3.0\0"[..], &resources()].concat();
+    cut.truncate(cut.len() - 4);
+    damaged
+        .segments_mut()
+        .insert(0, JpegSegment::new_with_contents(APP13, cut.into()));
+    let film = [
+        &jpeg()[..],
+        b"\0\0\0\x1e\xa9xyz\0\x12\x15\xc7+48.8584+002.2945/",
+    ]
+    .concat();
+    for file in [damaged.encoder().bytes().to_vec(), film] {
+        assert!(remove_location(file).is_err());
+    }
+}

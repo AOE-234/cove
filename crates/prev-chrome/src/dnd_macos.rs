@@ -33,7 +33,8 @@ use objc2_app_kit::{
     NSPasteboardItem, NSView, NSWindow,
 };
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSData, NSDictionary, NSPoint, NSRect, NSSize, NSString, NSURL,
+    NSArray, NSAttributedString, NSData, NSDataBase64EncodingOptions, NSDictionary, NSPoint,
+    NSRect, NSSize, NSString, NSURL,
 };
 use winit::platform::drag_drop::{self, Phase};
 

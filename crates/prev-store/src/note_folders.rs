@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::paths;
+use crate::{list, paths};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoteFolder {
@@ -22,23 +22,81 @@ struct DocumentFolders {
     folders: Vec<NoteFolder>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NoteFolderStore {
-    #[serde(default, rename = "document")]
     documents: Vec<DocumentFolders>,
+    rest: list::Rest,
 }
+
+const KEY: &str = "document";
+/// Written once the folders of an earlier place are in the file. Taking them
+/// again would bring back what was taken away since.
+const GATHERED: &str = "gathered";
 
 pub fn default_path() -> Option<PathBuf> {
     paths::locations().map(|locations| locations.note_folders)
 }
 
+fn joined(mut folders: Vec<NoteFolder>, there: Vec<NoteFolder>) -> Vec<NoteFolder> {
+    for mut folder in there {
+        let placed = |note: &String| folders.iter().any(|f| f.notes.contains(note));
+        folder.notes.retain(|note| !placed(note));
+        if folder.notes.is_empty() {
+            continue;
+        }
+        if let Some(same) = folders.iter_mut().find(|f| f.name == folder.name) {
+            same.notes.append(&mut folder.notes);
+        } else {
+            folder.id = folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+            folders.push(folder);
+        }
+    }
+    folders
+}
+
 impl NoteFolderStore {
     pub fn load_from(path: &Path) -> io::Result<Self> {
-        crate::read_toml(path)
+        let (documents, rest) = list::read_nested::<_, NoteFolder>(path, KEY, "folder")?;
+        Ok(Self { documents, rest })
+    }
+
+    /// The bookmarks file moves to another place, and the folders beside it
+    /// follow. What is in use now counts, and folders that stood only at `to`
+    /// keep the notes that are in none of these; `from` stays as it is.
+    pub fn follow(from: &Path, to: &Path) -> io::Result<()> {
+        Self::gather(from, to, true)
+    }
+
+    /// The same for a file moved before the folders followed it: once, and
+    /// only for documents without folders at the new place.
+    pub fn catch_up(from: &Path, to: &Path) -> io::Result<()> {
+        Self::gather(from, to, false)
+    }
+
+    fn gather(from: &Path, to: &Path, in_use: bool) -> io::Result<()> {
+        if from == to || !from.is_file() || !to.parent().is_some_and(Path::is_dir) {
+            return Ok(());
+        }
+        let _lock = crate::catalog_lock(to)?;
+        let mut store = Self::load_from(to)?;
+        if !in_use && store.rest.keys.contains_key(GATHERED) {
+            return Ok(());
+        }
+        for entry in Self::load_from(from)?.documents {
+            if in_use {
+                let there = store.get(&entry.path).to_vec();
+                store.replace(&entry.path, joined(entry.folders, there));
+            } else if store.get(&entry.path).is_empty() {
+                store.replace(&entry.path, entry.folders);
+            }
+        }
+        store.rest.keys.insert(GATHERED.into(), true.into());
+        crate::atomic::rights::narrow_to(from, to)?;
+        store.save_to(to)
     }
 
     pub fn save_to(&self, path: &Path) -> io::Result<()> {
-        crate::write_toml(path, self)
+        list::write(path, KEY, &self.documents, &self.rest)
     }
 
     pub fn get(&self, document: &Path) -> &[NoteFolder] {

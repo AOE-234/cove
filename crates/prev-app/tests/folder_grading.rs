@@ -112,6 +112,56 @@ fn folder_step_flushes_a_live_grade_then_markdown_without_touching_the_neighbor(
 }
 
 #[test]
+fn a_press_during_a_folder_step_counts_and_still_waits_for_the_grade() {
+    let _guard = options();
+    // Next twice, Next and back, and Next three times and back.
+    for (presses, end) in [
+        (&[true, true][..], 2),
+        (&[true, false], 0),
+        (&[true, true, true, false], 2),
+    ] {
+        let (dir, path) = form_in_folder();
+        let notes = ["work1.md", "work2.md", "work3.md"].map(|name| dir.path().join(name));
+        for note in &notes {
+            fs::write(note, "# Work").unwrap();
+        }
+        let [one, two, three] = notes;
+        let files = [path.clone(), one, two, three];
+        let (mut d, w) = Driver::new().with_file(&path);
+        wait_at(&mut d, w, &path);
+        assert_eq!(folder(&d, w).files[..], files);
+        click_field(&mut d, w, "name");
+        let release = d.block_pdf_worker(w, LIMIT);
+        d.send_edit(d.prev.doc(w), EditMessage::FieldInput("Grade 94".into()));
+        let mut at = 0;
+        for &forward in presses {
+            choose(&mut d, w, Action::Step(forward));
+            // waits: the press is taken while the PDF is still held.
+            d.run_until(Duration::from_millis(20), |_| false);
+            // The arrows and the menu go by the last press too.
+            at = if forward { at + 1 } else { at - 1 };
+            let bar = folder(&d, w);
+            assert_eq!(bar.neighbor(true), files.get(at + 1));
+            assert_eq!(bar.neighbor(false), files[..at].last());
+            assert_eq!(d.pdf(w).unwrap().path(), path);
+        }
+        assert_eq!(field_on_disk(&path, "name").value, "");
+        release();
+        if end == 0 {
+            // waits: proves that no step comes after all.
+            d.run_until(Duration::from_millis(300), |_| false);
+        }
+        wait_at(&mut d, w, &files[end]);
+        if end > 0 {
+            assert_eq!(field_on_disk(&path, "name").value, "Grade 94");
+        }
+        for note in &files[1..] {
+            assert_eq!(fs::read(note).unwrap(), b"# Work");
+        }
+    }
+}
+
+#[test]
 fn a_folder_step_remembers_the_page_just_left() {
     let _guard = options();
     let dir = tempfile::tempdir().unwrap();
@@ -1792,4 +1842,60 @@ fn a_checkmark_stays_with_its_file_when_cove_renames_it() {
     checked.sort();
     assert_eq!(checked, [renamed, reviewed]);
     d.prev.drain_preferences();
+}
+
+#[test]
+fn the_next_photo_is_read_ahead_and_only_used_while_it_is_unchanged() {
+    use prev_test_kit::ImageFixture;
+    let _guard = options();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let paths = ["1.pdf", "2.pdf", "3.png", "4.pdf", "5.png", "6.pdf"].map(|n| root.join(n));
+    for p in [&paths[0], &paths[1], &paths[3], &paths[5]] {
+        fs::write(p, form_pdf()).unwrap();
+    }
+    for p in [&paths[2], &paths[4]] {
+        ImageFixture::rgba(p, 120, 80, [189, 90, 53, 255]);
+    }
+    let photo = fs::read(&paths[2]).unwrap();
+    let (mut d, w) = Driver::new().with_file(&paths[0]);
+    d.prev.without_a_screen();
+    wait_at(&mut d, w, &paths[0]);
+    // waits: proves that nothing is read ahead.
+    d.run_until(std::time::Duration::from_millis(400), |_| false);
+    assert_eq!(d.prev.read_ahead(), (None, 0), "no step yet, no direction");
+
+    let step = |d: &mut Driver, forward: bool, to: &Path| {
+        choose(d, w, Action::Step(forward));
+        wait_at(d, w, to);
+    };
+    let ready = |d: &mut Driver, path: &Path| {
+        assert!(
+            d.run_until(LIMIT, |d| d.prev.read_ahead().0 == Some(path)),
+            "{} is not read ahead",
+            path.display()
+        );
+    };
+    step(&mut d, true, &paths[1]);
+    ready(&mut d, &paths[2]);
+    // Only read: no tab, not among the recent files, the same on disk.
+    assert_eq!(d.prev.windows[&w].tabs.len(), 1);
+    assert!(!d.prev.recent_files.iter().any(|r| r.path == paths[2]));
+    assert_eq!(fs::read(&paths[2]).unwrap(), photo);
+    step(&mut d, true, &paths[2]);
+    assert_eq!(d.prev.read_ahead().1, 1);
+    assert!(d.run_until(LIMIT, |d| d.images(w).unwrap().is_current_ready()));
+
+    // The next photo changes after it was read: the step shows the new one.
+    step(&mut d, true, &paths[3]);
+    ready(&mut d, &paths[4]);
+    ImageFixture::rgba(&paths[4], 60, 90, [20, 90, 153, 255]);
+    step(&mut d, true, &paths[4]);
+    assert_eq!(d.prev.read_ahead().1, 1, "the changed file was read again");
+    assert!(d.run_until(LIMIT, |d| d.images(w).unwrap().is_current_ready()));
+    assert_eq!(d.images(w).unwrap().edited_size(), Some((60, 90)));
+
+    // Back: the direction turns with the step.
+    step(&mut d, false, &paths[3]);
+    ready(&mut d, &paths[2]);
 }

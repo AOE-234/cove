@@ -130,6 +130,23 @@ impl PdfViewer {
             keep
         });
 
+        let mut first = visible.clone();
+        if let (Some(low), Some(high)) = (visible.iter().min(), visible.iter().max()) {
+            first.push(high + 1);
+            first.extend(low.checked_sub(1));
+        }
+        first.extend(&self.thumbnail_pages);
+        self.handle.read_first(first);
+
+        for (page, reading) in &self.ocr_in_flight {
+            if !reading.asked
+                && !self.is_near_visible(*page)
+                && !waiting.iter().any(|(text, _)| text.pages().contains(page))
+            {
+                reading.wanted.cancel();
+            }
+        }
+
         for &page in &wanted_pages {
             if self.displays.contains_key(&page) {
                 self.touch_display(page);

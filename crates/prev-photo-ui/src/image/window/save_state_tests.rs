@@ -630,6 +630,46 @@ fn a_photo_waits_for_a_drop_still_being_read() {
 }
 
 #[test]
+fn a_photo_is_not_dragged_out_without_what_is_on_its_way_to_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let win = unmarked(&dir);
+    assert_eq!(win.file_gap(), None);
+    let place = win.drop_photo();
+    assert_eq!(win.file_gap(), Some(Gap::Loading));
+    drop(place);
+    assert_eq!(win.file_gap(), None);
+}
+
+#[test]
+fn a_photo_in_markup_follows_the_setting_for_reading_scans() {
+    use iced::futures::{StreamExt, executor::block_on};
+    fn viewer(win: &ImageWindow) -> Option<&crate::pdf::viewer::PdfViewer> {
+        win.items[0].markup.as_ref()?.window.viewer()
+    }
+    let dir = tempfile::tempdir().unwrap();
+    for on in [true, false] {
+        let mut win = unmarked(&dir);
+        let _ = win.set_live_text_enabled(on);
+        let mut tasks = vec![win.update(Message::ToggleMarkup)];
+        // Only until it is open: no test starts Apple's reader.
+        while viewer(&win).is_none() {
+            let task = tasks.pop().expect("Markup opens");
+            let Some(mut stream) = iced_runtime::task::into_stream(task) else {
+                continue;
+            };
+            while viewer(&win).is_none()
+                && let Some(action) = block_on(stream.next())
+            {
+                if let iced_runtime::Action::Output(message) = action {
+                    tasks.push(win.update(message));
+                }
+            }
+        }
+        assert_eq!(viewer(&win).unwrap().live_text_enabled, on);
+    }
+}
+
+#[test]
 fn a_photo_with_something_on_its_way_to_it_is_not_moved_to_the_trash() {
     let dir = tempfile::tempdir().unwrap();
     let mut win = unmarked(&dir);
@@ -797,6 +837,25 @@ fn a_photo_edited_in_another_tab_is_not_moved_to_the_trash() {
     run(&mut peer, read);
     assert!(!peer.explain_trash_refusal());
     assert!(peer.item_matches_clean_disk_file(0));
+}
+
+#[test]
+fn a_neighbor_saved_in_another_tab_does_not_count_as_opened() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["1.png", "2.png"].map(|name| write_png(&dir, name, 8, 5, [9; 4]));
+    let [seen, neighbor] = &paths;
+    let mut owner = open_loaded(vec![(neighbor.clone(), PNG)]);
+    let mut peer = open_loaded(paths.clone().map(|path| (path, PNG)).to_vec());
+    peer.items[1].visited = false;
+    assert!(peer.share_edits_with(&mut owner, neighbor));
+    let turned = owner.update(Message::Edit(Edit::RotateRight));
+    run(&mut owner, turned);
+    let flush = owner.flush();
+    run(&mut owner, flush);
+    let _ = owner.sync_saved_photos();
+    let read = peer.sync_saved_photos().unwrap();
+    run(&mut peer, read);
+    assert_eq!(peer.opened_paths().collect::<Vec<_>>(), [seen.as_path()]);
 }
 
 #[test]

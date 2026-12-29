@@ -1,6 +1,7 @@
 //! A folder step uses the standard open probe and the same save barrier as
 //! Close. The old tab stays live until both are ready, and stays on screen
 //! until the next file has something to show.
+pub(super) mod ahead;
 pub(super) mod hold;
 mod key;
 mod notice;
@@ -191,6 +192,7 @@ impl Prev {
             return Task::none();
         }
         let size = self.windows[&id].size;
+        let heading = self.folder_steps.get(&doc).map(|step| step.index);
         let Some(d) = self.document_mut(doc) else {
             return Task::none();
         };
@@ -202,8 +204,9 @@ impl Prev {
         match action {
             Pick::Step(forward) => {
                 f.peek();
+                // A press during a step goes on from where that one leads.
                 return f
-                    .neighbor(forward)
+                    .neighbor_of(heading.unwrap_or(f.current), forward)
                     .cloned()
                     .map_or_else(Task::none, |path| self.folder_action(doc, Pick::Go(path)));
             }
@@ -230,7 +233,15 @@ impl Prev {
                     Message::Markdown(doc, markdown::Message::Name(false))
                 };
                 let dismiss = self.update_inner(close);
-                if from == path || self.folder_steps.contains_key(&doc) {
+                if heading == Some(index) {
+                    return dismiss;
+                }
+                // The last press counts. The file on screen stays, and is
+                // saved, until that one's file takes its place.
+                if let Some(step) = self.folder_steps.remove(&doc) {
+                    self.open_batches.remove(&step.batch);
+                }
+                if from == path {
                     return dismiss;
                 }
                 let probe = self.open_from(vec![path.clone()], OpenFrom::Folder(id));
@@ -373,7 +384,9 @@ impl Prev {
                         continue;
                     }
                     let next = DocId(self.next_doc);
+                    self.folder_ahead.opening = self.take_ahead(doc, &file);
                     tasks.push(self.opened_probes(step.batch, vec![file], true));
+                    self.folder_ahead.opening = None;
                     // An existing tab or filmstrip can take focus. Never remove
                     // the source unless a fresh destination exists in this window.
                     if self.active(id) != Some(next)
@@ -400,6 +413,7 @@ impl Prev {
                         *target = folder.clone();
                         target.scanned = Some(step.to.clone());
                         target.current = step.index;
+                        target.travel = Some(step.index > folder.current);
                         target.context = false;
                         target.details = false;
                         target.loading.clear();
@@ -454,13 +468,19 @@ impl Prev {
             tasks.push(self.settle_folder_steps());
         }
         tasks.push(self.sync_holds());
-        for window in self.windows.values_mut() {
+        tasks.push(self.sync_ahead());
+        for (id, window) in &mut self.windows {
             let size = window.size;
             let tab = window.active_tab_mut();
             let doc = tab.id;
             let Content::Document(d) = &mut tab.content else {
                 continue;
             };
+            if let Some(folder) = d.folder_mut() {
+                folder.heading = self.folder_steps.get(&doc).map(|step| step.index);
+                let leads = folder.heading.unwrap_or(folder.current);
+                self.folder_holds.heading(*id, doc, leads);
+            }
             if d.folder()
                 .is_some_and(|f| f.scanned.as_deref() != Some(d.shown_path()))
             {

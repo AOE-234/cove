@@ -79,7 +79,7 @@ impl Command {
     fn label(self, text: &str) -> String {
         match self {
             Self::Ask => "Ask Assistant…".into(),
-            Self::Image(action) => action.label().into(),
+            Self::Image(action) => action.label(),
             Self::Copy | Self::CopyArea => crate::fl!("menu-copy"),
             Self::CropSelection => crate::fl!("menu-crop"),
             Self::LookUp => look_up_label(text),
@@ -94,9 +94,9 @@ impl Command {
             Self::RemoveBookmark => crate::fl!("pdf-context-remove-bookmark"),
             Self::RotateLeft => crate::fl!("menu-rotate-left"),
             Self::RotateRight => crate::fl!("menu-rotate-right"),
-            Self::RecognizeText => "Recognize Text on This Page".to_owned(),
-            Self::RerecognizeText => "Re-recognize Text on This Page".to_owned(),
-            Self::UseNativeText => "Use the PDF’s Own Text".to_owned(),
+            Self::RecognizeText => crate::fl!("pdf-context-recognize-text"),
+            Self::RerecognizeText => crate::fl!("pdf-context-rerecognize-text"),
+            Self::UseNativeText => crate::fl!("pdf-context-own-text"),
             Self::ActualSize => crate::fl!("menu-actual-size"),
             // The PDF bar, ⋯ and Mac menu call it Fit Page.
             Self::ZoomFit => crate::fl!("reading-fit-page"),
@@ -368,13 +368,13 @@ pub enum ImageAction {
 }
 
 impl ImageAction {
-    pub(super) fn label(self) -> &'static str {
+    pub(super) fn label(self) -> String {
         match self {
-            Self::CopyImage => "Copy Image",
-            Self::Sharpen => sharpen::NAME,
-            Self::Restore => sharpen::RESTORE,
-            Self::Clear => "Clear All Sharpened Images",
-            Self::Save => "Save Enhanced Copy…",
+            Self::CopyImage => crate::fl!("reading-copy-image"),
+            Self::Sharpen => crate::fl!("context-sharpen"),
+            Self::Restore => crate::fl!("context-sharpen-restore"),
+            Self::Clear => crate::fl!("context-sharpen-clear"),
+            Self::Save => crate::fl!("context-sharpen-save"),
         }
     }
 

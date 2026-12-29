@@ -33,7 +33,8 @@ impl MarkdownWindow {
             | Message::OpenFileRequest(_)
             | Message::SaveAsCopyChosen(Ok(None))
             | Message::ExportTarget(Ok(None))
-            | Message::Reveal(_, None) => Task::none(),
+            | Message::Reveal(_, None)
+            | Message::RevealBeside(_, None) => Task::none(),
             Message::FileLoaded(generation, path, result) => {
                 if generation != self.load_generation {
                     return Task::none();
@@ -63,7 +64,10 @@ impl MarkdownWindow {
                 let anchor = self.geometry.anchor();
                 let old = anchor.block.and_then(|(index, _)| self.item_key(index));
                 self.content_revision += 1;
+                let started = std::time::Instant::now();
                 self.set_items(&source);
+                // Tells the first letter whether the page is quick enough.
+                self.edit.refreshed = Some((std::time::Instant::now(), started.elapsed()));
                 // Arc<String> moves the read buffer intact, even for large files.
                 let source = Arc::new(source);
                 if !same {
@@ -613,6 +617,15 @@ impl MarkdownWindow {
                 } else {
                     Task::none()
                 }
+            }
+            Message::RevealBeside(generation, Some(y)) => {
+                if generation != self.results.generation {
+                    return Task::none();
+                }
+                operation::scroll_to(
+                    self.scroll_id.clone(),
+                    scrollable::AbsoluteOffset { x: 0., y },
+                )
             }
             Message::Reveal(generation, Some((index, y))) => {
                 if generation != self.results.generation {

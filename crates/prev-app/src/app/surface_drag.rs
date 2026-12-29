@@ -1,6 +1,7 @@
 use super::*;
 
 mod page_moves;
+mod several;
 
 /// What showed where a drop was let go. Its contents can take as long as a
 /// download, and the tab can show another page or photo by then.
@@ -8,6 +9,16 @@ mod page_moves;
 pub struct DropPlace {
     pages: pdf_window::DropPlace,
     photo: Option<prev::image::window::DropPhoto>,
+}
+
+impl DropPlace {
+    /// Where the next of several goes, so that none covers another whole.
+    fn beside(&self, nth: usize) -> Self {
+        Self {
+            pages: self.pages.beside(nth),
+            photo: self.photo.clone(),
+        }
+    }
 }
 
 /// Native modifier state is sampled at each use. Synthetic drags supply
@@ -358,6 +369,14 @@ impl Prev {
                     } else {
                         Vec::new()
                     };
+                    if !files.is_empty() && several::several(&mime, &data).is_some() {
+                        let picked = CombineMessage::FilesPicked(dialog_id, Ok(files));
+                        let left = prev::fl!("drag-files-only");
+                        return Task::batch([
+                            self.update_combine(picked),
+                            self.update_combine(CombineMessage::DropError(dialog_id, left)),
+                        ]);
+                    }
                     return self.update_combine(if !files.is_empty() {
                         CombineMessage::FilesPicked(dialog_id, Ok(files))
                     } else if mime == "application/pdf" && !data.is_empty() {
@@ -580,6 +599,7 @@ impl Prev {
                     }
                 };
                 prev::dnd::clear_surface_drag(surface);
+                let several = several::several(&mime, &data);
                 if drop_target == DropTarget::Cancel {
                     self.cancel_page_move(true);
                     if stale_file || on_strip || outside_window || outside_start {
@@ -594,6 +614,9 @@ impl Prev {
                         {
                             let paths = dropped_files(&data);
                             if !paths.is_empty() {
+                                if several.is_some() {
+                                    self.say_only_files(doc);
+                                }
                                 let item = match (carried, paths.as_slice()) {
                                     (Some(doc), [path]) if self.carries_path(doc, path) => {
                                         paired::Choice::Tab(doc)
@@ -610,6 +633,9 @@ impl Prev {
                         && !renaming
                     {
                         let paths = dropped_files(&data);
+                        if several.is_some() && !paths.is_empty() {
+                            self.say_only_files(doc);
+                        }
                         if let (Some(doc), [path]) = (carried, paths.as_slice())
                             && self.carries_path(doc, path)
                         {
@@ -620,7 +646,13 @@ impl Prev {
                     return Task::none();
                 }
                 if drop_target == DropTarget::OpenInNewTab && mime == prev::dnd::URI_LIST_MIME {
-                    return self.open_from(dropped_files(&data), OpenFrom::Strip(id));
+                    let opening = self.open_from(dropped_files(&data), OpenFrom::Strip(id));
+                    if several.is_some()
+                        && let Some(batch) = self.open_batches.get_mut(&self.open_batch_id)
+                    {
+                        batch.notice = Some(prev::fl!("drag-files-only"));
+                    }
+                    return opening;
                 }
                 if let Some(task) = self.drop_partial_title(doc, drop_target, (x, y), to_panel) {
                     return task;
@@ -630,6 +662,7 @@ impl Prev {
                 // with no local path keeps the usual asynchronous decoder.
                 if matches!(drop_target, pdf_window::DropTarget::PagesGap(_))
                     && mime == prev::dnd::URI_LIST_MIME
+                    && several.is_none()
                 {
                     let files = dropped_files(&data);
                     if !files.is_empty() {
@@ -665,6 +698,34 @@ impl Prev {
                     _ => false,
                 };
                 let place = self.drop_place(doc, x, y);
+                if let Some(things) = several {
+                    let to_pages = (to_panel
+                        || matches!(
+                            drop_target,
+                            DropTarget::PagesGap(_) | DropTarget::AddToThisPdf
+                        ))
+                        && self.pdf_mut(doc).is_some();
+                    let way = match (as_file, to_pages) {
+                        (true, _) => several::Way::Photos,
+                        (_, true) => several::Way::Pages,
+                        _ => several::Way::Marks,
+                    };
+                    let read = prev::bg::spawn(move || several::read(things, way));
+                    return Task::perform(read, |read| {
+                        read.unwrap_or_else(|_| vec![prev::drag::Dropped::Nothing])
+                    })
+                    .then(move |read| {
+                        let place = place.clone();
+                        let arrived = read.into_iter().enumerate().map(move |(nth, dropped)| {
+                            let place = place.beside(nth);
+                            let target = drop_target;
+                            Message::DropDecodedTargeted(
+                                doc, place, action, dropped, to_panel, target,
+                            )
+                        });
+                        Task::stream(iced::futures::stream::iter(arrived.collect::<Vec<_>>()))
+                    });
+                }
                 return Task::perform(
                     prev::bg::spawn(move || {
                         if as_file {
@@ -849,6 +910,12 @@ impl Prev {
         let after = self.with_pdf(doc, |_| Task::none());
         duplicates.extend(files);
         Task::batch([task, after, self.open_from(duplicates, OpenFrom::Strip(id))])
+    }
+
+    fn say_only_files(&mut self, doc: DocId) {
+        if let Some(tab) = self.tab_mut(doc) {
+            tab.notice = Some(prev::fl!("drag-files-only"));
+        }
     }
 
     pub(super) fn open_paths_if_any(&mut self, paths: Vec<PathBuf>) -> Task<Message> {

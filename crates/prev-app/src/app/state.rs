@@ -675,6 +675,8 @@ impl Content {
 #[derive(Debug, Clone)]
 pub enum Message {
     FolderFiles(DocId, PathBuf, std::sync::Arc<[PathBuf]>),
+    /// The pause before the next file is read ahead is over, or it is read.
+    FolderAhead(u64, Option<Option<image_window::FittedPayload>>),
     FolderPicture(
         DocId,
         PathBuf,

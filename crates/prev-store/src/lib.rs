@@ -3,6 +3,7 @@
 pub mod atomic;
 pub mod bookmarks;
 mod catalog;
+mod list;
 pub mod note_folders;
 pub mod paths;
 pub mod places;
@@ -24,6 +25,16 @@ fn read_toml<T: Default + serde::de::DeserializeOwned>(path: &std::path::Path) -
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
         Err(error) => Err(error),
     }
+}
+
+/// Keeps a damaged file beside its place before another is written there. An
+/// empty one never replaces a copy with something in it.
+fn keep_unreadable(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    let copy = path.with_extension("unreadable.toml");
+    if bytes.trim_ascii().is_empty() && copy.exists() {
+        return Ok(());
+    }
+    atomic::write(&copy, bytes)
 }
 
 /// Writes a catalog whole, in a folder it makes if there is none.

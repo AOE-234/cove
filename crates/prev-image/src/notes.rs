@@ -4,6 +4,7 @@
 use std::io::Read;
 
 use bytes::Bytes;
+use img_parts::jpeg::{Jpeg, JpegSegment, markers};
 use img_parts::png::{Png, PngChunk};
 use img_parts::riff::{RiffChunk, RiffContent};
 use img_parts::webp::{CHUNK_EXIF, CHUNK_ICCP, CHUNK_XMP, WebP};
@@ -111,6 +112,96 @@ pub(crate) fn set_exif(image: &mut DynImage, block: Bytes) {
     }
 }
 
+/// Details an older PNG keeps as text, when they start as `wanted` says.
+pub(crate) fn from_text(image: &DynImage, wanted: impl Fn(&[u8]) -> bool) -> Option<Bytes> {
+    let DynImage::Png(png) = image else {
+        return None;
+    };
+    let raw = |chunk: &PngChunk| {
+        let named = chunk.contents().starts_with(RAW);
+        let text = named.then(|| crate::xmp::png_text(chunk.kind(), chunk.contents()))??;
+        Some(crate::details::raw_profile(&text)?.1).filter(|details| wanted(details))
+    };
+    png.chunks().iter().find_map(raw).map(Bytes::from)
+}
+
+/// What else a JPEG or PNG says of itself, for a picture made from it and
+/// written the same way: captions, comments, texts and print size, and for a
+/// PNG the numbers that tell its colors. Whether there was anything.
+pub(crate) fn carry_rest(from: &DynImage, to: &mut DynImage) -> bool {
+    match (from, to) {
+        (DynImage::Jpeg(from), DynImage::Jpeg(to)) => {
+            const MARK: &[u8] = b"Photoshop 3.0\0";
+            let resources = crate::details::jpeg_resources(from);
+            let resources = crate::details::resources_for_edited(&resources).unwrap_or_default();
+            let parts = resources.chunks(crate::xmp::JPEG_SEGMENT - MARK.len());
+            let parts = parts.map(|part| {
+                let contents = [MARK, part].concat().into();
+                JpegSegment::new_with_contents(markers::APP13, contents)
+            });
+            let comments = from.segments_by_marker(markers::COM).cloned();
+            let rest: Vec<_> = parts.chain(comments).collect();
+            let size = jfif_size(from);
+            let found = !rest.is_empty() || size.is_some();
+            to.segments_mut().splice(0..0, rest);
+            if let Some(size) = size
+                && let Some(head) = to.segments_mut().iter_mut().find(|s| is_jfif(s))
+            {
+                let mut contents = head.contents().to_vec();
+                contents[JFIF_SIZE].copy_from_slice(&size);
+                *head = JpegSegment::new_with_contents(markers::APP0, contents.into());
+            }
+            found
+        }
+        (DynImage::Png(from), DynImage::Png(to)) => {
+            let chunks = from.chunks().iter().filter(|chunk| match &chunk.kind() {
+                b"gAMA" | b"cHRM" | b"sRGB" | b"cICP" | b"mDCV" | b"cLLI" => true,
+                // One that is not even belongs to the photo as it was turned.
+                b"pHYs" => {
+                    let size = chunk.contents();
+                    size.len() == 9 && size[..4] == size[4..8]
+                }
+                b"tEXt" | b"zTXt" | b"iTXt" => {
+                    !crate::xmp::is_png_xmp(chunk) && !chunk.contents().starts_with(RAW)
+                }
+                _ => false,
+            });
+            let mut rest: Vec<_> = chunks.cloned().collect();
+            let resources = |details: &[u8]| crate::details::resources_mark(details).is_some();
+            if let Some(details) = from_text(&DynImage::Png(from.clone()), resources) {
+                let from = crate::details::resources_mark(&details).unwrap_or_default();
+                let kept = crate::details::resources_for_edited(&details[from..]);
+                let kept = kept.unwrap_or_default();
+                let digits: String = kept.iter().map(|byte| format!("{byte:02x}")).collect();
+                let text = format!("\niptc\n{:8}\n{digits}\n", kept.len());
+                let name = "Raw profile type iptc";
+                let text = crate::xmp::png_text_contents(*b"zTXt", name, text.as_bytes());
+                rest.push(PngChunk::new(*b"zTXt", text.into()));
+            }
+            let head = 1.min(to.chunks().len());
+            let found = !rest.is_empty();
+            to.chunks_mut().splice(head..head, rest);
+            found
+        }
+        _ => false,
+    }
+}
+
+const RAW: &[u8] = b"Raw profile type ";
+/// The unit, and how many dots of it stand side by side and above another.
+const JFIF_SIZE: std::ops::Range<usize> = 7..12;
+
+fn is_jfif(segment: &JpegSegment) -> bool {
+    let contents = segment.contents();
+    segment.marker() == markers::APP0 && contents.starts_with(b"JFIF\0") && contents.len() >= 14
+}
+
+fn jfif_size(jpeg: &Jpeg) -> Option<[u8; 5]> {
+    let head = jpeg.segments().iter().find(|segment| is_jfif(segment))?;
+    let size: [u8; 5] = head.contents()[JFIF_SIZE].try_into().ok()?;
+    (size[1..3] == size[3..5]).then_some(size)
+}
+
 /// The color profile. `Err` for one that is there and cannot be read.
 pub(crate) fn profile(image: &DynImage) -> Result<Option<Bytes>, ()> {
     match image {
@@ -118,8 +209,7 @@ pub(crate) fn profile(image: &DynImage) -> Result<Option<Bytes>, ()> {
         DynImage::Jpeg(jpeg) => {
             let cut = jpeg.segments().iter().any(|segment| {
                 let part = segment.contents().strip_prefix(b"ICC_PROFILE\0");
-                segment.marker() == img_parts::jpeg::markers::APP2
-                    && part.is_some_and(|part| part.len() < 2)
+                segment.marker() == markers::APP2 && part.is_some_and(|part| part.len() < 2)
             });
             (!cut).then(|| jpeg.icc_profile()).ok_or(())
         }
@@ -166,7 +256,14 @@ pub(crate) fn kept(file: &[u8]) -> bool {
     let captions = crate::xmp::checked_packet(&image).is_ok_and(|packet| {
         packet.is_none_or(|p| p.is_empty() || !crate::xmp::for_edited(p).is_empty())
     });
-    block && captions && profile(&image).is_ok()
+    let resources = match &image {
+        DynImage::Jpeg(jpeg) => {
+            let resources = crate::details::jpeg_resources(jpeg);
+            crate::details::resources_for_edited(&resources).is_ok()
+        }
+        _ => true,
+    };
+    block && captions && resources && profile(&image).is_ok()
 }
 
 /// A JPEG has room for so much and no more.

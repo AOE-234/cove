@@ -13,8 +13,11 @@ use iced::window;
 use iced_runtime::Action as Run;
 use prev::Prev;
 use prev::app::{Content, Message};
+use prev::pdf::viewer::editing::{AgentEdit, EditMessage};
 use prev::ui::Outside;
 use prev::ui::reading::folder::{Action as FolderAction, Folder};
+use prev_pdf::annotation::{Annotation, Kind};
+use prev_pdf::geometry::Rect;
 use prev_store::settings::Settings;
 
 use crate::scroll::ms;
@@ -144,15 +147,16 @@ impl AppDriver {
     }
 }
 
-pub fn run(dir: &Path, rounds: usize) {
-    println!("=== Folder stepping (real Prev state machine, isolated HOME) ===");
+type Files = Vec<(&'static str, PathBuf)>;
 
+/// A grading folder of six files, open at the first.
+fn six_files(dir: &Path) -> (PathBuf, Files, AppDriver) {
     let folder_dir = dir.join("folder-step-bench");
     let _ = std::fs::remove_dir_all(&folder_dir);
     std::fs::create_dir_all(&folder_dir).expect("create folder-step-bench");
 
     // 6-file grading folder mixing PDFs, scans, photos, Markdown
-    let files: Vec<(&str, PathBuf)> = vec![
+    let files: Files = vec![
         ("pdf1", folder_dir.join("01-student.pdf")),
         ("pdf2", folder_dir.join("02-student.pdf")),
         ("scan", folder_dir.join("03-scan.pdf")),
@@ -167,7 +171,7 @@ pub fn run(dir: &Path, rounds: usize) {
     std::fs::write(&files[4].1, "# Student Notes\n\nComplete lab results.\n").expect("write md");
     std::fs::copy(dir.join("photo-12mp.jpg"), &files[5].1).expect("copy jpg");
 
-    let canonical: Vec<(&str, PathBuf)> = files
+    let canonical: Files = files
         .iter()
         .map(|(k, p)| (*k, std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())))
         .collect();
@@ -183,6 +187,311 @@ pub fn run(dir: &Path, rounds: usize) {
         }),
         "initial folder open"
     );
+    (folder_dir, canonical, d)
+}
+
+/// Next pressed twice, 10 ms apart, with nothing to save and right after a
+/// mark: from the first press until the third file is open, and how often it
+/// is reached at all.
+pub fn second_press(dir: &Path, rounds: usize) {
+    let (folder_dir, files, mut d) = six_files(dir);
+    let w = d.window_id();
+    for marked in [false, true] {
+        let (mut times, mut reached) = (Vec::new(), 0);
+        for round in 0..=rounds {
+            if marked {
+                let id = d.prev.windows[&w].active_tab().id;
+                let mark = Annotation::new(
+                    prev_pdf::annotation::new_id(),
+                    Kind::Square,
+                    Rect::new(60.0, 60.0, 90.0, 90.0),
+                );
+                let edit = EditMessage::Agent(Box::new(AgentEdit::Add {
+                    page: 0,
+                    annotation: mark,
+                }));
+                d.send(Message::Pdf(id, prev::pdf::window::Message::Edit(edit)));
+            }
+            let started = Instant::now();
+            d.choose_folder(w, FolderAction::Step(true));
+            d.run_until(Duration::from_millis(10), |_| false);
+            d.choose_folder(w, FolderAction::Step(true));
+            let there = d.run_until(Duration::from_secs(2), |d| d.doc_ready(w, &files[2].1));
+            if there && round > 0 {
+                reached += 1;
+                times.push(ms(started.elapsed()));
+            }
+            d.choose_folder(w, FolderAction::Go(files[0].1.clone()));
+            assert!(
+                d.run_until(Duration::from_secs(10), |d| d.doc_ready(w, &files[0].1)),
+                "back to the first file"
+            );
+        }
+        println!(
+            "Next twice, {}: third file reached {reached} of {rounds} times: {}",
+            if marked {
+                "after a mark"
+            } else {
+                "nothing to save"
+            },
+            stats::felt(&times)
+        );
+    }
+    let _ = std::fs::remove_dir_all(&folder_dir);
+}
+
+/// `sources` copied into a folder of their own, in this order.
+fn folder_of(dir: &Path, name: &str, sources: &[&str]) -> (PathBuf, Vec<PathBuf>) {
+    let folder = dir.join(name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let folder = std::fs::canonicalize(folder).expect("its path");
+    let copy = |(at, source): (usize, &&str)| {
+        let path = folder.join(format!("{at:02}-{source}"));
+        std::fs::copy(dir.join(source), &path).expect("copy a sample");
+        path
+    };
+    let files = sources.iter().enumerate().map(copy).collect();
+    (folder, files)
+}
+
+impl AppDriver {
+    /// Opens `first` and waits until its folder of `count` files is known.
+    fn at(first: &Path, count: usize) -> (Self, window::Id) {
+        let mut d = Self::new();
+        let open = d.prev.open_paths(vec![first.to_owned()]);
+        d.add(open);
+        let listed = |d: &Self| {
+            !d.prev.windows.is_empty()
+                && (d.folder(d.window_id())).is_some_and(|f| f.files.len() == count)
+        };
+        assert!(d.run_until(Duration::from_secs(10), listed), "folder open");
+        let w = d.window_id();
+        (d, w)
+    }
+
+    fn document(&self, w: window::Id) -> &prev::app::Document {
+        let Content::Document(document) = &self.prev.windows[&w].active_tab().content else {
+            panic!("not a document tab")
+        };
+        document
+    }
+
+    /// Whether the file in front is drawn sharp, or decoded whole.
+    fn sharp(&self, w: window::Id) -> bool {
+        let document = self.document(w);
+        match (&document.pdf, &document.images) {
+            (Some(pdf), _) => pdf.viewer().is_some_and(|v| v.page_tiles_ready(0)),
+            (_, Some(images)) => !images.opening() && !images.is_early_preview(),
+            _ => true,
+        }
+    }
+
+    /// Gives a PDF just opened the window it is drawn in.
+    fn show_page(&mut self, w: window::Id) {
+        use prev::pdf::viewer::PdfMessage;
+        if self.document(w).pdf.is_none() {
+            return;
+        }
+        let doc = self.prev.windows[&w].active_tab().id;
+        let area = prev::pdf::layout::Area {
+            x: 0.0,
+            y: 0.0,
+            width: 1728.0,
+            height: 1070.0,
+        };
+        for message in [PdfMessage::DeviceScale(2.0), PdfMessage::ViewChanged(area)] {
+            let message = prev::pdf::window::Message::Viewer(message);
+            self.send(Message::Pdf(doc, message));
+        }
+    }
+}
+
+/// Next through a folder with a second of reading at each file: from the
+/// press until the next file is open, and until it is sharp.
+pub fn next_file(dir: &Path, rounds: usize) {
+    let sources = [
+        "form-3.pdf",
+        "form-3.pdf",
+        "scans-20.pdf",
+        "packet-300.pdf",
+        "photo-12mp.jpg",
+        "photo-12mp.heic",
+        "photo-24mp.jpg",
+        "scans-20.pdf",
+    ];
+    let (folder, files) = folder_of(dir, "felt-next-file", &sources);
+    let (mut d, w) = AppDriver::at(&files[0], files.len());
+    let mut times = vec![(Vec::new(), Vec::new()); files.len()];
+    for round in 0..=rounds {
+        for (at, file) in files.iter().enumerate().skip(1) {
+            d.run_until(Duration::from_millis(1000), |_| false);
+            let started = Instant::now();
+            d.choose_folder(w, FolderAction::Step(true));
+            let there = d.run_until(Duration::from_secs(10), |d| d.doc_ready(w, file));
+            assert!(there, "step to {}", file.display());
+            let open = ms(started.elapsed());
+            d.show_page(w);
+            assert!(d.run_until(Duration::from_secs(10), |d| d.sharp(w)));
+            // The first step has no direction to go by.
+            if round > 0 && at > 1 {
+                times[at].0.push(open);
+                times[at].1.push(ms(started.elapsed()));
+            }
+        }
+        d.choose_folder(w, FolderAction::Go(files[0].clone()));
+        assert!(d.run_until(Duration::from_secs(10), |d| d.doc_ready(w, &files[0])));
+    }
+    for (at, source) in sources.iter().enumerate().skip(2) {
+        let (open, sharp) = &times[at];
+        println!("Next to {source}, open:  {}", stats::felt(open));
+        println!("Next to {source}, sharp: {}", stats::felt(sharp));
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// Three quick steps through big photos: from the last press until the photo
+/// it leads to is on screen, and until it is decoded whole.
+pub fn passed_photos(dir: &Path, rounds: usize) {
+    for source in ["photo-24mp.jpg", "photo-48mp.jpg", "photo-48mp.heic"] {
+        let (folder, files) = folder_of(dir, "felt-passed-photos", &[source; 5]);
+        let (mut d, w) = AppDriver::at(&files[0], files.len());
+        for quick in [false, true] {
+            let (mut shown, mut whole) = (Vec::new(), Vec::new());
+            for round in 0..=rounds {
+                d.choose_folder(w, FolderAction::Go(files[0].clone()));
+                d.run_until(Duration::from_secs(10), |d| {
+                    d.doc_ready(w, &files[0]) && d.sharp(w)
+                });
+                // What earlier rounds left running comes to its end.
+                d.run_until(Duration::from_millis(1500), |_| false);
+                let last = if quick { 3 } else { 1 };
+                for file in &files[1..last] {
+                    d.choose_folder(w, FolderAction::Step(true));
+                    let to = |d: &AppDriver| {
+                        (d.folder(w)).is_some_and(|f| f.files.get(f.current) == Some(file))
+                    };
+                    assert!(d.run_until(Duration::from_secs(10), to), "a quick step");
+                    d.run_until(Duration::from_millis(60), |_| false);
+                }
+                let started = Instant::now();
+                d.choose_folder(w, FolderAction::Step(true));
+                let file = &files[last];
+                assert!(d.run_until(Duration::from_secs(10), |d| d.doc_ready(w, file)));
+                let first = ms(started.elapsed());
+                assert!(d.run_until(Duration::from_secs(10), |d| d.sharp(w)));
+                if round > 0 {
+                    shown.push(first);
+                    whole.push(ms(started.elapsed()));
+                }
+            }
+            let what = if quick {
+                "third quick step"
+            } else {
+                "one step"
+            };
+            println!("{source}, {what}, on screen: {}", stats::felt(&shown));
+            println!("{source}, {what}, whole:     {}", stats::felt(&whole));
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
+
+/// Next while the photo it leads to is being read ahead: `pause` after the one
+/// in front is whole, until the next is on screen.
+pub fn steady_photos(dir: &Path, rounds: usize) {
+    for source in ["photo-48mp.jpg", "photo-48mp.heic"] {
+        let (folder, files) = folder_of(dir, "felt-steady-photos", &[source; 8]);
+        let (mut d, w) = AppDriver::at(&files[0], files.len());
+        for (at_pause, pause) in [10, 40, 80].into_iter().enumerate() {
+            let (mut shown, mut whole) = (Vec::new(), Vec::new());
+            for round in usize::from(at_pause > 0)..=rounds {
+                d.choose_folder(w, FolderAction::Go(files[0].clone()));
+                d.run_until(Duration::from_secs(10), |d| {
+                    d.doc_ready(w, &files[0]) && d.sharp(w)
+                });
+                d.run_until(Duration::from_millis(700), |_| false);
+                for (at, file) in files.iter().enumerate().skip(1) {
+                    let started = Instant::now();
+                    d.choose_folder(w, FolderAction::Step(true));
+                    assert!(d.run_until(Duration::from_secs(10), |d| d.doc_ready(w, file)));
+                    let first = ms(started.elapsed());
+                    assert!(d.run_until(Duration::from_secs(10), |d| d.sharp(w)));
+                    if round > 0 && at > 2 {
+                        shown.push(first);
+                        whole.push(ms(started.elapsed()));
+                    }
+                    d.run_until(Duration::from_millis(pause), |_| false);
+                }
+            }
+            println!(
+                "{source}, {pause} ms after whole, on screen: {}",
+                stats::felt(&shown)
+            );
+            println!(
+                "{source}, {pause} ms after whole, whole:     {}",
+                stats::felt(&whole)
+            );
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+}
+
+/// Start with twelve files: from the list until the first picture, and until
+/// the last.
+pub fn start(dir: &Path, rounds: usize) {
+    let sources = [
+        "scans-20.pdf",
+        "photo-48mp.jpg",
+        "form-3.pdf",
+        "photo-24mp.heic",
+        "packet-300.pdf",
+        "photo-12mp.jpg",
+    ];
+    let list = |files: &[PathBuf]| {
+        let look = |path: &PathBuf| (path.clone(), path.metadata().expect("a sample"));
+        prev::app::start::RecentFile::list(files.iter().map(look).collect())
+    };
+    let (mut first, mut last) = (Vec::new(), Vec::new());
+    for round in 0..=rounds {
+        // New files each time: macOS has no picture of them yet.
+        let (folder, files) = folder_of(dir, "felt-start", &[sources, sources].concat());
+        let mut d = AppDriver::new();
+        let open = d.prev.open_paths(Vec::new());
+        d.add(open);
+        d.run_until(Duration::from_millis(200), |_| false);
+        // Tall enough for all twelve.
+        let w = d.window_id();
+        d.prev.start_mut(w).expect("Start").viewport = 4000.;
+        let started = Instant::now();
+        d.send(Message::RecentFilesRead(
+            d.prev.recent_reads,
+            Some(list(&files)),
+        ));
+        let made = |d: &AppDriver| {
+            let pictures = d.prev.pictures();
+            (d.prev.recent().iter())
+                .filter(|file| pictures.of(file).is_some())
+                .count()
+        };
+        assert!(d.run_until(Duration::from_secs(20), |d| made(d) > 0));
+        let one = ms(started.elapsed());
+        let all = d.run_until(Duration::from_secs(20), |d| made(d) == files.len());
+        assert!(all, "{} of {} pictures", made(&d), files.len());
+        if round > 0 {
+            first.push(one);
+            last.push(ms(started.elapsed()));
+        }
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+    println!("Start, 12 files, first picture: {}", stats::felt(&first));
+    println!("Start, 12 files, last picture:  {}", stats::felt(&last));
+}
+
+pub fn run(dir: &Path, rounds: usize) {
+    println!("=== Folder stepping (real Prev state machine, isolated HOME) ===");
+
+    let (folder_dir, canonical, mut d) = six_files(dir);
     let w = d.window_id();
 
     let transitions = [

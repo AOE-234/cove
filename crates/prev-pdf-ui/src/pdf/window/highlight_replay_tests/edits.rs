@@ -168,12 +168,7 @@ fn local_ink_keeps_distant_tiles_and_recognized_scan_words() {
     ]);
     let (_scan, mut v) = open_document(&scan);
     assert!(v.texts[&0].is_empty());
-    let task = v.update(PdfMessage::OcrReady {
-        page: 0,
-        read_from: SharedDisplay(v.image_display(0).unwrap()),
-        result: Ok(words.clone()),
-        manual: true,
-    });
+    let task = v.recognized(0, words.clone());
     drain(&mut v, task);
     let area = v.layout.page_area(0).unwrap();
     let distant = *crate::pdf::layout::visible_tiles(&area, &area, v.device_scale)

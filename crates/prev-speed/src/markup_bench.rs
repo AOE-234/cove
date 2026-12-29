@@ -1,3 +1,7 @@
+#![allow(
+    clippy::disallowed_methods,
+    reason = "Temporary benchmark fixtures only"
+)]
 //! Headless 120 Hz markup probes: Pen, Highlighter, Shapes, Eraser (Circle & Object),
 //! and deep zoom on an edited page (multiple generations + stand-in tiles).
 
@@ -669,6 +673,98 @@ pub fn deep_zoom_edited(dir: &Path) {
             "  {file} edited 600% edit->sharp: {edit_600_ms:.2} ms; post-edit pan: {}, late {}",
             scroll::timings(&pan_post_edit.total),
             pan_post_edit.late,
+        );
+    }
+}
+
+/// Pen strokes and card presses with the Notes sidebar open, over more and
+/// more notes: the longest frame from the release until ten frames after the
+/// tiles are ready.
+pub fn notes(dir: &Path, rounds: usize) {
+    use iced::futures::executor::block_on;
+    use prev::pdf::window::Sidebar;
+    use prev_pdf::worker::{DocumentHandle, Edit, flatten};
+    for count in [0, 50, 300, 1000] {
+        let path = dir.join(format!("notes-{count}.pdf"));
+        std::fs::copy(dir.join("packet-300.pdf"), &path).expect("copy the packet");
+        if count > 0 {
+            let engine = std::sync::Arc::new(prev_pdf::mupdf_engine::MupdfEngine);
+            let (handle, opened) = DocumentHandle::open(engine, path.clone());
+            flatten(block_on(opened)).expect("open the packet");
+            for note in 0..count {
+                let (x, y) = (60.0 + (note / 299) as f32 * 40.0, 700.0);
+                let mut annotation = Annotation::new(
+                    format!("note-{note}"),
+                    Kind::Note,
+                    PdfRect::new(x, y, x + 14.0, y + 14.0),
+                );
+                annotation.contents = "Check this step. ".repeat(2 + note % 11);
+                flatten(block_on(
+                    handle.edit(1 + note % 299, Edit::Add(annotation, None)),
+                ))
+                .expect("add a note");
+            }
+            let to = path.clone();
+            let write = Box::new(move |bytes: &[u8]| {
+                std::fs::write(&to, bytes).map_err(|error| error.to_string())
+            });
+            flatten(block_on(handle.save(write))).expect("save the notes");
+        }
+        let mut window = open_settled(dir, &format!("notes-{count}.pdf"));
+        window.apply(vec![
+            Message::ShowSidebar(Some(Sidebar::Notes)),
+            Message::Edit(EditMessage::SetTool(Tool::Draw)),
+        ]);
+        let pen = Point::new(900.0, 400.0);
+        settle(
+            &mut window,
+            mouse::Cursor::Available(pen),
+            Duration::from_millis(600),
+        );
+        let after = |window: &mut Window, point| {
+            (0..10).fold(0.0_f64, |worst, _| {
+                worst.max(step_frame(window, None, point).0)
+            })
+        };
+        let (mut strokes, mut presses) = (Vec::new(), Vec::new());
+        for round in 0..=rounds {
+            let y = 220.0 + (round as f32 * 45.0) % 500.0;
+            let mut p = Point::new(800.0, y);
+            let _ = step_frame(&mut window, Some(Event::Mouse(ButtonPressed(Left))), p);
+            for i in 1..=30 {
+                p = Point::new(800.0 + i as f32 * 6.0, y);
+                let moved = Event::Mouse(CursorMoved { position: p });
+                let _ = step_frame(&mut window, Some(moved), p);
+            }
+            let up = step_frame(&mut window, Some(Event::Mouse(ButtonReleased(Left))), p).0;
+            let (_, frames) = wait_for_commit_and_tiles(&mut window, p);
+            let worst = frames.into_iter().fold(up, f64::max);
+            let worst = worst.max(after(&mut window, p));
+            // On a card, in the sidebar's middle.
+            let card = Point::new(130.0, 420.0);
+            let moved = Event::Mouse(CursorMoved { position: card });
+            let _ = step_frame(&mut window, Some(moved), card);
+            let _ = after(&mut window, card);
+            let down = step_frame(&mut window, Some(Event::Mouse(ButtonPressed(Left))), card).0;
+            let up = step_frame(&mut window, Some(Event::Mouse(ButtonReleased(Left))), card).0;
+            let press = down.max(up).max(after(&mut window, card));
+            settle(
+                &mut window,
+                mouse::Cursor::Available(pen),
+                Duration::from_millis(200),
+            );
+            if round > 0 {
+                strokes.push(worst);
+                presses.push(press);
+            }
+        }
+        println!(
+            "{count} notes, longest frame after a stroke: {}",
+            stats::felt(&strokes)
+        );
+        println!(
+            "{count} notes, longest frame of a press:     {}",
+            stats::felt(&presses)
         );
     }
 }

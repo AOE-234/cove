@@ -240,30 +240,4 @@ void fz_drop_jbig2_globals_imp(fz_context *ctx, fz_storable *globals);
 */
 fz_buffer * fz_jbig2_globals_data(fz_context *ctx, fz_jbig2_globals *globals);
 
-/* Extra filters for tiff */
-
-/**
-	SGI Log 16bit (greyscale) decode from the chained filter.
-	Decodes lines of w pixels to 8bpp greyscale.
-*/
-fz_stream *fz_open_sgilog16(fz_context *ctx, fz_stream *chain, int w);
-
-/**
-	SGI Log 24bit (LUV) decode from the chained filter.
-	Decodes lines of w pixels to 8bpc rgb.
-*/
-fz_stream *fz_open_sgilog24(fz_context *ctx, fz_stream *chain, int w);
-
-/**
-	SGI Log 32bit (LUV) decode from the chained filter.
-	Decodes lines of w pixels to 8bpc rgb.
-*/
-fz_stream *fz_open_sgilog32(fz_context *ctx, fz_stream *chain, int w);
-
-/**
-	4bit greyscale Thunderscan decoding from the chained filter.
-	Decodes lines of w pixels to 8bpp greyscale.
-*/
-fz_stream *fz_open_thunder(fz_context *ctx, fz_stream *chain, int w);
-
 #endif

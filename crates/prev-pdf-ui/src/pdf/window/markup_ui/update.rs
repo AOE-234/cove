@@ -403,8 +403,10 @@ impl PdfWindow {
                     return Task::none();
                 };
                 let image = Arc::clone(&loaded.bitmap);
+                let letters = loaded.signature.letters;
                 self.close_tool_menu();
                 self.viewer_update(PdfMessage::Editing(EditMessage::PlaceStamp {
+                    width: letters.map(|size| signature::typed_width(image.width, size)),
                     image,
                     // Saved in the file, so it stays in English.
                     subject: "Signature".into(),
@@ -527,11 +529,17 @@ impl PdfWindow {
                         return Task::none();
                     }
                 }
+                let mut letters = None;
                 let png = match dialog.tab {
                     SignatureTab::Draw => {
                         signature::from_strokes(&dialog.strokes, dialog.pen_width, dialog.ink)
                     }
-                    SignatureTab::Type => signature::from_text(&dialog.typed, dialog.ink),
+                    SignatureTab::Type => {
+                        signature::from_text(&dialog.typed, dialog.ink).map(|(png, size)| {
+                            letters = Some(size);
+                            png
+                        })
+                    }
                     SignatureTab::Image => dialog.image.as_ref().map(|(png, _)| png.clone()),
                 };
                 let Some(png) = png else {
@@ -551,7 +559,7 @@ impl PdfWindow {
                     || crate::fl!("signature-saving-stopped"),
                     move |store| {
                         store
-                            .add(&description, &png)
+                            .add_typed(&description, &png, letters)
                             .map(|_| ())
                             .map_err(|error| error.to_string())
                     },

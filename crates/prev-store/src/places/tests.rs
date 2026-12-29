@@ -374,3 +374,31 @@ fn a_file_that_cannot_be_read_for_a_moment_keeps_its_places() {
         assert_eq!(reopened.get(Path::new(name)), Some(place(page)), "{name}");
     }
 }
+
+#[test]
+fn a_damaged_list_of_places_is_copied_before_it_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("places.toml");
+    let copy = dir.path().join("places.unreadable.toml");
+    let damaged = "[[document]\npath = ";
+    std::fs::write(&path, damaged).unwrap();
+    let mut places = Places::new(Some(path.clone()));
+    let place = Place {
+        page: 3,
+        x: 0.0,
+        y: 0.0,
+        zoom: 1.0,
+        fit: None,
+        layout: Layout::default(),
+        sidebar: None,
+        filmstrip: false,
+        sidebar_only: false,
+    };
+    let read = Path::new("/docs/read.pdf");
+    places.remember(read, place).unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), damaged);
+    assert_eq!(Places::new(Some(path)).get(read), Some(place));
+    // Clear Recents leaves no list behind, nor a copy of one.
+    places.clear().unwrap();
+    assert!(!copy.exists());
+}

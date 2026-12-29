@@ -82,8 +82,15 @@ impl MarkdownWindow {
 }
 
 fn block_source(text: &str, index: usize) -> Option<Range<usize>> {
+    let (_, source) = sources(text).find(|(made, _)| index < made.end)?;
+    Some(source)
+}
+
+/// What stands on its own in the source, in order, with the numbers of the
+/// blocks the page makes of it, if any.
+pub(super) fn sources(text: &str) -> impl Iterator<Item = (Range<usize>, Range<usize>)> {
     let (mut depth, mut before) = (0_usize, 0);
-    for (event, range) in format::read(text) {
+    format::read(text).filter_map(move |(event, range)| {
         let top = depth == 0;
         let one = matches!(
             event,
@@ -93,23 +100,22 @@ fn block_source(text: &str, index: usize) -> Option<Range<usize>> {
             Event::Start(_) => depth += 1,
             Event::End(_) => {
                 depth -= 1;
-                continue;
+                return None;
             }
             _ => {}
         }
-        if top {
-            before += if one {
-                1
-            } else {
-                // Never read as the start of the document.
-                markdown::parse(&format!("\n{}", &text[range.clone()])).count()
-            };
-            if before > index {
-                return Some(range);
-            }
+        if !top {
+            return None;
         }
-    }
-    None
+        let first = before;
+        before += if one {
+            1
+        } else {
+            // Never read as the start of the document.
+            markdown::parse(&format!("\n{}", &text[range.clone()])).count()
+        };
+        Some((first..before, range))
+    })
 }
 
 fn line_down(block: &str, fraction: f32, columns: usize) -> usize {

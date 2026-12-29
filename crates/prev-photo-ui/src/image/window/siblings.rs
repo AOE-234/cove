@@ -117,7 +117,9 @@ impl ImageWindow {
             // Invalidate pre-save GPU and decoder replies, including hidden
             // neighbors. Read a fresh revision, never relabel stale pixels.
             let item = &mut self.items[index];
+            let visited = item.visited;
             *item = Item::new(item.path.clone(), item.source);
+            item.visited = visited;
             if self.current == index {
                 self.last_shown = None;
                 self.color = ColorAdjust::default();

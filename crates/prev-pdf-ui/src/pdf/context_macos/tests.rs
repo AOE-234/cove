@@ -687,3 +687,16 @@ fn viewer_page_editor_and_single_word_entries() {
     let (_, link) = word_entries(&viewer, true, true);
     assert!(link.link && link.copy_link);
 }
+
+#[test]
+fn every_row_takes_its_words_from_the_translations() {
+    use ImageAction::*;
+    let words = include_str!("../../../../../i18n/en/prev.ftl");
+    let rows = [RecognizeText, RerecognizeText, UseNativeText]
+        .into_iter()
+        .chain([CopyImage, Sharpen, Restore, Clear, Save].map(Image));
+    for row in rows {
+        let label = format!(" = {}", row.label(""));
+        assert!(words.lines().any(|line| line.ends_with(&label)), "{label}");
+    }
+}

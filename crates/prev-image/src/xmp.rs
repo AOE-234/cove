@@ -1,7 +1,7 @@
 //! XMP packets, and the notes of JPEG, PNG and WebP files put where other
 //! programs look for them.
 
-use std::io::Read;
+use std::io::{Read, Write};
 
 use bytes::Bytes;
 use img_parts::DynImage;
@@ -10,8 +10,8 @@ use img_parts::png::PngChunk;
 use img_parts::riff::{RiffChunk, RiffContent};
 use img_parts::webp::{CHUNK_EXIF, CHUNK_ICCP, CHUNK_VP8L, CHUNK_VP8X, CHUNK_XMP, WebP};
 
-const JPEG_XMP_PREFIX: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
-const JPEG_MORE_XMP: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
+pub(crate) const JPEG_XMP_PREFIX: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
+pub(crate) const JPEG_MORE_XMP: &[u8] = b"http://ns.adobe.com/xmp/extension/\0";
 /// The most one JPEG segment holds, after the two bytes of its length.
 pub(crate) const JPEG_SEGMENT: usize = 65_533;
 const PNG_XMP_NAME: &[u8] = b"XML:com.adobe.xmp\0";
@@ -26,7 +26,7 @@ fn is_jpeg_exif(segment: &JpegSegment) -> bool {
     segment.marker() == markers::APP1 && segment.contents().starts_with(b"Exif\0\0")
 }
 
-fn is_png_xmp(chunk: &PngChunk) -> bool {
+pub(crate) fn is_png_xmp(chunk: &PngChunk) -> bool {
     &chunk.kind() == b"iTXt" && chunk.contents().starts_with(PNG_XMP_NAME)
 }
 
@@ -43,12 +43,42 @@ fn png_itxt_text(contents: &[u8]) -> Option<Vec<u8>> {
     if *flag == 0 {
         return Some(text.to_vec());
     }
+    unpacked(text)
+}
+
+fn unpacked(text: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(text)
         .take(MOST_XMP + 1)
         .read_to_end(&mut out)
         .ok()?;
     (out.len() as u64 <= MOST_XMP).then_some(out)
+}
+
+/// The text of any of a PNG's three kinds of text.
+pub(crate) fn png_text(kind: [u8; 4], contents: &[u8]) -> Option<Vec<u8>> {
+    let rest = &contents[contents.iter().position(|byte| *byte == 0)? + 1..];
+    match &kind {
+        b"tEXt" => Some(rest.to_vec()),
+        b"zTXt" => unpacked(rest.strip_prefix(b"\0")?),
+        _ => png_itxt_text(contents),
+    }
+}
+
+/// The contents of a text of this kind. ASCII only.
+pub(crate) fn png_text_contents(kind: [u8; 4], keyword: &str, text: &[u8]) -> Vec<u8> {
+    let name = keyword.as_bytes();
+    match &kind {
+        b"tEXt" => [name, b"\0", text].concat(),
+        b"zTXt" => {
+            let start = [name, b"\0\0"].concat();
+            let mut out = flate2::write::ZlibEncoder::new(start, flate2::Compression::default());
+            // Writing to memory cannot fail.
+            let _ = out.write_all(text);
+            out.finish().unwrap_or_default()
+        }
+        _ => [name, &[0; 5], text].concat(),
+    }
 }
 
 /// A JPEG, PNG or WebP file taken apart, to read or change its notes.
@@ -147,12 +177,15 @@ pub(crate) fn further_on(image: &DynImage) -> Result<Vec<u8>, ()> {
         .iter()
         .filter(|s| s.marker() == markers::APP1)
     {
-        if let Some(part) = segment.contents().strip_prefix(JPEG_MORE_XMP) {
-            if part.len() <= 40 || parts.len() >= 4096 {
-                return Err(());
-            }
-            parts.push(part);
-        }
+        parts.extend(segment.contents().strip_prefix(JPEG_MORE_XMP));
+    }
+    joined(parts)
+}
+
+/// The packet these parts make, each with the number and the places of all.
+pub(crate) fn joined(mut parts: Vec<&[u8]>) -> Result<Vec<u8>, ()> {
+    if parts.len() > 4096 || parts.iter().any(|part| part.len() <= 40) {
+        return Err(());
     }
     let Some(&first) = parts.first() else {
         return Ok(Vec::new());
@@ -312,9 +345,11 @@ pub(crate) fn for_edited(mut packet: Vec<u8>) -> Vec<u8> {
     reset_orientation(&mut packet);
     match std::str::from_utf8(&packet) {
         Ok(text) if text.contains("Thumbnails") => {
-            crate::metadata::remove_properties(text, XMP_NS, |name| name == "Thumbnails")
-                .unwrap_or_default()
-                .into()
+            crate::metadata::remove_properties(text, |namespace, name| {
+                namespace == Some(XMP_NS) && name == "Thumbnails"
+            })
+            .unwrap_or_default()
+            .into()
         }
         Ok(_) => packet,
         Err(_) => Vec::new(),

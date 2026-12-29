@@ -41,3 +41,14 @@ pub fn format_ms(values: &[f64]) -> String {
         sorted.len()
     )
 }
+
+/// The middle, the slowest tenth and the worst.
+pub fn felt(values: &[f64]) -> String {
+    format!(
+        "middle {:.2} ms, slowest tenth {:.2}, worst {:.2} (n={})",
+        percentile(values, 0.5),
+        percentile(values, 0.9),
+        percentile(values, 1.0),
+        values.len()
+    )
+}
