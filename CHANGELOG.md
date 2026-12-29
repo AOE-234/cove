@@ -2,6 +2,15 @@
 
 All notable changes to **Cove** are listed here. Cove is built on [prev](https://github.com/scrambletoolsllc/prev) (v2.4.2) and [MuPDF](https://mupdf.com).
 
+## 1.0.2 (2026-12-28)
+
+If you have 1.0.1 (or 0.14.24–1.0.0), Cove downloads this update for you.
+
+- **Undo and Redo wait while pages change.** If you press Undo or Redo while pages are being added, deleted, moved, or turned, Cove remembers one press and carries it out as soon as the pages are ready instead of ignoring it.
+- **Cove quits right after you close a window.** Quitting, logging out, or shutting down your Mac right after closing a window now quits the app instead of rarely reopening that window and staying open. Nothing was lost.
+- **Photos stay in view when you open Markup.** While Markup gets ready on a photo, the photo stays on screen instead of disappearing for a moment on a slow Mac.
+- **Photos in PDFs open a little sooner.** PDF pages with photos, such as phone photos of student work, show up a little sooner.
+
 ## 1.0.1 (2026-12-28)
 
 If you have 1.0.0 (or 0.14.24–0.14.31), Cove downloads this update for you.
