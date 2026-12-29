@@ -83,8 +83,7 @@ jobs:
           TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast -- \
             --skip app::place_tests::reading_bar_tests::ui_invariants::
           both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
-          cargo test "${both[@]}" --test save_safety update_311
-          cargo test "${both[@]}" --test menu_macos
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test "${both[@]}" --no-fail-fast --lib --test save_safety --test ui_invariants --test menu_macos --test update_restart_question -- updates:: update_3 review_319
           ruby crates/prev-app/updater/tests/run.rb
           ruby tools/tests/release.rb
 
@@ -171,8 +170,7 @@ jobs:
           mkdir -p /private/tmp/cove-ci-tmp
           TMPDIR=/private/tmp/cove-ci-tmp cargo test --workspace --locked --no-fail-fast
           both=(--locked -p prev -p prev-app --features prev/public-updates,prev-app/public-updates)
-          cargo test "${both[@]}" --test save_safety update_311
-          cargo test "${both[@]}" --test menu_macos
+          TMPDIR=/private/tmp/cove-ci-tmp cargo test "${both[@]}" --no-fail-fast --lib --test save_safety --test ui_invariants --test menu_macos --test update_restart_question -- updates:: update_3 review_319
           ruby crates/prev-app/updater/tests/run.rb
           ruby tools/tests/release.rb
           cargo clean --profile dev
