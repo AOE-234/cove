@@ -391,6 +391,9 @@ fn other_windows_can_change_bookmarks_while_clear_bookmarks_asks() {
 
 #[test]
 fn bookmarks_that_could_not_be_read_at_opening_are_kept() {
+    if !super::save_tests::alone() {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt;
     let (_dir, path, mut pdf) = open_pages("marked.pdf", 3);
     let _ = pdf.update(Message::ToggleBookmark(0));

@@ -34,6 +34,9 @@ fn listed(window: &PdfWindow) -> Vec<(usize, String)> {
 
 #[test]
 fn a_change_goes_into_the_file_as_it_stands_not_over_it() {
+    if !super::super::save_tests::alone() {
+        return;
+    }
     let (_dir, path, mut a) = open(&WIDTHS);
     let list = bookmarks::default_path().unwrap();
     let _ = a.toggle_bookmark(1);
@@ -64,6 +67,9 @@ fn a_change_goes_into_the_file_as_it_stands_not_over_it() {
 /// list becomes another one with bookmarks of its own.
 #[test]
 fn a_page_change_waiting_for_its_save_renumbers_the_list_in_use_then() {
+    if !super::super::save_tests::alone() {
+        return;
+    }
     let (dir, path, mut a) = open(&WIDTHS);
     let first = prev_store::paths::Locations::defaults().unwrap();
     let mut second = first.clone();
@@ -110,6 +116,9 @@ fn a_page_change_waiting_for_its_save_renumbers_the_list_in_use_then() {
 
 #[test]
 fn a_name_being_typed_at_the_switch_does_not_go_into_the_other_list() {
+    if !super::super::save_tests::alone() {
+        return;
+    }
     use prev_store::note_folders::{NoteFolder, NoteFolderStore};
     let (dir, path, mut a) = open(&WIDTHS);
     let first = prev_store::paths::Locations::defaults().unwrap();

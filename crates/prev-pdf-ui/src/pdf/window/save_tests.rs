@@ -16,6 +16,24 @@ pub(in crate::pdf) fn isolate_stores() {
     );
 }
 
+/// Runs a test that moves the lists of bookmarks, or writes over them, again in
+/// a process of its own, as all tests of one share them. True there; false in
+/// the first, where it is done.
+pub(in crate::pdf) fn alone() -> bool {
+    const ALONE: &str = "COVE_LISTS_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .env(ALONE, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success() && said.contains("1 passed"), "{said}");
+    false
+}
+
 fn name_field(path: &std::path::Path) -> prev_pdf::annotation::Field {
     MupdfEngine
         .open(path)

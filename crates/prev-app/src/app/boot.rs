@@ -466,8 +466,28 @@ mod tests {
     }
 }
 
+/// Where the lists are kept is one for all tests of a process: those that read
+/// it from the settings, or move the lists, take turns and start afresh.
+#[cfg(test)]
+#[allow(
+    clippy::disallowed_methods,
+    reason = "Remove only the lists in the tests' own folder"
+)]
+fn lists_turn() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let turn = TURN.lock().unwrap_or_else(|poison| poison.into_inner());
+    let first = prev_store::paths::Locations::defaults().unwrap();
+    let settings = settings::default_path().unwrap();
+    for file in [&settings, &first.bookmarks, &first.note_folders] {
+        let _ = std::fs::remove_file(file);
+    }
+    prev_store::paths::set_locations(first);
+    turn
+}
+
 #[test]
 fn single_startup_recent_read() {
+    let _turn = lists_turn();
     let (prev, _) = Prev::boot(vec!["example.pdf".into()]);
     assert_eq!(prev::recents_macos::RECENT_READS.get(), 1);
     assert_eq!(prev.open_batches.len(), 1);
@@ -478,6 +498,7 @@ fn single_startup_recent_read() {
 #[test]
 fn note_folders_are_found_wherever_the_bookmarks_moved() {
     use prev_store::note_folders::{self, NoteFolder};
+    let _turn = lists_turn();
     let first = prev_store::paths::Locations::defaults().unwrap();
     let document = Path::new("/docs/graded.pdf");
     let folder = NoteFolder {
@@ -489,7 +510,7 @@ fn note_folders_are_found_wherever_the_bookmarks_moved() {
     let mut store = NoteFolderStore::default();
     store.replace(document, vec![folder.clone()]);
     store.save_to(&first.note_folders).unwrap();
-    let [cloud, desk] = ["cloud", "desk"].map(|name| {
+    let [cloud, desk] = ["cloud", "office"].map(|name| {
         let place = first.bookmarks.with_file_name(name);
         std::fs::create_dir_all(&place).unwrap();
         place
@@ -519,6 +540,7 @@ fn note_folders_are_found_wherever_the_bookmarks_moved() {
 #[test]
 fn bookmarks_come_along_to_another_place() {
     use prev_store::bookmarks::{BookmarkStore, default_path};
+    let _turn = lists_turn();
     let first = prev_store::paths::Locations::defaults().unwrap().bookmarks;
     let document = Path::new("/docs/graded.pdf");
     let mut store = BookmarkStore::default();

@@ -248,6 +248,9 @@ fn a_shorter_file_drops_the_bookmarks_it_has_no_pages_for() {
 
 #[test]
 fn moving_pages_never_drops_bookmarks_that_could_not_be_read_at_opening() {
+    if !super::super::save_tests::alone() {
+        return;
+    }
     use std::os::unix::fs::PermissionsExt;
     let store = bookmarks::default_path().unwrap();
     let mode = |mode| {
