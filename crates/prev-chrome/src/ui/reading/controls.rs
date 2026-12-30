@@ -259,13 +259,15 @@ impl Control {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Reading {
     /// The app owns this split, including the empty chooser.
     pub comparison: Option<SplitOrientation>,
     pub locks: ViewLocks,
     pub zoom_notice: bool,
     pub viewport_hand: Option<bool>,
+    /// The window's display's pixels to a point.
+    pub device_scale: f32,
     pub speed: ScrollSpeed,
     pub mode: LinkedScrollMode,
     pub linked: LinkedScroll,

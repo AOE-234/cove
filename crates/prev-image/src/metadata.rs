@@ -539,14 +539,23 @@ fn clear_heif(
     file: &mut [u8],
     sweep: &mut crate::details::Sweep,
 ) -> Result<(), crate::exif_edit::ExifError> {
-    if let Ok(Some(exif)) = crate::exif_read::photo(file) {
+    // Notes that cannot be read may still name a place.
+    let exif = crate::exif_read::photo(file).map_err(|()| crate::exif_edit::ExifError)?;
+    if let Some(exif) = exif {
         let old = exif.buf();
         let mut cleaned = old.to_vec();
         sweep.tiff(&mut cleaned)?;
         if cleaned != old {
-            let at = file.windows(old.len()).position(|part| part == old);
-            let at = at.ok_or(crate::exif_edit::ExifError)?;
-            file[at..at + cleaned.len()].copy_from_slice(&cleaned);
+            let next = |file: &[u8], from: usize| {
+                let mut parts = file[from..].windows(old.len());
+                Some(from + parts.position(|part| part == old)?)
+            };
+            let mut found = Some(next(file, 0).ok_or(crate::exif_edit::ExifError)?);
+            while let Some(at) = found {
+                let end = at + old.len();
+                file[at..end].copy_from_slice(&cleaned);
+                found = next(file, end);
+            }
         }
     }
     for at in crate::xmp::heif_packets(file) {
@@ -605,7 +614,14 @@ fn splice(text: &str, mut edits: Vec<(std::ops::Range<usize>, String)>) -> Strin
     out
 }
 
+/// Without the control characters XML cannot hold, which pasted text can have.
 fn escape(text: &str) -> String {
+    let held = |c: &char| match c {
+        '\t' | '\n' | '\r' => true,
+        '\u{fffe}' | '\u{ffff}' => false,
+        _ => *c >= ' ',
+    };
+    let text: String = text.chars().filter(held).collect();
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

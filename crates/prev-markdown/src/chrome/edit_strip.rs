@@ -1,5 +1,5 @@
-//! The row under the bar while editing: formatting, the pane choice, Done and
-//! Save. Bold, Italic, Heading and List show first and the rest wait in More.
+//! The row under the bar while editing: formatting, the pane choice in the
+//! middle of the window, Done and Save. Bold, Italic, Heading and List show first and the rest wait in More.
 //! Too narrow for one row, the formatting takes a second one.
 use super::*;
 use crate::shortcuts::{self, Format};
@@ -8,8 +8,9 @@ use iced::widget::column;
 
 const TOOL: f32 = 28.;
 const INSET: f32 = 6.;
-const BESIDE: f32 = 400.;
-const TITLED: f32 = 456.;
+/// The room beside the switcher that holds the tools on one side of it and
+/// Done and Save on the other, each in an equal half.
+const BESIDE: f32 = 340.;
 /// The heights of its rows: the second holds the tools a narrow window has
 /// no room for beside the pane switcher.
 const FIRST_ROW: f32 = 36.;
@@ -139,14 +140,9 @@ impl MarkdownWindow {
 
     /// The room beside the pane switcher.
     fn edit_strip_room(&self, width: f32) -> f32 {
-        let (pane, allow_split) = self.edit_pane(width);
+        let (_, allow_split) = self.edit_pane(width);
         let segments = if allow_split { 200. } else { 134. };
-        let flip = if width >= 900. && pane == crate::edit::EditPane::Split {
-            32.
-        } else {
-            0.
-        };
-        width - segments - flip
+        width - segments
     }
 
     /// One or two rows of tools and the line under them.
@@ -162,26 +158,6 @@ impl MarkdownWindow {
     pub(crate) fn edit_strip(&self, width: f32) -> Element<'_, Message> {
         use crate::edit::EditPane;
         let dirty = self.edit.is_dirty();
-        let status_label = if self.edit.saving {
-            crate::fl!("markdown-saving")
-        } else if dirty {
-            crate::fl!("markdown-edited")
-        } else {
-            crate::fl!("markdown-saved")
-        };
-        let status = text(status_label).size(12).style(|t| text::Style {
-            color: Some(bar::paper_hint(t)),
-        });
-        let title = text(crate::fl!("markdown-editing"))
-            .size(12)
-            .font(iced::Font {
-                weight: iced::font::Weight::Semibold,
-                ..ui::font::TEXT
-            })
-            .style(|t| text::Style {
-                color: Some(bar::ink(t)),
-            });
-
         let (effective_pane, allow_split) = self.edit_pane(width);
         let mut segs = row![].spacing(2).align_y(Center);
         let seg = |label: String, pane: EditPane| {
@@ -204,15 +180,16 @@ impl MarkdownWindow {
             &[EditPane::Source, EditPane::Preview]
         };
         let chosen = panes.iter().position(|&pane| pane == effective_pane);
-        let switcher_box = container(bar::pill::track(segs, panes.len(), chosen))
-            .padding(2)
+        let switcher = container(bar::pill::track(segs, panes.len(), chosen))
+            .padding(1)
             .style(|t| {
-                let s = ui::Scheme::of(t);
-                container::Style::default()
-                    .background(s.tab_well)
-                    .border(iced::border::rounded(8))
+                doc::field(t).border(
+                    iced::border::rounded(8.)
+                        .width(1.)
+                        .color(bar::search_outline(t)),
+                )
             });
-        let switcher: Element<'_, Message> = if width >= 900. && effective_pane == EditPane::Split {
+        let flip = (width >= 900. && effective_pane == EditPane::Split).then(|| {
             let next = self.split_orientation.toggled();
             let (sym, tip) = match self.split_orientation {
                 prev_store::settings::SplitOrientation::Vertical => {
@@ -222,7 +199,7 @@ impl MarkdownWindow {
                     ("rectangle.split.2x1", "Switch to Side by Side Split")
                 }
             };
-            let flip = bar::hover(
+            bar::hover(
                 button(
                     container(bar::sf_symbol(
                         sym,
@@ -240,11 +217,8 @@ impl MarkdownWindow {
                 .on_press(Message::SetSplitOrientation(next))
                 .style(|t, status| bar::menu_row_style(t, status, false)),
                 tip.to_owned(),
-            );
-            row![switcher_box, flip].spacing(6).align_y(Center).into()
-        } else {
-            switcher_box.into()
-        };
+            )
+        });
 
         let done_btn = button(container(text(crate::fl!("reading-done")).size(12)).center_y(24))
             .height(24)
@@ -273,7 +247,7 @@ impl MarkdownWindow {
                     } else {
                         s.disabled
                     };
-                    (s.tool_sel, ink)
+                    (iced::Color::TRANSPARENT, ink)
                 } else {
                     match status {
                         button::Status::Hovered => (s.filled_hover, s.on_filled),
@@ -295,26 +269,18 @@ impl MarkdownWindow {
             ),
         );
 
-        let right = row![done_btn, save_btn].spacing(6).align_y(Center);
-        let room = self.edit_strip_room(width);
-        let one_row = room >= BESIDE;
+        let right = row![flip, space().width(Fill), done_btn, save_btn]
+            .width(Fill)
+            .spacing(6)
+            .align_y(Center);
         let tools = row![self.format_tools()].padding(padding::left(-INSET));
-        let mut first = row![].spacing(8).align_y(Center);
-        let mut second = None;
-        if one_row {
-            first = first.push(tools).push(space().width(2));
+        let (left, second): (Element<'_, Message>, _) = if self.edit_strip_room(width) >= BESIDE {
+            (tools.width(Fill).into(), None)
         } else {
-            second = Some(container(tools).height(SECOND_ROW).padding([0, 14]));
-        }
-        if !one_row || room >= TITLED {
-            first = first.push(title);
-        }
-        first = first
-            .push(status)
-            .push(space().width(Fill))
-            .push(switcher)
-            .push(space().width(Fill))
-            .push(right);
+            let second = container(tools).height(SECOND_ROW).padding([0, 14]);
+            (space().width(Fill).into(), Some(second))
+        };
+        let first = row![left, switcher, right].spacing(8).align_y(Center);
         let first = container(first)
             .height(FIRST_ROW)
             .padding([0, 14])

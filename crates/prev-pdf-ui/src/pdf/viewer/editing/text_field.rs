@@ -88,7 +88,7 @@ impl OpenText {
         });
     }
 
-    fn show_title(&mut self, title: &str) {
+    pub(super) fn show_title(&mut self, title: &str) {
         self.title = text_editor::Content::with_text(title);
         self.title
             .perform(text_editor::Action::Move(text_editor::Motion::DocumentEnd));
@@ -216,8 +216,7 @@ impl PdfViewer {
 
     pub(super) fn press_field(&mut self, page: usize, field: Field) -> Task<PdfMessage> {
         let activate = matches!(field.kind, FieldKind::Checkbox | FieldKind::Radio);
-        self.focus_field(page, field);
-        if activate {
+        if self.focus_field(page, field) && activate {
             self.toggle_field()
         } else {
             Task::none()
@@ -252,7 +251,7 @@ impl PdfViewer {
         )
     }
 
-    pub(super) fn commit_field(&mut self) -> Task<PdfMessage> {
+    pub(super) fn finish_field(&mut self) -> Task<PdfMessage> {
         self.edit.pending_tab = None;
         let Some(edit) = self.edit.field.take() else {
             return Task::none();
@@ -675,7 +674,7 @@ impl PdfViewer {
         ))
     }
 
-    pub(super) fn commit_text(&mut self) -> Task<PdfMessage> {
+    pub(super) fn finish_text(&mut self) -> Task<PdfMessage> {
         let open = std::mem::take(&mut self.edit.open);
         let Some(edit) = self.edit.text.take() else {
             return Task::none();

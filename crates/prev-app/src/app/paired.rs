@@ -289,6 +289,7 @@ impl Prev {
             let hand = window.toolbar_hand();
             let choosing = window.choosing();
             let active = window.active_tab().id;
+            let device_scale = window.device_scale;
             // An inactive pane has its peer's divider and scroll bars.
             // Clear both when the comparison ends.
             for tab in &mut window.tabs {
@@ -318,6 +319,7 @@ impl Prev {
                     continue;
                 };
                 reading.comparison = orientation;
+                reading.device_scale = device_scale;
                 // A passive page's scroller takes presses to pan, not to
                 // select text. A pan under way stays one.
                 let pans = hand

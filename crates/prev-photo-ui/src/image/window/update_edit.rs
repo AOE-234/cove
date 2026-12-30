@@ -146,11 +146,15 @@ impl ImageWindow {
 
     pub(super) fn photo_changed(&mut self, index: usize) {
         // No pixels were edited. Leave live reload free to show the new file.
-        self.notice = Some(crate::fl!(
+        self.notice = Some(self.changed_words(index));
+    }
+
+    fn changed_words(&self, index: usize) -> String {
+        crate::fl!(
             "image-save-failed",
             path = self.items[index].path.display().to_string(),
             error = "the file changed on disk"
-        ));
+        )
     }
 
     pub(in super::super) fn edit_at(&mut self, index: usize, edit: Edit) -> Task<Message> {
@@ -219,13 +223,6 @@ impl ImageWindow {
             self.pending_edits.push((index, edit, identity));
             return self.load_item_now(index);
         }
-        if is_current {
-            match edit {
-                Edit::Color(adjust) => self.color = adjust,
-                Edit::ResetColor => self.color = ColorAdjust::default(),
-                _ => {}
-            }
-        }
         if self.item_is_marked(index) {
             self.notice = Some(crate::fl!("image-marked-no-edit"));
             return Task::none();
@@ -242,6 +239,13 @@ impl ImageWindow {
                 self.notice = Some(crate::fl!("image-cannot-edit"));
             }
             return Task::none();
+        }
+        if is_current {
+            match edit {
+                Edit::Color(adjust) => self.color = adjust,
+                Edit::ResetColor => self.color = ColorAdjust::default(),
+                _ => {}
+            }
         }
         // Drop any pre-edit fitted neighbor copy so edited pixels always win.
         self.items[index].fitted = None;
@@ -513,10 +517,11 @@ impl ImageWindow {
                     Message::FullRendered(index, load, generation, frame, thumbnail, handle)
                 }
                 Ok(None) => Message::FullStopped(index, load, generation),
-                Err(_) => Message::Saved(
+                Err(_) => Message::FullFailed(
                     index,
+                    load,
                     generation,
-                    Err(crate::fl!("image-rendering-stopped")),
+                    crate::fl!("image-rendering-stopped"),
                 ),
             },
         )
@@ -645,15 +650,18 @@ impl ImageWindow {
             });
             return Task::none();
         };
+        // A save that cannot start has failed: closing then asks.
         let Some(revision) = shown.image.revision.clone() else {
-            return Task::none();
+            let changed = self.changed_words(index);
+            return self.on_saved(index, generation, Err(changed));
         };
         if self
             .shared_files
             .get(&index)
             .is_some_and(|file| !file.acquire())
         {
-            return Task::none();
+            let elsewhere = siblings::EDITED_IN_ANOTHER_TAB.into();
+            return self.on_saved(index, generation, Err(elsewhere));
         }
         let keep_original = !editor.original_kept;
         let frame = Arc::clone(frame);
@@ -757,7 +765,7 @@ impl ImageWindow {
         ) {
             return Task::none();
         }
-        let path = self.items[index].path.clone();
+        let (path, load) = (self.items[index].path.clone(), self.items[index].load);
         let revision = self.shown().and_then(|s| s.image.revision.clone());
         Task::perform(
             spawn(move || {
@@ -774,7 +782,7 @@ impl ImageWindow {
             move |result| {
                 let (details, writable, versions) =
                     result.unwrap_or_else(|_| (metadata::read(&[]), false, Vec::new()));
-                Message::InspectorLoaded(index, details, writable, versions)
+                Message::InspectorRead(index, load, details, writable, versions)
             },
         )
     }

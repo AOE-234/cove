@@ -62,6 +62,7 @@ impl MarkdownWindow {
     }
 
     pub(super) fn toggle_front(&mut self) -> Task<Message> {
+        let closed = self.close_passage();
         self.front.open = !self.front.open;
         self.set_items(&Arc::clone(&self.source));
         self.content_revision += 1;
@@ -83,7 +84,7 @@ impl MarkdownWindow {
             .collect();
         let mut anchor = self.geometry.anchor();
         anchor.block = None;
-        self.restore(anchor)
+        Task::batch([closed, self.restore(anchor)])
     }
 
     /// The page with the line that stands above it.

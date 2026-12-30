@@ -108,7 +108,7 @@ fn pictures(folder: &Path) -> Vec<u32> {
         .collect()
 }
 
-fn replaced(path: &Path, widths: &[u32]) {
+pub(super) fn replaced(path: &Path, widths: &[u32]) {
     let (_dir, new, _window) = open(widths);
     let beside = path.with_extension("new");
     std::fs::copy(new, &beside).unwrap();

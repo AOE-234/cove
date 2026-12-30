@@ -24,6 +24,41 @@ pub(super) fn read(text: &str) -> impl Iterator<Item = (Event<'_>, Range<usize>)
         .map(move |(event, range)| (event, start + range.start..start + range.end))
 }
 
+/// The addresses links and pictures are given elsewhere in a text, by name.
+pub(super) struct Definitions<'a>(Vec<(String, &'a str)>);
+
+fn name(words: &str) -> String {
+    let words: Vec<_> = words.split_whitespace().collect();
+    words.join(" ").to_lowercase()
+}
+
+pub(super) fn definitions(text: &str) -> Definitions<'_> {
+    let text = &text[markdown::front_matter(text)..];
+    let reader = Parser::new_ext(text, options());
+    let named = reader.reference_definitions().iter();
+    Definitions(
+        named
+            .map(|(n, at)| (name(n), &text[at.span.clone()]))
+            .collect(),
+    )
+}
+
+impl Definitions<'_> {
+    /// Those that `words` may name, one on each line.
+    pub(super) fn used_in(&self, words: &str) -> String {
+        if self.0.is_empty() || !words.contains('[') {
+            return String::new();
+        }
+        let words = name(words);
+        let used = self
+            .0
+            .iter()
+            .filter(|(name, _)| words.contains(name.as_str()));
+        used.map(|(_, line)| format!("{}\n", line.trim_end()))
+            .collect()
+    }
+}
+
 type Edits = Vec<(Range<usize>, String)>;
 
 /// `text` with `format` put on or taken off `selection`, and what is selected

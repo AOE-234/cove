@@ -19,6 +19,7 @@ const INDEX: &str = "index.toml";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Version {
     /// File name inside the document's version folder.
+    #[serde(deserialize_with = "crate::plain_name")]
     pub file: String,
     /// Seconds since the Unix epoch.
     pub saved_at: u64,
@@ -56,8 +57,9 @@ impl Index {
             (Some(holder), _) => same_file(holder, &mark(found)),
             // Indexes from before the file was recorded: Cove wrote it in the
             // same moment as it kept its last version.
-            (None, Some(last)) => u64::try_from(found.mtime_sec)
-                .is_ok_and(|wrote| (last.saved_at..last.saved_at + 2).contains(&wrote)),
+            (None, Some(last)) => u64::try_from(found.mtime_sec).is_ok_and(|wrote| {
+                (last.saved_at..last.saved_at.saturating_add(2)).contains(&wrote)
+            }),
             (None, None) => false,
         }
     }
@@ -159,10 +161,14 @@ impl VersionStore {
             return Ok(());
         }
         let folder = self.folder(document);
+        std::fs::rename(folder.join(INDEX), Self::aside_in(&folder))
+    }
+
+    fn aside_in(folder: &Path) -> PathBuf {
         let free = (now()..)
             .map(|seconds| folder.join(format!("index-unreadable-{seconds}.toml")))
             .find(|aside| !aside.exists());
-        std::fs::rename(folder.join(INDEX), free.expect("a free name"))
+        free.expect("a free name")
     }
 
     fn save_index(&self, document: &Path, index: &Index) -> io::Result<()> {
@@ -252,7 +258,7 @@ impl VersionStore {
     fn keep_open(&self, document: &Path, file: std::fs::File) -> io::Result<Version> {
         // From the open file, so the record names the very bytes kept.
         let opened = FileIdentity::from_metadata(&file.metadata()?);
-        let found = opened.require_at(document).is_ok().then_some(opened);
+        let found = opened.require_at(document).is_ok().then(|| opened.clone());
         let _lock = self.lock()?;
         let _ = self.move_late(document);
         let folder = self.folder(document);
@@ -272,7 +278,7 @@ impl VersionStore {
             }
             sequence += 1;
         };
-        let size = original::copy(file, &folder.join(&name))?;
+        let size = original::copy(file, &folder.join(&name), &opened)?;
         let line = index.versions.last().map_or(0, |last| last.line);
         let same = found.as_ref().is_some_and(|found| index.holds(found));
         let version = Version {
@@ -302,6 +308,17 @@ impl VersionStore {
             .join("pending-version-cleanup")
             .join(format!("{:016x}", stable_hash(&path_bytes(&self.root))))
             .join(format!("{:016x}.toml", stable_hash(&path_bytes(document)))))
+    }
+
+    /// Held while records are read and changed, always after the store's own.
+    fn lock_records(&self, document: &Path) -> io::Result<crate::StoreLock> {
+        let ledger = self.cleanup_ledger(document)?;
+        paths::refuse_real_folder_in_tests(&ledger);
+        let folder = ledger.parent().expect("a record is in a folder");
+        std::fs::create_dir_all(folder)?;
+        let folder = std::fs::File::open(folder)?;
+        folder.lock()?;
+        Ok(crate::StoreLock(folder))
     }
 
     /// Earlier paths whose versions may still exist after a rename.
@@ -335,6 +352,7 @@ impl VersionStore {
         document: &Path,
         previous_paths: &[PathBuf],
     ) -> io::Result<()> {
+        let _records = self.lock_records(document)?;
         self.set_pending(&PendingCleanup {
             document: document.to_path_buf(),
             previous_paths: previous_paths.to_vec(),
@@ -363,18 +381,49 @@ impl VersionStore {
         if old_path == new_path {
             return Ok(());
         }
-        let moved = self
-            .lock_within(Duration::from_millis(250))
-            .and_then(|_lock| self.move_locked(old_path, new_path));
-        let mut pending = self.pending(old_path)?;
+        let held = self.lock_within(Duration::from_millis(250));
+        let _records = self.lock_records(new_path)?;
+        let pending = self.pending(old_path);
+        // Given back its earlier name, which its versions never left.
+        let missing = |path| matches!(self.folder(path).try_exists(), Ok(false));
+        let back = missing(old_path)
+            && pending
+                .as_ref()
+                .is_ok_and(|pending| pending.unmoved_paths.iter().any(|path| path == new_path));
+        let unread = self.unread(new_path).unwrap_or(true);
+        let moved = held.and_then(|_lock| {
+            if back {
+                Ok(())
+            } else {
+                self.move_locked(old_path, new_path)
+            }
+        });
+        let mut pending = pending?;
         let known = !pending.previous_paths.is_empty() || !pending.unmoved_paths.is_empty();
+        pending
+            .unmoved_paths
+            .retain(|path| path != old_path && !(back && path == new_path));
         if moved.is_err() {
             pending.unmoved_paths.push(old_path.to_path_buf());
+        }
+        // Copies a redaction could not delete stay on record, whichever file
+        // they came from. The other late versions there are another file's.
+        let listed = Self::read_index(&self.folder(new_path)).is_some();
+        let cleared = moved.is_ok() && !unread && !back && (listed || missing(new_path));
+        for path in self.pending(new_path)?.previous_paths {
+            if !(cleared && path == new_path) && !pending.previous_paths.contains(&path) {
+                pending.previous_paths.push(path);
+            }
         }
         pending.document = new_path.to_path_buf();
         self.set_pending(&pending)?;
         if known {
-            self.set_pending_cleanup(old_path, &[])?;
+            pending = PendingCleanup {
+                document: old_path.to_path_buf(),
+                previous_paths: Vec::new(),
+                unmoved_paths: Vec::new(),
+            };
+            self.set_pending(&pending)?;
         }
         match moved {
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => Ok(()),
@@ -390,6 +439,10 @@ impl VersionStore {
     /// Tries again to bring the versions left under earlier names, unless
     /// `document` has kept versions of its own since, which stay instead.
     fn move_late(&self, document: &Path) -> io::Result<()> {
+        if self.pending(document)?.unmoved_paths.is_empty() {
+            return Ok(());
+        }
+        let _records = self.lock_records(document)?;
         let mut pending = self.pending(document)?;
         if pending.unmoved_paths.is_empty() || !pending.previous_paths.is_empty() {
             return Ok(());
@@ -452,6 +505,25 @@ impl VersionStore {
         index.path = new_path.to_path_buf();
         if old_folder == new_folder {
             return self.save_index(new_path, &index);
+        }
+        if self.unread(new_path)? {
+            // Copies without a list that can be read come along, unlisted. The
+            // list goes last: until then another try knows of all the others.
+            for entry in std::fs::read_dir(&new_folder)? {
+                let entry = entry?;
+                let name = entry.file_name();
+                if name == INDEX {
+                    continue;
+                }
+                let mut beside = old_folder.join(&name);
+                let mut other = 0;
+                while beside.try_exists()? {
+                    other += 1;
+                    beside = old_folder.join(format!("{other}-{}", name.to_string_lossy()));
+                }
+                std::fs::rename(entry.path(), beside)?;
+            }
+            std::fs::rename(new_folder.join(INDEX), Self::aside_in(&old_folder))?;
         }
         if new_folder.exists() {
             std::fs::remove_dir_all(&new_folder)?;

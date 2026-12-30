@@ -147,15 +147,34 @@ fn a_future_sidebar_does_not_erase_neighboring_places() {
     let text = std::fs::read_to_string(&path)
         .unwrap()
         .replace("bookmarks", "future_panel");
+    let text = format!("future = \"kept\"\n{text}");
     std::fs::write(&path, text).unwrap();
 
     let mut reopened = Places::new(Some(path.clone()));
     assert_eq!(reopened.get(Path::new("a.pdf")), Some(place(1)));
     assert_eq!(reopened.get(Path::new("c.pdf")), Some(place(3)));
     reopened.remember(Path::new("d.pdf"), place(4)).unwrap();
-    let mut saved = Places::new(Some(path));
+    let mut saved = Places::new(Some(path.clone()));
     assert_eq!(saved.get(Path::new("a.pdf")), Some(place(1)));
     assert_eq!(saved.get(Path::new("c.pdf")), Some(place(3)));
+
+    // What only a later Cove understands is still there for it.
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("future = \"kept\"") && text.contains("future_panel"));
+    std::fs::write(&path, text.replace("future_panel", "bookmarks")).unwrap();
+    let mut later = Places::new(Some(path.clone()));
+    assert_eq!(later.get(Path::new("b.pdf")), Some(middle));
+
+    // A new place for the same file takes its row, and Clear takes all.
+    std::fs::write(&path, &text).unwrap();
+    let mut here = Places::new(Some(path.clone()));
+    here.remember(Path::new("b.pdf"), place(5)).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("b.pdf").count(), 1);
+    std::fs::write(&path, text.replace("zoom", "future_zoom")).unwrap();
+    let mut here = Places::new(Some(path.clone()));
+    here.clear().unwrap();
+    assert!(!std::fs::read_to_string(&path).unwrap().contains(".pdf"));
 }
 
 #[test]

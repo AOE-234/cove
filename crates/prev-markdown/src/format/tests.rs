@@ -249,7 +249,8 @@ fn lines_between_dividers_are_formatted_and_ticked_like_any_other() {
         let at = below.find("bold").unwrap();
         assert!(active(&below, &(at..at + 4), Bold), "{below:?}");
 
-        let first = format!("{mark}\nbig: **bold**\n{mark}\n- [ ] one\n");
+        let is = if mark == "---" { ":" } else { " =" };
+        let first = format!("{mark}\nbig{is} **bold**\n{mark}\n- [ ] one\n");
         let at = first.find("bold").unwrap();
         assert!(!active(&first, &(at..at + 4), Bold));
         let ticked = tick(&first, 0, false).unwrap();

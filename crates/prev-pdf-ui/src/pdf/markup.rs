@@ -256,7 +256,10 @@ pub fn eraser_hits(annotation: &Annotation, a: Point, b: Point, slop: f32) -> bo
 
 fn eraser_hits_in(annotation: &Annotation, bounds: Rect, a: Point, b: Point, slop: f32) -> bool {
     let reach = slop + annotation.style.line_width / 2.0;
-    if !annotation.kind.is_editable() || clip_segment(expand(bounds, reach), a, b).is_none() {
+    if !annotation.kind.is_editable()
+        || is_mask(annotation)
+        || clip_segment(expand(bounds, reach), a, b).is_none()
+    {
         return false;
     }
     let near = |u: Point, v: Point| {
@@ -495,7 +498,7 @@ pub fn resized(rect: Rect, x: i8, y: i8, dx: f32, dy: f32, keep_ratio: bool) -> 
         1 => target.y1 = (rect.y1 + dy).max(rect.y0 + 4.0),
         _ => {}
     }
-    if keep_ratio && x != 0 && y != 0 && rect.height() > 0.0 {
+    if keep_ratio && x != 0 && y != 0 && rect.width() > 0.0 && rect.height() > 0.0 {
         let ratio = rect.width() / rect.height();
         let height = target.width() / ratio;
         if y == -1 {
@@ -1181,6 +1184,11 @@ mod tests {
         assert_eq!(
             resized(area, -1, 0, -5.0, 20.0, false),
             rect(5.0, 10.0, 110.0, 60.0)
+        );
+        // An upright stroke has no shape to keep, yet stays on the page.
+        assert_eq!(
+            resized(rect(10.0, 10.0, 10.0, 60.0), 1, 1, 20.0, 5.0, true),
+            rect(10.0, 10.0, 30.0, 65.0)
         );
         // A side dragged past the other stops short of it.
         assert_eq!(

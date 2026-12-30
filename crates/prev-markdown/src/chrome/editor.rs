@@ -53,17 +53,19 @@ impl MarkdownWindow {
         if pane == EditPane::Preview {
             return self.document(theme, width);
         }
-        let editor_font_size = (f32::from(self.font_size) * 0.875).clamp(11.0, 28.0);
+        let editor_font_size = crate::landing::editor_size(self.font_size);
         let hl_settings = ui::Scheme::of(theme);
         let buffer = self.edit.content.as_ref().expect("active Markdown editor");
         let editor = iced::widget::text_editor(&buffer.editor)
             .id(self.edit.editor_id.clone())
             .font(iced::Font::MONOSPACE)
             .size(editor_font_size)
-            .line_height(iced::widget::text::LineHeight::Relative(1.55))
+            .line_height(iced::widget::text::LineHeight::Relative(
+                crate::landing::EDITOR_LINE,
+            ))
             .height(Fill)
             .padding(iced::Padding {
-                top: 24.0,
+                top: crate::landing::LEAD,
                 right: 32.0,
                 bottom: self.folder.clearance().max(32.),
                 left: 32.0,
@@ -317,7 +319,7 @@ impl MarkdownWindow {
 
 /// What a key does in the source. One that runs a command types nothing, and
 /// goes on to run it.
-pub(super) fn typed(press: KeyPress) -> Option<Binding<Message>> {
+pub(crate) fn typed(press: KeyPress) -> Option<Binding<Message>> {
     use crate::shortcuts::lookup_editing;
     let command = press.modifiers.alt() && lookup_editing(&press.key, press.modifiers).is_some();
     Binding::from_key_press(press)

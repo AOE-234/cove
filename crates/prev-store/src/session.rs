@@ -254,7 +254,7 @@ impl Store {
         }
         // The existing document writer intentionally uses document permissions.
         // Session paths must be private even in the temporary file, from creation.
-        let temp = path.with_extension(format!("{}.pending", std::process::id()));
+        let temp = crate::atomic::temp_sibling(path);
         let mut file = private_options().create_new(true).open(&temp)?;
         let result = (|| {
             file.write_all(text.as_bytes())?;

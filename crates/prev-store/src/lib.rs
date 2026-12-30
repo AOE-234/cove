@@ -27,6 +27,15 @@ fn read_toml<T: Default + serde::de::DeserializeOwned>(path: &std::path::Path) -
     }
 }
 
+/// Only a name: an entry with a way to somewhere else is an odd one.
+fn plain_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name: String = serde::Deserialize::deserialize(deserializer)?;
+    let alone = std::path::Path::new(&name).file_name() == Some(name.as_ref());
+    alone
+        .then_some(name)
+        .ok_or_else(|| serde::de::Error::custom("not a file name"))
+}
+
 /// Keeps a damaged file beside its place before another is written there. An
 /// empty one never replaces a copy with something in it.
 fn keep_unreadable(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {

@@ -130,3 +130,18 @@ fn links_and_shared_permissions_cannot_be_opened_or_overwritten() {
     assert!(store.begin().is_err());
     assert!(!store.enabled());
 }
+
+#[test]
+fn what_an_ended_cove_left_unfinished_never_stops_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.toml");
+    // A number the system gives out again.
+    let left = path.with_extension(format!("{}.pending", std::process::id()));
+    fs::write(&left, b"half").unwrap();
+    let mut store = Store::new(Some(path.clone()));
+    store.begin().unwrap();
+    store.set_enabled(true).unwrap();
+    store.finish(sample(dir.path())).unwrap();
+    let mut next = Store::new(Some(path));
+    assert_eq!(next.begin().unwrap().len(), 1);
+}

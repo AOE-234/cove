@@ -5,7 +5,7 @@ use iced::keyboard::{self, Key, Modifiers, key::Named};
 use iced::mouse::{self, Button, Cursor};
 use iced::widget::{column, text_input};
 use iced::{Element, Event, Length, Pixels, Point, Rectangle, Renderer, Size, Theme};
-use iced_runtime::user_interface::{Cache, UserInterface};
+use iced_runtime::user_interface::{Cache, State, UserInterface};
 use scramble_ui::button::{Kind, button};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -199,6 +199,34 @@ impl Widget<(), Theme, Renderer> for TakesReleases {
 
 #[test]
 fn a_release_taken_elsewhere_ends_the_press() {
+    let plain = || -> Element<'static, ()> {
+        iced::widget::button("A")
+            .width(60)
+            .height(30)
+            .on_press(())
+            .into()
+    };
+    let ours = || -> Element<'static, ()> {
+        button(Kind::Filled, "A")
+            .height(30.)
+            .on_press_maybe(Some(()))
+            .into()
+    };
+    let (above, over) = (Point::new(20., 15.), Point::new(20., 45.));
+    for face in [&plain as &dyn Fn() -> Element<'static, ()>, &ours] {
+        let face = || column![Element::new(TakesReleases), face()];
+        let mut window = Window::new();
+        assert!(window.send(face(), PRESS, over).is_empty());
+        assert_eq!(window.send(face(), RELEASE, over), [()]);
+        window.send(face(), PRESS, over);
+        assert!(window.send(face(), RELEASE, above).is_empty());
+        assert!(window.send(face(), RELEASE, over).is_empty());
+    }
+}
+
+/// It is drawn as let go of at once, with nothing else happening.
+#[test]
+fn a_release_taken_elsewhere_draws_the_button_again() {
     let face = || {
         column![
             Element::new(TakesReleases),
@@ -206,10 +234,24 @@ fn a_release_taken_elsewhere_ends_the_press() {
         ]
     };
     let (above, over) = (Point::new(20., 15.), Point::new(20., 45.));
+    let frame = Event::Window(iced::window::Event::RedrawRequested(
+        std::time::Instant::now(),
+    ));
     let mut window = Window::new();
-    assert!(window.send(face(), PRESS, over).is_empty());
-    assert_eq!(window.send(face(), RELEASE, over), [()]);
     window.send(face(), PRESS, over);
-    assert!(window.send(face(), RELEASE, above).is_empty());
-    assert!(window.send(face(), RELEASE, over).is_empty());
+    window.send(face(), frame, over);
+    let asked = window.with(face(), |view, renderer| {
+        let (state, _) = view.update(
+            &[RELEASE],
+            Cursor::Available(above),
+            renderer,
+            &mut clipboard::Null,
+            &mut Vec::new(),
+        );
+        match state {
+            State::Updated { redraw_request, .. } => redraw_request,
+            State::Outdated => panic!("the view is up to date"),
+        }
+    });
+    assert_eq!(asked, iced::window::RedrawRequest::NextFrame);
 }

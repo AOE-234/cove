@@ -357,3 +357,171 @@ fn a_late_move_never_deletes_copies_whose_list_cannot_be_read() {
     );
     assert_eq!(asides(&folder).len(), 1);
 }
+
+#[test]
+fn a_rename_keeps_the_record_of_unredacted_copies_under_its_new_name() {
+    let (dir, store, old) = setup();
+    let new = dir.path().join("renamed.jpg");
+    let [first, second] = ["earlier.jpg", "earliest.jpg"].map(|name| dir.path().join(name));
+    store.keep(&old).unwrap();
+    store
+        .set_pending_cleanup(&old, std::slice::from_ref(&first))
+        .unwrap();
+    store
+        .set_pending_cleanup(&new, &[first.clone(), second.clone(), new.clone()])
+        .unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    store.relocate(&old, &new).unwrap();
+    // The copies under the new name itself went with the move.
+    assert_eq!(store.pending_cleanup(&new).unwrap(), [first, second]);
+    assert!(store.pending_cleanup(&old).unwrap().is_empty());
+    assert!(store.offered(&new).is_empty());
+    assert_eq!(store.list(&new).len(), 1);
+}
+
+#[test]
+fn a_rename_that_finds_the_store_busy_twice_is_recorded_once() {
+    let (dir, store, old) = setup();
+    let new = dir.path().join("renamed.jpg");
+    let kept = store.keep(&old).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let lock = store.lock().unwrap();
+    store.relocate(&old, &new).unwrap();
+    store.relocate(&new, &old).unwrap();
+    store.relocate(&old, &new).unwrap();
+    drop(lock);
+    let mut waiting = store.pending_cleanup(&new).unwrap();
+    waiting.sort();
+    let once = waiting.len();
+    waiting.dedup();
+    assert_eq!(waiting.len(), once);
+    assert_eq!(store.offered(&new), [kept]);
+}
+
+#[test]
+fn a_name_given_back_keeps_the_versions_that_never_left_it() {
+    let (dir, store, old) = setup();
+    let new = dir.path().join("renamed.jpg");
+    let kept = store.keep(&old).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let lock = store.lock().unwrap();
+    store.relocate(&old, &new).unwrap();
+    drop(lock);
+    std::fs::rename(&new, &old).unwrap();
+    store.relocate(&new, &old).unwrap();
+    assert_eq!(store.offered(&old), std::slice::from_ref(&kept));
+    assert_eq!(store.offered_contents(&old, &kept).unwrap(), b"first");
+    assert!(store.pending_cleanup(&old).unwrap().is_empty());
+}
+
+#[test]
+fn a_rename_never_deletes_copies_whose_list_cannot_be_read() {
+    let (dir, store, old) = setup();
+    let new = dir.path().join("renamed.jpg");
+    for list in ["not [a list", "path = \"/another.jpg\""] {
+        std::fs::write(&old, b"first").unwrap();
+        let folder = store.folder(&new);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("7-0.jpg"), b"unlisted").unwrap();
+        std::fs::write(folder.join(INDEX), list).unwrap();
+        let kept = store.keep(&old).unwrap();
+        std::fs::rename(&old, &new).unwrap();
+        store.relocate(&old, &new).unwrap();
+        assert_eq!(store.offered(&new), [kept]);
+        assert_eq!(std::fs::read(folder.join("7-0.jpg")).unwrap(), b"unlisted");
+        assert_eq!(std::fs::read_to_string(&asides(&folder)[0]).unwrap(), list);
+        store.forget(&new).unwrap();
+        assert!(!folder.exists());
+    }
+}
+
+/// Not even one with the name of a listed copy, however often it is tried.
+#[test]
+fn a_copy_without_a_list_and_with_a_taken_name_outlives_a_rename() {
+    let (dir, store, old) = setup();
+    let new = dir.path().join("renamed.jpg");
+    std::fs::write(&old, b"first").unwrap();
+    let kept = store.keep(&old).unwrap();
+    let folder = store.folder(&new);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(&kept.file), b"unlisted").unwrap();
+    std::fs::write(folder.join(INDEX), "not [a list").unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let _ = store.relocate(&old, &new);
+    let _ = store.keep(&new);
+    let holds = |wanted: &[u8]| {
+        let files = std::fs::read_dir(&folder).unwrap();
+        files
+            .map(|file| std::fs::read(file.unwrap().path()).unwrap())
+            .any(|found| found == wanted)
+    };
+    assert!(holds(b"unlisted") && holds(b"not [a list"));
+    assert_eq!(store.contents(&new, &kept).unwrap(), b"first");
+}
+
+#[test]
+fn a_version_never_names_a_file_outside_its_folder() {
+    let (dir, store, document) = setup();
+    let kept = store.keep(&document).unwrap();
+    let outside = dir.path().join("report.pdf");
+    std::fs::write(&outside, b"another file").unwrap();
+    let index = store.folder(&document).join(INDEX);
+    let text = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, text.replace(&kept.file, "../../report.pdf")).unwrap();
+    for version in store.list(&document) {
+        assert!(store.contents(&document, &version).is_err());
+    }
+    store.prune(Duration::ZERO, 0).unwrap();
+    assert_eq!(std::fs::read(&outside).unwrap(), b"another file");
+}
+
+#[test]
+fn a_date_beyond_all_dates_is_only_not_offered() {
+    let (_dir, store, document) = setup();
+    let mut index = Index {
+        path: document.clone(),
+        ..store.load_index(&document)
+    };
+    index.versions.push(Version {
+        file: "7-0.jpg".into(),
+        saved_at: u64::MAX,
+        size: 5,
+        line: 0,
+    });
+    assert!(!index.holds(&FileIdentity::of_path(&document).unwrap()));
+}
+
+#[test]
+fn a_rename_while_the_versions_cannot_be_reached_is_put_on_record() {
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, store, old) = setup();
+    let new = dir.path().join("renamed.jpg");
+    let kept = store.keep(&old).unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    let allow = |mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(&store.root, mode).unwrap();
+    };
+    allow(0o000);
+    let moved = store.relocate(&old, &new);
+    allow(0o700);
+    assert!(moved.is_err());
+    assert_eq!(store.pending_cleanup(&new).unwrap(), [old]);
+    assert_eq!(store.offered(&new), [kept]);
+}
+
+#[test]
+fn copies_a_redaction_left_without_a_list_stay_on_record() {
+    let (dir, store, old) = setup();
+    let new = dir.path().join("renamed.jpg");
+    let left = store.folder(&new);
+    std::fs::create_dir_all(&left).unwrap();
+    std::fs::write(left.join("7-0.jpg"), b"unredacted").unwrap();
+    store
+        .set_pending_cleanup(&new, std::slice::from_ref(&new))
+        .unwrap();
+    std::fs::rename(&old, &new).unwrap();
+    store.relocate(&old, &new).unwrap();
+    assert!(left.join("7-0.jpg").exists());
+    assert_eq!(store.pending_cleanup(&new).unwrap(), [new]);
+}

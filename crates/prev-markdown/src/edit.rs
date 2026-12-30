@@ -19,8 +19,18 @@ use crate::ui::Scheme;
 /// of the text.
 pub(super) const MARK: &str = "\u{feff}";
 
+/// Whether the file begins with that mark, as far as it can be read.
+pub(super) fn is_marked(path: &Path) -> bool {
+    use std::io::Read;
+    let mut start = [0; MARK.len()];
+    std::fs::File::open(path).is_ok_and(|mut file| file.read_exact(&mut start).is_ok())
+        && start == *MARK.as_bytes()
+}
+
 mod changes;
 use changes::Snapshot;
+mod passage;
+pub(super) use passage::Passage;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditPane {
@@ -133,9 +143,9 @@ impl Buffer {
 /// New lines end as the file's do. The editor ends its own with a line feed
 /// alone and the clipboard with a carriage return as well, so a file would
 /// hold both. A file of one line has no ending to follow.
-fn ended_alike(editor: &text_editor::Content, action: text_editor::Action) -> text_editor::Action {
+fn ended_alike(file: &text_editor::Content, action: text_editor::Action) -> text_editor::Action {
     use text_editor::{Action, Edit, LineEnding};
-    let ending = match editor.line(0).map(|line| line.ending) {
+    let ending = match file.line(0).map(|line| line.ending) {
         Some(ending) if ending != LineEnding::None => ending.as_str(),
         _ => return action,
     };
@@ -196,7 +206,11 @@ pub struct EditState {
     undo_stack: Vec<Snapshot>,
     redo_stack: Vec<Snapshot>,
     pub(super) typing: Option<Instant>,
-    pub(super) landed: Option<(usize, usize)>,
+    /// The part of the page that is open to write in.
+    pub(super) passage: Option<Passage>,
+    pub(super) pair: Option<crate::landing::Pair>,
+    /// The line being put in its place, until what shows is laid out.
+    pub(super) placing: Option<crate::landing::Placing>,
     pub(super) more: bool,
     pub(super) kept: bool,
     pub(super) revert: Option<crate::revert::Reverting>,
@@ -229,7 +243,9 @@ impl Default for EditState {
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             typing: None,
-            landed: None,
+            passage: None,
+            pair: None,
+            placing: None,
             more: false,
             kept: false,
             revert: None,
@@ -259,7 +275,11 @@ impl EditState {
         self.saving = false;
         self.last_save_failed = false;
         self.typing = None;
-        self.landed = None;
+        self.passage = None;
+        self.pair = None;
+        self.placing = None;
+        self.revert = None;
+        self.save_failed_notice = None;
         self.kept = false;
         self.undo_stack.clear();
         self.redo_stack.clear();
@@ -269,7 +289,7 @@ impl EditState {
     pub(super) fn has_format(&self, format: shortcuts::Format) -> bool {
         let text = self.text();
         // The caret alone does not tell a double click from a triple one.
-        let at = (self.content.as_ref()).map(|b| (b.editor.cursor(), b.editor.selection()));
+        let at = (self.typed_in()).map(|b| (b.editor.cursor(), b.editor.selection()));
         let mut lit = self.lit.borrow_mut();
         if !Arc::ptr_eq(&lit.text, text) || lit.at != at {
             *lit = Lit {
@@ -324,12 +344,8 @@ impl EditState {
     }
 
     pub fn perform(&mut self, action: text_editor::Action) -> bool {
-        use text_editor::{Action, Edit};
-        let last = self.typing.take();
-        let now = Instant::now();
         let edit = action.is_edit();
-        let insert = matches!(action, Action::Edit(Edit::Insert(_)));
-        let word = matches!(action, Action::Edit(Edit::Insert(c)) if !c.is_whitespace());
+        let begins = self.begins_step(&action);
         let buffer = self.buffer();
         let before = buffer.snapshot("typing");
         buffer.editor.perform(ended_alike(&buffer.editor, action));
@@ -341,13 +357,24 @@ impl EditState {
             return false;
         }
         buffer.text = Arc::new(text);
-        // The space ends the preceding word. Movement, paste and deletion break a run.
-        if !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1)) {
+        if begins {
             self.remember(before);
         }
-        self.typing = word.then_some(now);
         self.changed();
         true
+    }
+
+    /// Whether `action` is a step of its own to Undo, not one more letter of
+    /// a word. The space ends the preceding word. Movement, paste and deletion
+    /// break a run.
+    fn begins_step(&mut self, action: &text_editor::Action) -> bool {
+        use text_editor::{Action, Edit};
+        let last = self.typing.take();
+        let now = Instant::now();
+        let insert = matches!(action, Action::Edit(Edit::Insert(_)));
+        let word = matches!(action, Action::Edit(Edit::Insert(c)) if !c.is_whitespace());
+        self.typing = word.then_some(now);
+        !insert || last.is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1))
     }
 }
 
@@ -535,6 +562,18 @@ impl Highlighter for MarkdownHighlighter {
 
     fn current_line(&self) -> usize {
         self.fenced.len() - 1
+    }
+}
+
+/// The same colours in the letters of the page.
+pub(super) fn format_passage(token: &TokenKind, theme: &Theme) -> Format<Font> {
+    let format = format_token(token, theme);
+    match token {
+        TokenKind::Heading => Format {
+            font: None,
+            ..format
+        },
+        _ => format,
     }
 }
 

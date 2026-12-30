@@ -2882,6 +2882,17 @@ pdf_write_free_text_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf
 	*bbox = *rect;
 }
 
+/* Cove: how many cells a comb field has, a letter in each, or 0 for one that is
+ * written as a plain line. MaxLen can be two billion: in cells that close
+ * every letter would lie on the one before. */
+static int
+comb_cells(fz_context *ctx, pdf_annot *annot, int ff, float w)
+{
+	int most = (ff & PDF_TX_FIELD_IS_COMB) && !(ff & PDF_TX_FIELD_IS_MULTILINE) ?
+		pdf_dict_get_inheritable_int(ctx, annot->obj, PDF_NAME(MaxLen)) : 0;
+	return most > 0 && most <= 1000 && w / most >= 0.5f ? most : 0;
+}
+
 static void
 pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf,
 	const fz_rect *rect, fz_rect *bbox, fz_matrix *matrix, pdf_obj **res,
@@ -2893,12 +2904,13 @@ pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf
 	float w, h, t, b;
 	int has_bc = 0;
 	int q, r, n;
+	int cells;
 
 #if FZ_ENABLE_HTML_ENGINE
 	const char *rc, *ds;
 	char *s, *free_rc = NULL;
 	char ds_buf[400];
-	int special, cells;
+	int special;
 #endif
 
 	r = pdf_dict_get_int(ctx, pdf_dict_get(ctx, annot->obj, PDF_NAME(MK)), PDF_NAME(R));
@@ -2927,6 +2939,7 @@ pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf
 	}
 
 	fz_append_printf(ctx, buf, "%g %g %g %g re\nW\nn\n", b, b, w-b*2, h-b*2);
+	cells = comb_cells(ctx, annot, ff, w - 2 * b);
 
 #if FZ_ENABLE_HTML_ENGINE
 	ds = pdf_dict_get_text_string_opt(ctx, annot->obj, PDF_NAME(DS));
@@ -2940,8 +2953,6 @@ pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf
 		fz_throw(ctx, FZ_ERROR_UNSUPPORTED, "no font for every letter of the field");
 	}
 	/* Cove: a comb has a cell for each letter, whatever its style. */
-	cells = (ff & PDF_TX_FIELD_IS_COMB) && !(ff & PDF_TX_FIELD_IS_MULTILINE) ?
-		pdf_dict_get_inheritable_int(ctx, annot->obj, PDF_NAME(MaxLen)) : 0;
 	if (cells > 0)
 		rc = ds = NULL;
 	else if (!rc && (ds || special))
@@ -2981,15 +2992,11 @@ pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf
 		write_variable_text(ctx, annot, buf, res, lang, text, font, size, n, color, q, w, h, b*2,
 			1.116f, 1.116f, 1, 0, 1);
 	}
-	else if (ff & PDF_TX_FIELD_IS_COMB)
+	else if (cells > 0)
 	{
-		int maxlen = pdf_dict_get_inheritable_int(ctx, annot->obj, PDF_NAME(MaxLen));
-		if (has_bc && maxlen > 1)
+		if (has_bc)
 		{
-			float cell_w = (w - 2 * b) / maxlen;
-			/* Cove: MaxLen can be two billion. Lines this close would only
-			 * fill the box. */
-			int cells = maxlen <= 1000 && cell_w >= 0.5f ? maxlen : 0;
+			float cell_w = (w - 2 * b) / cells;
 			int i;
 			for (i = 1; i < cells; ++i)
 			{
@@ -2998,12 +3005,12 @@ pdf_write_tx_widget_appearance(fz_context *ctx, pdf_annot *annot, fz_buffer *buf
 			}
 		}
 #if FZ_ENABLE_HTML_ENGINE
-		if (special && cells > 0)
+		if (special)
 			write_rich_comb(ctx, annot, buf, res, lang, text, font, size, hex_from_color(ctx, n, color), w, h, cells);
 		else
 #endif
 		write_variable_text(ctx, annot, buf, res, lang, text, font, size, n, color, q, w, h, 0,
-			0.8f, 1.2f, 0, maxlen, 0);
+			0.8f, 1.2f, 0, cells, 0);
 	}
 	else
 	{
@@ -3025,7 +3032,7 @@ pdf_layout_text_widget(fz_context *ctx, pdf_annot *annot)
 	float size, color[4];
 	float w, h, t, b, x, y;
 	int q, r, n;
-	int ff;
+	int ff, cells;
 
 	rect = pdf_dict_get_rect(ctx, annot->obj, PDF_NAME(Rect));
 	ff = pdf_field_flags(ctx, annot->obj);
@@ -3058,10 +3065,9 @@ pdf_layout_text_widget(fz_context *ctx, pdf_annot *annot)
 		{
 			layout_variable_text(ctx, out, text, lang, font, size, q, x, y, w, h, b*2, 1.116f, 1.116f, 1, 0, 1);
 		}
-		else if (ff & PDF_TX_FIELD_IS_COMB)
+		else if ((cells = comb_cells(ctx, annot, ff, w - 2 * b)) > 0)
 		{
-			int maxlen = pdf_dict_get_inheritable_int(ctx, annot->obj, PDF_NAME(MaxLen));
-			layout_variable_text(ctx, out, text, lang, font, size, q, x, y, w, h, 0, 0.8f, 1.2f, 0, maxlen, 0);
+			layout_variable_text(ctx, out, text, lang, font, size, q, x, y, w, h, 0, 0.8f, 1.2f, 0, cells, 0);
 		}
 		else
 		{

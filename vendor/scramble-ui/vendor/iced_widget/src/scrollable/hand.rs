@@ -73,7 +73,8 @@ impl Hand {
         };
         // A page that was slow to draw shortens the glide, it does not end it.
         let dt = now.saturating_duration_since(*at).as_secs_f32().min(0.1);
-        if velocity.x.hypot(velocity.y) < 12. {
+        // Slower than this the page would creep on by single pixels.
+        if velocity.x.hypot(velocity.y) < 30. {
             *self = Self::Idle;
             return None;
         }

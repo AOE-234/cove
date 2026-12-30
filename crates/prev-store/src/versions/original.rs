@@ -6,7 +6,7 @@
 //! append only and hidden, are cleared from the copy: a lock would keep it
 //! from being named now and deleted later. A file with any other mark, such
 //! as one the system compressed or left in iCloud, is read instead, as is one
-//! that changes meanwhile or lies on a drive that cannot clone. The version
+//! on a drive that cannot clone. One that changes meanwhile is not kept. The version
 //! list, written next beside the copy, syncs the folder of both.
 
 use std::ffi::{CString, c_char, c_int};
@@ -22,25 +22,23 @@ use crate::atomic::{self, FileIdentity};
 const HARMLESS_FLAGS: u32 = 0x0000_8047;
 const CURRENT_FOLDER: c_int = -2;
 
-/// Copies the open `document` to the new file `kept` and returns its size.
-pub(super) fn copy(mut document: File, kept: &Path) -> io::Result<u64> {
-    if let Ok(size) = clone(&document, kept) {
+/// Copies the open `document`, `opened` as this file, to the new file `kept`
+/// and returns its size.
+pub(super) fn copy(mut document: File, kept: &Path, opened: &FileIdentity) -> io::Result<u64> {
+    if let Ok(size) = clone(&document, kept, opened) {
         return Ok(size);
     }
-    let found = FileIdentity::from_metadata(&document.metadata()?);
     let mut contents = Vec::new();
     document.read_to_end(&mut contents)?;
     #[cfg(test)]
-    if let Some(change) = tests::WHILE_READING.take() {
-        change();
-    }
-    if FileIdentity::from_metadata(&document.metadata()?) != found
-        || contents.len() as u64 != found.len
+    tests::while_copying();
+    if FileIdentity::from_metadata(&document.metadata()?) != *opened
+        || contents.len() as u64 != opened.len
     {
         return Err(changed());
     }
     atomic::write_private(kept, &contents)?;
-    Ok(found.len)
+    Ok(opened.len)
 }
 
 fn changed() -> io::Error {
@@ -48,7 +46,7 @@ fn changed() -> io::Error {
 }
 
 #[expect(unsafe_code, reason = "macOS copy-on-write files")]
-fn clone(document: &File, kept: &Path) -> io::Result<u64> {
+fn clone(document: &File, kept: &Path, opened: &FileIdentity) -> io::Result<u64> {
     unsafe extern "C" {
         fn fclonefileat(from: c_int, folder: c_int, to: *const c_char, flags: u32) -> c_int;
         fn chflags(path: *const c_char, flags: u32) -> c_int;
@@ -67,6 +65,8 @@ fn clone(document: &File, kept: &Path) -> io::Result<u64> {
     if unsafe { fclonefileat(document.as_raw_fd(), CURRENT_FOLDER, name.as_ptr(), 0) } != 0 {
         return Err(io::Error::last_os_error());
     }
+    #[cfg(test)]
+    tests::while_copying();
     let result = (|| {
         // SAFETY: the name lives through the call.
         if unsafe { chflags(name.as_ptr(), 0) } != 0 {
@@ -77,10 +77,9 @@ fn clone(document: &File, kept: &Path) -> io::Result<u64> {
         atomic::flush(&copy)?;
         let [copied, now] = [copy.metadata()?, document.metadata()?];
         let copied = FileIdentity::from_metadata(&copied);
-        let same = FileIdentity::from_metadata(&found);
-        let as_found = (same.len, same.mtime_sec, same.mtime_nsec);
-        if FileIdentity::from_metadata(&now) != same
-            || (copied.len, copied.mtime_sec, copied.mtime_nsec) != as_found
+        let as_opened = (opened.len, opened.mtime_sec, opened.mtime_nsec);
+        if FileIdentity::from_metadata(&now) != *opened
+            || (copied.len, copied.mtime_sec, copied.mtime_nsec) != as_opened
         {
             return Err(changed());
         }

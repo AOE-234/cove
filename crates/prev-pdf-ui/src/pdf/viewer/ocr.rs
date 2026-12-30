@@ -212,10 +212,12 @@ impl PdfViewer {
         }
         self.live_text_enabled = enabled;
         if enabled {
-            self.schedule()
-        } else {
-            Task::none()
+            return self.schedule();
         }
+        for reading in self.ocr_in_flight.values().filter(|reading| !reading.asked) {
+            reading.wanted.cancel();
+        }
+        Task::none()
     }
 
     pub fn is_page_ocr(&self, page: usize) -> bool {
@@ -363,9 +365,10 @@ impl PdfViewer {
         manual: bool,
         ticket: &Ticket,
     ) -> Task<PdfMessage> {
-        let given_up = match self.ocr_in_flight.entry(page) {
+        let (given_up, asked) = match self.ocr_in_flight.entry(page) {
             Entry::Occupied(reading) if reading.get().wanted.is(ticket) => {
-                reading.remove().wanted.is_cancelled()
+                let reading = reading.remove();
+                (reading.wanted.is_cancelled(), reading.asked)
             }
             // The page changed since, and may be read anew by now.
             _ => return self.schedule(),
@@ -375,7 +378,12 @@ impl PdfViewer {
             .get(&page)
             .is_some_and(|display| Arc::ptr_eq(display, &read_from.0));
         // One given up is read when the page is in view again.
-        if !shown || self.ocr_forced_native.contains(&page) || (given_up && result.is_err()) {
+        let unwanted = !asked && !self.live_text_enabled;
+        if !shown
+            || unwanted
+            || self.ocr_forced_native.contains(&page)
+            || (given_up && result.is_err())
+        {
             self.ocr_attempted.remove(&page);
             return self.schedule();
         }

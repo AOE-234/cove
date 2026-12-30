@@ -21,6 +21,7 @@ mod field_box;
 mod first_click;
 mod front_keys;
 mod hand_release;
+mod hand_steps;
 /// Laser scroll bars, flight, and option-C icon pin.
 mod laser_bar_drag;
 mod laser_edges;

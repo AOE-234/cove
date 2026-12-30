@@ -53,6 +53,80 @@ impl Editor {
         }
     }
 
+    /// The line at the top and how much of it, in points, is above the top.
+    pub fn top(&self) -> (usize, f32) {
+        let scroll = self.buffer().scroll();
+        (scroll.line, scroll.vertical)
+    }
+
+    /// The first row shown whole.
+    pub fn first_row(&self) -> Position {
+        let (line, above) = self.top();
+        let buffer = self.buffer();
+        let row = (above / buffer.metrics().line_height).ceil() as usize;
+        let rows = buffer.lines.get(line).and_then(|line| line.layout_opt());
+        let more = line + 1 < buffer.lines.len();
+        match rows.map(|rows| rows.get(row)) {
+            Some(None) if more => Position {
+                line: line + 1,
+                column: 0,
+            },
+            // Of the last line, its last row stands for one below it.
+            row => Position {
+                line,
+                column: row
+                    .and_then(|row| row.or(rows?.last()))
+                    .and_then(|row| row.glyphs.first())
+                    .map_or(0, |glyph| glyph.start),
+            },
+        }
+    }
+
+    /// How far below the top `line` begins, if its first row shows whole.
+    pub fn line_top(&self, line: usize) -> Option<f32> {
+        let buffer = self.buffer();
+        let scroll = buffer.scroll();
+        let row = buffer.metrics().line_height;
+        // The line past the last one is none.
+        let above = buffer.lines.get(scroll.line..=line)?.split_last()?.1;
+        let rows = above
+            .iter()
+            .map(|line| line.layout_opt().map(Vec::len))
+            .sum::<Option<usize>>()?;
+        let top = rows as f32 * row - scroll.vertical;
+        (top >= 0.0 && top + row <= self.internal().bounds.height)
+            .then_some(top)
+    }
+
+    /// Scrolls until the row at `position` begins `below` the top, as far as
+    /// the text goes.
+    pub fn show(&mut self, position: Position, below: f32) {
+        self.with_internal_mut(|internal| {
+            let mut font_system =
+                text::font_system().write().expect("Write font system");
+            // A cursor just moved would be scrolled to afterwards.
+            internal.editor.shape_as_needed(font_system.raw(), false);
+            let buffer = buffer_mut_from_editor(&mut internal.editor);
+            let row = buffer
+                .line_layout(font_system.raw(), position.line)
+                .and_then(|rows| {
+                    rows.iter().rposition(|row| {
+                        row.glyphs
+                            .first()
+                            .is_some_and(|glyph| glyph.start <= position.column)
+                    })
+                })
+                .unwrap_or_default();
+            let down = row as f32 * buffer.metrics().line_height;
+            buffer.set_scroll(cosmic_text::Scroll::new(
+                position.line,
+                down - below,
+                0.0,
+            ));
+            buffer.shape_until_scroll(font_system.raw(), false);
+        });
+    }
+
     fn internal(&self) -> &Arc<Internal> {
         self.0
             .as_ref()

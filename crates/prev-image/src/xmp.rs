@@ -103,24 +103,37 @@ pub(crate) fn is_heif(file: &[u8]) -> bool {
     file.get(4..8) == Some(b"ftyp") && file.get(8..12) != Some(b"crx ")
 }
 
-/// Where the XMP packets of a HEIC or AVIF photo are.
+/// Where the XMP packets of a HEIC or AVIF photo are, whatever prefix a
+/// program gave their first element.
 pub(crate) fn heif_packets(file: &[u8]) -> Vec<std::ops::Range<usize>> {
-    const START: &[u8] = b"<x:xmpmeta";
-    const END: &[u8] = b"</x:xmpmeta>";
     let mut found = Vec::new();
     let mut from = 0;
-    let find = |from: usize, text: &[u8]| {
-        let at = file[from..].windows(text.len()).position(|w| w == text)?;
-        Some(from + at)
-    };
     while is_heif(file)
-        && let Some(start) = find(from, START)
-        && let Some(end) = find(start, END)
+        && let Some(at) = file[from..].iter().position(|byte| *byte == b'<')
     {
-        from = end + END.len();
-        found.push(start..from);
+        let start = from + at;
+        from = start + 1;
+        if let Some(end) = packet_end(&file[start..]) {
+            from = start + end;
+            found.push(start..from);
+        }
     }
     found
+}
+
+/// Where the packet that opens `text` ends, if one does.
+fn packet_end(text: &[u8]) -> Option<usize> {
+    const LONGEST_NAME: usize = 64;
+    let name = text.get(1..)?;
+    let ends = |byte: &u8| byte.is_ascii_whitespace() || *byte == b'>';
+    let name = &name[..name.iter().take(LONGEST_NAME).position(ends)?];
+    let local = name.rsplit(|byte| *byte == b':').next()?;
+    if !matches!(local, b"xmpmeta" | b"RDF") {
+        return None;
+    }
+    let close = [b"</", name, b">"].concat();
+    let at = text.windows(close.len()).position(|part| part == close)?;
+    Some(at + close.len())
 }
 
 pub(crate) fn packet(image: &DynImage) -> Option<Vec<u8>> {

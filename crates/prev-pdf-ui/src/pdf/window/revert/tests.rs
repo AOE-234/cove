@@ -77,3 +77,35 @@ fn quick_a_save_that_comes_due_while_reverting_does_not_keep_the_old_pages() {
     assert_ne!(pages(&pdf), old);
     assert!(pdf.can_revert() && pdf.is_settled());
 }
+
+#[test]
+fn revert_waits_for_words_still_being_typed_and_goes_on() {
+    use crate::pdf::viewer::editing::EditMessage;
+    use iced::widget::text_editor::{Action as Type, Edit};
+    crate::pdf::window::save_tests::isolate_stores();
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("report.pdf");
+    std::fs::write(&path, crate::pdf::test_fixtures::navigation_fixture()).unwrap();
+    let (mut pdf, open) = PdfWindow::open(path.clone());
+    let _ = pdf.update(crate::pdf::window::tests::test_output(open));
+    let _ = pdf.update(Message::Edit(EditMessage::CreateContextText {
+        page: 0,
+        point: prev_pdf::geometry::Point::new(60., 60.),
+        note: true,
+    }));
+    let _ = pdf.update(Message::Edit(EditMessage::TextAction(Type::Edit(
+        Edit::Paste(Arc::new("92/100".into())),
+    ))));
+    pdf.revert = Some(Sheet::Saving);
+    let mut waiting = vec![pdf.revert_once_saved()];
+    while let Some(task) = waiting.pop() {
+        for message in crate::with_autosave_delay(std::time::Duration::ZERO, || {
+            crate::pdf::window::tests::all_outputs(task)
+        }) {
+            waiting.push(pdf.update(message));
+        }
+    }
+    assert!(matches!(pdf.revert, Some(Sheet::Choosing(_))));
+    let saved = MupdfEngine.open(&path).unwrap().annotations(0).unwrap();
+    assert_eq!(saved.last().unwrap().contents, "92/100");
+}

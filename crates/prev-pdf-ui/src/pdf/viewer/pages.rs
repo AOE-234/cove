@@ -644,11 +644,20 @@ impl PdfViewer {
                 self.previews_stale.insert(new_page);
             }
         }
-        let field_commit = pending_field
-            .and_then(|edit| new_of.get(&edit.page).map(|&page| (page, edit)))
-            .map_or_else(Task::none, |(page, edit)| {
-                self.set_field(page, &edit.field, edit.value)
-            });
+        // What it held may be what was redacted, and Undo would bring it back.
+        let redacted = matches!(sent.edit, PageEdit::ApplyRedactions);
+        let field_commit = match pending_field {
+            Some(edit) => match new_of.get(&edit.page) {
+                Some(&page) if !redacted => self.set_field(page, &edit.field, edit.value),
+                _ => {
+                    if edit.value != edit.field.value {
+                        self.tell_pages_changing();
+                    }
+                    Task::none()
+                }
+            },
+            None => Task::none(),
+        };
         self.enhancements = restructured.figures;
         self.info = restructured.info;
         let mut follow = if is_rotate && rotated_visible {
@@ -899,8 +908,7 @@ impl PdfViewer {
         self.links_requested.clear();
         self.markup_requested.clear();
         if self.mark_waits() {
-            self.requests
-                .push(Request::Notice(super::editing::PAGES_CHANGING.into()));
+            self.tell_pages_changing();
         }
         self.pending_uses.clear();
         self.replace_selection(None);
@@ -915,6 +923,9 @@ impl PdfViewer {
             if let Some(page) = keep(&edit.page) {
                 edit.page = page;
             } else {
+                if self.typing_snapshot().is_some() {
+                    self.tell_pages_changing();
+                }
                 self.edit.text = None;
                 self.edit.open = Default::default();
             }

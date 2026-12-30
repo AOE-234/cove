@@ -14,6 +14,17 @@ fn fetch_key(
     })
 }
 
+const NEEDS_VISION: &str = "Choose a model that can read images before sending this selection.";
+
+/// Whether `text` still has the picture `label`, and not only `label (2)`.
+fn names(text: &str, label: &str) -> bool {
+    text.match_indices(label).any(|(at, _)| {
+        let number = text[at + label.len()..].strip_prefix(" (");
+        let number = number.and_then(|rest| rest.split_once(')'));
+        !number.is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
 impl Prev {
     pub fn compose_ask(&mut self, id: DocId, draft: prev::ask::Draft) -> Task<Message> {
         let open = self
@@ -183,7 +194,7 @@ impl Prev {
                         }
                         panel
                             .attachments
-                            .retain(|(label, _)| panel.input.contains(label.as_str()));
+                            .retain(|(label, _)| names(&panel.input, label));
                     }
                 }
             }
@@ -191,9 +202,7 @@ impl Prev {
                 if panel.editor.is_some() {
                     return Task::none();
                 }
-                panel
-                    .attachments
-                    .retain(|(label, _)| text.contains(label.as_str()));
+                panel.attachments.retain(|(label, _)| names(&text, label));
                 if text.is_empty() {
                     panel.captured = false;
                 }
@@ -229,9 +238,7 @@ impl Prev {
                         .and_then(choice_of)
                         .is_some_and(|m| m.vision == Some(false))
                 {
-                    panel.entries.push(Entry::Problem(
-                        "Choose a model that can read images before sending this selection.".into(),
-                    ));
+                    panel.entries.push(Entry::Problem(NEEDS_VISION.into()));
                     return Task::none();
                 }
                 panel.unsent_images = panel.attachments.drain(..).map(|(_, png)| png).collect();
@@ -273,6 +280,10 @@ impl Prev {
                         .find(|m| m.id == model_id)
                         .and_then(choice_of)
                         .ok_or_else(|| prev::fl!("assistant-no-model"))?;
+                    // It may have been chosen after the question was sent.
+                    if !panel.unsent_images.is_empty() && model.vision == Some(false) {
+                        return Err(NEEDS_VISION.into());
+                    }
                     Chat::start(
                         model,
                         key,
@@ -289,6 +300,8 @@ impl Prev {
                         panel.chat = Some(chat);
                     }
                     Err(error) => {
+                        // Or the next question would take them along unseen.
+                        panel.unsent_images.clear();
                         panel.busy = false;
                         panel.entries.push(Entry::Problem(error));
                     }

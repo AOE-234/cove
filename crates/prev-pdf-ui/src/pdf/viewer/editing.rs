@@ -7,6 +7,7 @@ mod draft_lift;
 mod forms;
 mod history_updates;
 mod pointer;
+mod refused;
 mod text_field;
 mod text_marks;
 mod transfer;
@@ -64,6 +65,7 @@ const CLICK_DISTANCE: f32 = 3.0;
 pub(in crate::pdf) const MOVE_SLOP: f32 = 4.0;
 
 /// A FreeText box or note whose text is being typed.
+#[derive(Clone)]
 pub struct TextEdit {
     pub page: usize,
     pub annotation: Annotation,
@@ -269,6 +271,10 @@ pub struct Editing {
     /// What goes with `text`, and goes when it does.
     pub(in crate::pdf) open: OpenText,
     pub field: Option<FieldEdit>,
+    /// Words sent and not yet answered, by the number of their edit.
+    typed: HashMap<u64, refused::Typed>,
+    /// Words the document would not take, back in their box.
+    refused: Option<(String, String)>,
     /// Entries sent and not yet shown, by the object that holds the value.
     pending_fields: HashMap<i32, (u64, String)>,
     /// The page and field left last, where Tab carries on.
@@ -482,6 +488,8 @@ impl Default for Editing {
             text: None,
             open: OpenText::default(),
             field: None,
+            typed: HashMap::new(),
+            refused: None,
             pending_fields: HashMap::new(),
             last_field: None,
             nothing_chosen: false,

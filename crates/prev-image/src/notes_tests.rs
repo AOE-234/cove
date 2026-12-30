@@ -580,3 +580,21 @@ fn an_edited_jpeg_or_png_keeps_captions_comments_and_print_size() {
         );
     }
 }
+
+#[test]
+fn a_png_whose_old_captions_cannot_be_read_is_only_copied() {
+    let words = |cut: usize| {
+        let mut resources = b"8BIM\x04\x04\0\0\0\0\0\x0a\x1c\x02\x78\0\x05Beach".to_vec();
+        resources.truncate(resources.len() - cut);
+        let digits: String = resources.iter().map(|b| format!("{b:02x}")).collect();
+        let text = format!("\niptc\n{:8}\n{digits}\n", resources.len());
+        let name = "Raw profile type iptc";
+        let text = crate::xmp::png_text_contents(*b"zTXt", name, text.as_bytes());
+        png(|chunks| chunks.insert(1, PngChunk::new(*b"zTXt", text.into())))
+    };
+    assert_eq!(copy_only(&words(0), ImageFormat::Png), None);
+    assert_eq!(
+        copy_only(&words(3), ImageFormat::Png),
+        Some(CopyOnly::Notes)
+    );
+}

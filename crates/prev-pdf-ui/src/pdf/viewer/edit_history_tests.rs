@@ -1254,6 +1254,64 @@ fn erasers_take_a_mark_the_page_does_not_show_yet() {
 }
 
 #[test]
+fn the_eraser_takes_a_mark_and_leaves_the_mask_around_it() {
+    let (dir, mut viewer) = super::tests::navigation_pdf();
+    viewer.view.width = 900.;
+    viewer.view.height = 900.;
+    let size = viewer.info.page_sizes[0];
+    let mut mask = Annotation::new(
+        "mask",
+        Kind::Stamp,
+        Rect::new(0., 0., size.width, size.height),
+    );
+    mask.subject = Some("Mask".into());
+    let hole = Rect::new(40., 40., 160., 160.);
+    let content = prev_pdf::annotation::StampContent::Mask {
+        hole,
+        round: false,
+        opacity: 0.55,
+    };
+    let line = vec![Point::new(100., 60.), Point::new(101., 60.)];
+    let ink = Annotation::new("ink", Kind::Ink(vec![line]), Rect::new(98., 58., 103., 62.));
+    for edit in [
+        AgentEdit::AddStamp {
+            page: 0,
+            annotation: mask,
+            content,
+        },
+        AgentEdit::Add {
+            page: 0,
+            annotation: ink,
+        },
+    ] {
+        let added = agent(&mut viewer, edit);
+        deliver(&mut viewer, added);
+    }
+    viewer.edit.tool = crate::pdf::markup::Tool::Eraser;
+    let ends = [40., 90.].map(|y| viewer.layout.to_document(0, Point::new(100.5, y)).unwrap());
+    let [(x, top), (_, bottom)] = ends;
+    for step in [
+        PdfMessage::Press {
+            x,
+            y: top,
+            clicks: 1,
+            link: None,
+        },
+        PdfMessage::Drag { x, y: bottom },
+        PdfMessage::Release { x, y: bottom },
+    ] {
+        for answer in replies(viewer.update(step)) {
+            deliver(&mut viewer, answer);
+        }
+    }
+    let left = flatten(block_on(saved(&viewer, &dir).markup(0))).unwrap();
+    let left: Vec<_> = (left.annotations.iter())
+        .map(|mark| mark.subject.as_deref())
+        .collect();
+    assert_eq!(left, [Some("Mask")]);
+}
+
+#[test]
 fn text_box_eraser_protects_clicks_and_swipes_until_enabled_in_pdf_and_photo() {
     use editing::ToolSetting;
     for image in [false, true] {
@@ -1435,4 +1493,40 @@ fn undo_in_an_open_note_takes_back_its_title_and_color() {
         let _ = viewer.update(PdfMessage::Editing(EditMessage::Redo));
         assert_eq!(&now(&viewer), expected);
     }
+}
+
+#[test]
+fn the_words_of_a_stamp_that_undo_brings_back_are_read_again() {
+    let (_dir, mut viewer) = open_fixture(fixture::assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [4 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Stamp /NM (approved) /F 4 /P 3 0 R /Rect [40 200 180 240] /AP << /N 5 0 R >> >>".to_vec(),
+        fixture::stream_object(
+            "/Type /XObject /Subtype /Form /BBox [0 0 140 40] /Resources << /Font << /F1 6 0 R >> >>",
+            b"BT /F1 20 Tf 5 10 Td (Approved) Tj ET",
+        ),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+    ]));
+    let read = |viewer: &mut PdfViewer| {
+        let display = flatten(block_on(viewer.handle.display(0))).unwrap();
+        let words = display.shared_text().unwrap();
+        let found = words.search("Approved").len();
+        viewer.texts.insert(0, words);
+        found
+    };
+    let markup = flatten(block_on(viewer.handle.markup(0))).unwrap();
+    viewer.markup.insert(0, markup.into());
+    assert_eq!(read(&mut viewer), 1);
+    let removed = viewer.remove_annotation(0, "approved");
+    let removed = reply(removed);
+    deliver(&mut viewer, removed);
+    assert_eq!(read(&mut viewer), 0);
+    step(&mut viewer, EditMessage::Undo);
+    assert!(!viewer.texts.contains_key(&0));
+    assert_eq!(read(&mut viewer), 1);
+
+    // A picture just placed has no words, so nothing is read again.
+    let _ = add_stamp(&mut viewer, 40, [200, 0, 0, 255]);
+    assert!(viewer.texts.contains_key(&0));
 }

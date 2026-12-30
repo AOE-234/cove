@@ -16,7 +16,7 @@ const INDEX: &str = "index.toml";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Signature {
     /// File name of the PNG inside the library folder.
-    #[serde(deserialize_with = "plain_name")]
+    #[serde(deserialize_with = "crate::plain_name")]
     pub file: String,
     /// What the user called it, such as "Full name" or "Initials".
     pub description: String,
@@ -25,15 +25,6 @@ pub struct Signature {
     /// The size of a typed name's letters in its picture, in pixels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub letters: Option<u32>,
-}
-
-/// Only a name: an entry with a way to somewhere else is an odd one.
-fn plain_name<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let name = String::deserialize(deserializer)?;
-    let alone = std::path::Path::new(&name).file_name() == Some(name.as_ref());
-    alone
-        .then_some(name)
-        .ok_or_else(|| serde::de::Error::custom("not a file name"))
 }
 
 const KEY: &str = "signature";
@@ -150,12 +141,13 @@ impl SignatureStore {
         paths::refuse_real_folder_in_tests(&self.folder);
         let _lock = crate::catalog_lock(&self.folder.join(INDEX))?;
         let mut index = self.read_index_for_update()?;
-        index.signatures.retain(|kept| kept.file != signature.file);
-        self.save_index(&index)?;
-        match std::fs::remove_file(self.folder.join(&signature.file)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
+        // First the picture: one no list names could not be found again.
+        match std::fs::remove_file(self.path_of(signature)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
         }
+        index.signatures.retain(|kept| kept.file != signature.file);
+        self.save_index(&index)
     }
 }
 
@@ -176,6 +168,25 @@ mod tests {
         assert_eq!(store.read(&initials).unwrap(), b"png two");
         store.remove(&full).unwrap();
         assert_eq!(store.list(), vec![initials]);
+    }
+
+    #[test]
+    fn a_picture_that_could_not_be_deleted_stays_in_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SignatureStore::new(dir.path().to_path_buf());
+        let kept = store.add("Full name", b"png one").unwrap();
+        let lock = |flag: &str| {
+            let mut chflags = std::process::Command::new("/usr/bin/chflags");
+            let done = chflags.arg(flag).arg(store.path_of(&kept)).status();
+            assert!(done.unwrap().success());
+        };
+        lock("uchg");
+        let refused = store.remove(&kept);
+        lock("nouchg");
+        assert!(refused.is_err());
+        assert_eq!(store.list(), std::slice::from_ref(&kept));
+        store.remove(&kept).unwrap();
+        assert!(!store.path_of(&kept).exists() && store.list().is_empty());
     }
 
     #[test]

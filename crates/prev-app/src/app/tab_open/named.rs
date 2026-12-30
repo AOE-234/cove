@@ -4,6 +4,15 @@ use super::*;
 
 type Kind = Result<Option<FileKind>, String>;
 
+/// Whether the file's contents are still in iCloud. Reading one would wait for
+/// its download.
+pub(in crate::app) fn in_the_cloud(file: &std::fs::Metadata) -> bool {
+    use std::os::darwin::fs::MetadataExt;
+    /// `<sys/stat.h>`
+    const SF_DATALESS: u32 = 0x4000_0000;
+    file.st_flags() & SF_DATALESS != 0
+}
+
 pub(in crate::app) fn or_by_name(kind: Kind, path: &Path) -> Kind {
     match kind {
         Ok(Some(_)) => kind,

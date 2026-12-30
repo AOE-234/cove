@@ -226,6 +226,8 @@ pub enum Message {
     Saved(usize, u64, Result<(), String>),
     /// The full-size drawing of an edit that a newer one overtook.
     FullStopped(usize, u64, u64),
+    /// The full-size drawing of an edit broke off, for its load.
+    FullFailed(usize, u64, u64, String),
     TogglePanel(Panel),
     OpenSharpen,
     Sharpen(crate::ui::reading::sharpen::Event),
@@ -278,6 +280,8 @@ pub enum Message {
     SizeHeight(String),
     KeepProportions(bool),
     InspectorLoaded(usize, Details, bool, Vec<Version>),
+    /// The same, read from the file of this load.
+    InspectorRead(usize, u64, Details, bool, Vec<Version>),
     KeywordsChanged(String),
     DescriptionChanged(String),
     SaveMetadata,

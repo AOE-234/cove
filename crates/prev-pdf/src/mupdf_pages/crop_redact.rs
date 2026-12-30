@@ -203,7 +203,15 @@ fn redact_pages(
         let kept = Drawn::anywhere(document)?;
         replaced.retain(|number| !kept.contains(number));
         covered::forget_tags(document, &replaced, true)?;
-        // The tags of a form follow it into its redacted copy.
+        // The tags of a form follow it into its redacted copy, unless another
+        // form that is gone had the same number.
+        let mut numbers = HashSet::new();
+        for form in &replaced {
+            let number = tags_number(document, *form);
+            if !numbers.insert(number) {
+                made.insert(number, 0);
+            }
+        }
         made.insert(None, 0);
         let copy = |form| *made.get(&tags_number(document, form)).unwrap_or(&0);
         hand_over(document, &replaced, copy)?;

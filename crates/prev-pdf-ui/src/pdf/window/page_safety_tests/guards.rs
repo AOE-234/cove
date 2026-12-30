@@ -571,3 +571,159 @@ fn pages_a_pdf_would_not_insert_are_not_taken() {
     assert!(!taken && a.notice().is_some_and(|n| n.contains("sharpening")));
     assert_eq!(shown(&a), WIDTHS);
 }
+
+/// One name written on two pages: a redaction covers the first place, and the
+/// second is being typed in from another tab meanwhile.
+#[test]
+fn words_typed_while_redactions_are_applied_do_not_bring_the_answer_back() {
+    let widget = |page: u32| {
+        format!("<< /Type /Annot /Subtype /Widget /P {page} 0 R /F 4 /Parent 5 0 R /Rect [40 200 180 220] >>")
+            .into_bytes()
+    };
+    let page = |widget: u32| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << >> /Annots [{widget} 0 R] >>")
+            .into_bytes()
+    };
+    let (dir, _, _) = open(&WIDTHS[..1]);
+    let path = dir.path().join("form.pdf");
+    std::fs::write(&path, assemble_pdf(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) >> >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        page(6),
+        page(7),
+        b"<< /FT /Tx /T (name) /V (Kidney) /Kids [6 0 R 7 0 R] >>".to_vec(),
+        widget(3),
+        widget(4),
+    ])).unwrap();
+    let (mut a, opening) = PdfWindow::open(path.clone());
+    deliver(&mut a, opening);
+    let (mut b, ready) = a.duplicate_tab().unwrap();
+    deliver(&mut b, ready);
+    let mark = Annotation::new("redact", Kind::Redact, Rect::new(20., 60., 200., 120.));
+    let add = AgentEdit::Add {
+        page: 0,
+        annotation: mark,
+    };
+    let add = a.update(Message::Edit(EditMessage::Agent(Box::new(add))));
+    deliver(&mut a, add);
+    save(&mut a);
+    sync(&mut a, &mut b);
+
+    let markup = b.viewer().unwrap().handle.markup(1);
+    let field = flatten(block_on(markup)).unwrap().fields.remove(0);
+    assert_eq!(field.value, "Kidney");
+    let applied = a.viewer_mut().unwrap().apply_redactions();
+    let applied = a.viewer_task(applied);
+    b.viewer_mut().unwrap().focus_field(1, field);
+    let _ = b.update(Message::Edit(EditMessage::FieldInput("Kidneys".into())));
+    deliver(&mut a, applied);
+    sync(&mut a, &mut b);
+    assert!(!b.viewer().unwrap().undo_state().available(false));
+    assert!(b.notice().is_some());
+    save(&mut b);
+    let saved = MupdfEngine
+        .open(&path)
+        .unwrap()
+        .marks_and_fields(1)
+        .unwrap();
+    assert_eq!(saved.1[0].value, "");
+}
+
+/// A name asked for on two pages, one of them being redacted: the answer in
+/// the other could come back if it was opened and left meanwhile.
+#[test]
+fn no_form_field_opens_while_the_pages_change() {
+    let (dir, _, _) = open(&WIDTHS[..1]);
+    let path = dir.path().join("form.pdf");
+    std::fs::write(&path, crate::pdf::test_fixtures::form_fixture()).unwrap();
+    let (mut a, opening) = PdfWindow::open(path);
+    deliver(&mut a, opening);
+    let markup = a.viewer().unwrap().handle.markup(0);
+    let fields = flatten(block_on(markup)).unwrap().fields;
+    let field = fields.into_iter().find(|f| f.name == "name").unwrap();
+    add(&mut a, 0, "mark", Kind::Redact);
+    let applied = a.viewer_mut().unwrap().apply_redactions();
+    let applied = a.viewer_task(applied);
+    assert!(a.viewer().unwrap().page_change_pending());
+    a.viewer_mut().unwrap().focus_field(0, field.clone());
+    let _ = a.update(Message::Edit(EditMessage::FieldInput("Mary".into())));
+    assert!(a.viewer().unwrap().edit.field.is_none());
+    assert!(a.notice().is_some());
+    deliver(&mut a, applied);
+    a.viewer_mut().unwrap().focus_field(0, field);
+    assert!(a.viewer().unwrap().edit.field.is_some());
+}
+
+/// Saves as long as anything is owed, as the app does before it closes a tab.
+fn close(window: &mut PdfWindow) {
+    for _ in 0..5 {
+        if window.save_state() == crate::saving::SaveState::Saved {
+            return;
+        }
+        save(window);
+        if window.save_state() == crate::saving::SaveState::Failed {
+            return;
+        }
+    }
+    panic!("the window never finished writing");
+}
+
+/// The words stand in their box again, so Close asks, and are saved once a
+/// PDF can hold them. The grade beside them is saved all the same.
+#[test]
+fn words_a_pdf_refuses_at_closing_are_not_gone() {
+    use crate::saving::SaveState;
+    use iced::widget::text_editor::{Action, Edit};
+    let typed = |text: &str| {
+        let paste = Action::Edit(Edit::Paste(std::sync::Arc::new(text.to_owned())));
+        Message::Edit(EditMessage::TextAction(paste))
+    };
+    for note in [true, false] {
+        let (_dir, path, mut a) = open(&WIDTHS);
+        add(&mut a, 0, "grade", Kind::Square);
+        let point = Point::new(60., 60.);
+        let _ = a.update(Message::Edit(EditMessage::CreateContextText {
+            page: 0,
+            point,
+            note,
+        }));
+        let _ = a.update(typed("9\u{0}2"));
+        for _ in 0..2 {
+            close(&mut a);
+            assert_eq!(a.save_state(), SaveState::Failed, "note {note}");
+            let open = a.viewer().unwrap().edit.text.as_ref().unwrap();
+            assert_eq!(open.content.text().trim_end(), "9\u{0}2");
+            assert_eq!(notes_on_disk(&path), [""]);
+        }
+        let _ = a.update(Message::Edit(EditMessage::TextAction(Action::SelectAll)));
+        let _ = a.update(typed("92"));
+        assert_eq!(a.save_state(), SaveState::Owed);
+        close(&mut a);
+        assert_eq!(a.save_state(), SaveState::Saved);
+        assert_eq!(notes_on_disk(&path), ["", "92"]);
+    }
+}
+
+#[test]
+fn an_answer_a_form_refuses_at_closing_is_not_gone() {
+    use crate::saving::SaveState;
+    let (dir, _, _) = open(&WIDTHS[..1]);
+    let path = dir.path().join("form.pdf");
+    std::fs::write(&path, crate::pdf::test_fixtures::form_fixture()).unwrap();
+    let (mut a, opening) = PdfWindow::open(path.clone());
+    deliver(&mut a, opening);
+    let read = || {
+        let fields = MupdfEngine.open(&path).unwrap().fields(0).unwrap();
+        fields.into_iter().find(|f| f.name == "name").unwrap()
+    };
+    a.viewer_mut().unwrap().focus_field(0, read());
+    let _ = a.update(Message::Edit(EditMessage::FieldInput("Ma\u{0}ry".into())));
+    close(&mut a);
+    assert_eq!(a.save_state(), SaveState::Failed);
+    let open = a.viewer().unwrap().edit.field.as_ref().unwrap();
+    assert_eq!(open.value, "Ma\u{0}ry");
+    let _ = a.update(Message::Edit(EditMessage::FieldInput("Mary".into())));
+    close(&mut a);
+    assert_eq!(a.save_state(), SaveState::Saved);
+    assert_eq!(read().value, "Mary");
+}

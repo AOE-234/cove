@@ -658,8 +658,9 @@ pub struct ImageWindow {
     copies: crate::pdf::arrivals::Arrivals,
     /// Closing goes on without what is still on its way.
     closes_without: bool,
-    /// The photo to show once this one's description and keywords are saved.
-    select_after_save: Option<usize>,
+    /// The photo to show once this one's description and keywords are saved,
+    /// and whether to export it then.
+    select_after_save: Option<(usize, bool)>,
 }
 
 crate::ui::reading::shell::reader_shell!(ImageWindow, bool, split_view_active);

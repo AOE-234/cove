@@ -467,7 +467,8 @@ impl Prev {
     }
 
     pub(super) fn update_cove(&mut self, event: Event) -> Task<Message> {
-        let in_use = self.updates.asking || self.quit_in_progress();
+        let quitting = self.quit_in_progress();
+        let in_use = self.updates.asking || quitting;
         let u = &mut self.updates;
         match event {
             Event::Enable(on) => {
@@ -493,6 +494,14 @@ impl Prev {
                 }
             }
             Event::Finished(g, state) if u.enabled && g == u.generation => {
+                // One that is ready is installed at quit, so it has to be seen
+                // before. Should Cove stay open, the next look finds it.
+                if quitting && matches!(state, State::Ready(..)) {
+                    if !matches!(u.state, State::Ready(..)) {
+                        u.state = State::Idle;
+                    }
+                    return timer(g, Duration::from_secs(120));
+                }
                 // An update that is ready only makes way for a clear answer.
                 let better = matches!(state, State::Ready(..) | State::Current) && !in_use;
                 if better || !matches!(u.state, State::Ready(..)) {

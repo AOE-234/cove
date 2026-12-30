@@ -358,6 +358,48 @@ where
     editor: R::Editor,
 }
 
+impl Content {
+    /// The line at the top and how much of it, in points, is above the top.
+    pub fn top(&self) -> (usize, f32) {
+        self.0.borrow().editor.top()
+    }
+
+    /// The first row shown whole.
+    pub fn first_row(&self) -> Position {
+        self.0.borrow().editor.first_row()
+    }
+
+    /// How far below the top `line` begins, if its first row shows whole.
+    pub fn line_top(&self, line: usize) -> Option<f32> {
+        self.0.borrow().editor.line_top(line)
+    }
+
+    /// Where the row of the cursor begins, or the end of the selection that
+    /// moves with it.
+    pub fn caret(&self) -> Point {
+        use crate::core::text::editor::Selection;
+        let internal = self.0.borrow();
+        match internal.editor.selection() {
+            Selection::Caret(at) => at,
+            Selection::Range(rows) => {
+                let cursor = internal.editor.cursor();
+                let place = |at: Position| (at.line, at.column);
+                let down = cursor
+                    .selection
+                    .is_none_or(|from| place(from) <= place(cursor.position));
+                let row = if down { rows.last() } else { rows.first() };
+                row.map_or(Point::ORIGIN, Rectangle::position)
+            }
+        }
+    }
+
+    /// Scrolls until the row at `position` begins `below` the top, as far as
+    /// the text goes.
+    pub fn show(&mut self, position: Position, below: f32) {
+        self.0.get_mut().editor.show(position, below);
+    }
+}
+
 impl<R> Content<R>
 where
     R: text::Renderer,

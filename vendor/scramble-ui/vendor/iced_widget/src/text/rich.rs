@@ -268,6 +268,18 @@ struct State<Link, P: Paragraph> {
     regions: RefCell<HashMap<usize, Vec<Rectangle>>>,
 }
 
+/// The words of a [`Rich`] text, told to an operation's `custom`. One that
+/// sets `point` is told again, with the letter that is nearest to it.
+#[derive(Debug, Default)]
+pub struct Words {
+    /// What is written.
+    pub text: String,
+    /// A place on the screen the operation asks about.
+    pub point: Option<Point>,
+    /// The offset in `text` of the letter at `point`.
+    pub offset: Option<usize>,
+}
+
 impl<Link, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
     for Rich<'_, Link, Message, Theme, Renderer>
 where
@@ -294,6 +306,32 @@ where
         Size {
             width: self.width,
             height: self.height,
+        }
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _renderer: &Renderer,
+        operation: &mut dyn crate::core::widget::Operation,
+    ) {
+        let spans = self.spans.as_ref().as_ref();
+        let mut words = Words {
+            text: spans.iter().map(|span| &*span.text).collect(),
+            ..Words::default()
+        };
+        let bounds = layout.bounds();
+        operation.custom(None, bounds, &mut words);
+        if let Some(point) = words.point {
+            let state = tree
+                .state
+                .downcast_ref::<State<Link, Renderer::Paragraph>>();
+            let hit = state
+                .paragraph
+                .hit_test(point - (bounds.position() - Point::ORIGIN));
+            words.offset = hit.map(|hit| hit.cursor());
+            operation.custom(None, bounds, &mut words);
         }
     }
 

@@ -88,13 +88,13 @@ impl PdfViewer {
     ) -> Task<PdfMessage> {
         let mut area = markup::expand(annotation.rect, lift_margin(annotation));
         let mut scale = self.render_scale();
-        if render_alone {
+        let text = annotation.kind == Kind::FreeText;
+        if render_alone || text {
             // Even large, it has to follow the pointer at once.
             scale = within_pixels(scale, area);
         }
         // The same annotation, unchanged, at the same zoom: its images are
         // still good.
-        let text = annotation.kind == Kind::FreeText;
         if (render_alone || text)
             && let Some(kept) = self.edit.lift_kept.take()
             && kept.circle.is_none()
@@ -125,6 +125,7 @@ impl PdfViewer {
                 area = clipped;
             }
         }
+        scale = within_pixels(scale, area);
         // Drawn exactly over the pixels it was rendered from, so the page
         // and the lifted annotation line up when the page takes over.
         let (pixels, area) = whole_pixels(area, scale);

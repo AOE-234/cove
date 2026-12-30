@@ -357,22 +357,26 @@ impl MarkdownWindow {
         // Focused reading keeps its column width but sits in the middle of
         // the space beside the contents list, with equal margins left and
         // right; when there is no spare room it starts at `side` as before.
-        let page = self.markdown_page(document, width, side, true);
+        let page = container(self.markdown_page(document, width, side, true)).center(Fill);
+        // While editing, a short note starts at the top, as its source does.
+        let page = if self.edit.active {
+            page.align_y(iced::alignment::Vertical::Top)
+        } else {
+            page
+        };
+        let page = self.clicks(page.into());
         let scroll_view = crate::ui::renew::Carried::new(
             self.reading
                 .configure(
                     reading_scroll::scroll(
-                        links::pan_surface(
-                            container(page).center(Fill),
-                            self.chrome.pan_mode,
-                            self.is_command_panning(),
-                        ),
+                        links::pan_surface(page, self.chrome.pan_mode, self.is_command_panning()),
                         reading_scroll::Kind::Page,
                     )
                     .grab_pan(),
                     Message::Reading,
                 )
                 .stretch(true)
+                .device_scale(self.reading.device_scale)
                 .split_page(self.active_split().is_some())
                 .id(self.scroll_id.clone())
                 .initial_offset(scrollable::AbsoluteOffset {
@@ -430,6 +434,7 @@ impl MarkdownWindow {
                 Message::Reading,
             )
             .stretch(true)
+            .device_scale(self.reading.device_scale)
             .split_page(true)
             .id(self.split_scroll_id.clone())
             .initial_offset(scrollable::AbsoluteOffset {

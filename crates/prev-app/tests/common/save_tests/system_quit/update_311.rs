@@ -318,3 +318,20 @@ fn a_ready_update_stays_until_a_look_finds_a_better_answer() {
     assert!(matches!(d.prev.updates.state, State::Current));
     assert!(!offer.unwrap().exists());
 }
+
+#[test]
+fn an_update_found_while_cove_quits_is_not_installed_unseen() {
+    let (dir, a) = form_in_folder();
+    let (mut d, w) = Driver::new().with_file(&a);
+    d.edit(w, note("Grade A"));
+    let release = d.block_pdf_worker(w, LIMIT);
+    d.prev.updates.fixture(dir.path());
+    let found = std::mem::replace(&mut d.prev.updates.state, State::Checking);
+    assert!(matches!(found, State::Ready(..)));
+    d.quit(w);
+    d.send(Message::Updates(Event::Finished(0, found)));
+    release();
+    wait_for(&mut d, "safe exit", |d| d.exited);
+    assert!(d.prev.updates.handoffs.is_empty());
+    assert_eq!(notes_on_disk(&a), ["Grade A"]);
+}

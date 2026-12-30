@@ -272,6 +272,16 @@ fn selections_become_crops() {
         })
     );
     assert_eq!(selection_to_crop((5.0, 5.0, 5.2, 50.0), (100, 100)), None);
+    // Edges between two pixels never reach past the picture.
+    assert_eq!(
+        selection_to_crop((0.5, 0.0, 100.0, 99.5), (100, 100)),
+        Some(CropRect {
+            x: 1,
+            y: 0,
+            width: 99,
+            height: 100
+        })
+    );
 }
 
 #[test]

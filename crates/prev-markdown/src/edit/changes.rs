@@ -47,7 +47,7 @@ impl Buffer {
         self.point(cursor);
     }
 
-    fn point(&mut self, cursor: Cursor) {
+    pub(super) fn point(&mut self, cursor: Cursor) {
         if self.editor.cursor().selection.is_some() {
             self.editor.perform(Action::Move(Motion::Left));
         }
@@ -55,7 +55,7 @@ impl Buffer {
     }
 }
 
-fn place(text: &str, offset: usize) -> Position {
+pub(super) fn place(text: &str, offset: usize) -> Position {
     let (line, column) = format::position(text, offset);
     Position { line, column }
 }
@@ -103,6 +103,22 @@ impl EditState {
         });
     }
 
+    /// The line at the top of the editor and how much of it is above the top.
+    pub(crate) fn top(&self) -> Option<(usize, f32)> {
+        Some(self.content.as_ref()?.editor.top())
+    }
+
+    /// Shows the row at `at` so far below the editor's top. The cursor comes
+    /// along unless it shows there too.
+    pub(crate) fn show_row(&mut self, at: Position, below: f32) {
+        self.editor_mut().show(at, below);
+        let line = self.editor_mut().cursor().position.line;
+        if self.editor_mut().line_top(line).is_none() {
+            self.point(at);
+            self.editor_mut().show(at, below);
+        }
+    }
+
     /// The step Undo or Redo would take, for its name in the menu.
     pub(crate) fn next_step(&self, redo: bool) -> Option<&'static str> {
         let steps = if redo {
@@ -126,8 +142,11 @@ impl EditState {
         let buffer = self
             .content
             .get_or_insert_with(|| Buffer::holding(&self.saved_text));
-        to.push(buffer.snapshot(before.step));
+        let after = buffer.snapshot(before.step);
+        let old = Arc::clone(&buffer.text);
+        to.push(after);
         buffer.put(&before.text, before.cursor);
+        self.passage_after(&old);
     }
 
     /// Makes the whole document `text`, with `selection` selected in it, in one
@@ -141,29 +160,38 @@ impl EditState {
         };
         let buffer = self.buffer();
         let before = buffer.snapshot(step);
-        let changed = *buffer.text != text;
+        let old = Arc::clone(&buffer.text);
+        let changed = *old != text;
         buffer.put(&Arc::new(text), cursor);
+        self.passage_after(&old);
         if changed {
             self.remember(before);
             self.changed();
         }
     }
 
-    /// The selected part of the source, or where the caret is. The editor names
-    /// only the place a double or triple click landed, so the words it reports
-    /// as selected are found around it.
+    /// The selected part of the source, or where the caret is.
     pub(crate) fn selected(&self) -> Range<usize> {
-        let Some(buffer) = &self.content else {
-            return 0..0;
-        };
-        let text = buffer.text.as_str();
-        let cursor = buffer.editor.cursor();
+        match (&self.passage, &self.content) {
+            (Some(passage), _) => passage.selected(),
+            (None, Some(buffer)) => buffer.selected(),
+            (None, None) => 0..0,
+        }
+    }
+}
+
+impl Buffer {
+    /// The editor names only the place a double or triple click landed, so the
+    /// words it reports as selected are found around it.
+    pub(super) fn selected(&self) -> Range<usize> {
+        let text = self.text.as_str();
+        let cursor = self.editor.cursor();
         let caret = format::offset(text, cursor.position);
         let Some(anchor) = cursor.selection.map(|at| format::offset(text, at)) else {
             return caret..caret;
         };
         let (low, high) = (caret.min(anchor), caret.max(anchor));
-        let Some(words) = buffer.editor.selection() else {
+        let Some(words) = self.editor.selection() else {
             return caret..caret;
         };
         // Copied line breaks take one byte, but each can span two in the file.

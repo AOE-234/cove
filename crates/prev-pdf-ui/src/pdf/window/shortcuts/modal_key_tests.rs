@@ -222,3 +222,17 @@ fn delete_leaves_the_selected_mark_alone_while_a_sidebar_menu_is_open() {
     }
     assert!(press(&mut pdf, Named::Delete).is_some());
 }
+
+#[test]
+fn keys_that_change_the_page_wait_while_the_rename_box_is_open() {
+    let (_dir, mut pdf) = super::tests::open_test_pdf();
+    let _ = pdf.open_name_popover_with_text("Essay");
+    let _ = pdf.shortcut(Action::ToggleBookmark);
+    assert!(pdf.bookmarks().is_empty());
+    let _ = pdf.shortcut(Action::Sharpen);
+    assert!(pdf.notice().is_none());
+    assert!(pdf.name_popover.is_some());
+    let _ = pdf.shortcut(Action::Escape);
+    let _ = pdf.shortcut(Action::ToggleBookmark);
+    assert_eq!(pdf.bookmarks().len(), 1);
+}

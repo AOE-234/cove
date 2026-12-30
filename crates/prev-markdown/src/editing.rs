@@ -59,9 +59,9 @@ impl MarkdownWindow {
         false
     }
 
-    /// Whether the source is showing for the formatting bar to work on.
+    /// Whether Markdown is showing for the formatting bar to work on.
     pub fn formatting(&self) -> bool {
-        self.search_source() && self.edit_sheet_id().is_none()
+        (self.search_source() || self.edit.places()) && self.edit_sheet_id().is_none()
     }
 
     /// Like a menu shortcut, an editor event queued before a question appeared
@@ -77,33 +77,28 @@ impl MarkdownWindow {
                 self.edit.more = false;
                 self.chrome.context = None;
                 if self.edit.active {
-                    self.edit.active = false;
-                    self.release_if_clean();
-                    return self.show_reading();
+                    return self.switch_pane(|window| {
+                        window.edit.active = false;
+                        window.release_if_clean();
+                    });
                 }
                 if !self.take_edit_access() {
                     return Task::none();
                 }
                 self.release_if_clean();
                 self.edit.editor_mut();
-                self.edit.active = true;
                 self.laser.deactivate();
                 self.chrome.pan_mode = false;
-                Task::batch([self.focus_editor(), self.show_reading()])
+                let shown = self.switch_pane(|window| window.edit.active = true);
+                Task::batch([self.focus_editor(), shown])
             }
             Message::SetEditPane(pane) => {
-                let from = std::mem::replace(&mut self.edit.pane, pane);
                 self.edit.more = false;
-                match (from, pane) {
-                    (_, edit::EditPane::Preview) => self.show_reading(),
-                    (edit::EditPane::Preview, _) => {
-                        Task::batch([self.focus_editor(), self.show_reading()])
-                    }
-                    _ => Task::batch([
-                        self.focus_editor(),
-                        self.keep_passage(),
-                        self.refresh_find(true),
-                    ]),
+                let shown = self.switch_pane(|window| window.edit.pane = pane);
+                if pane == edit::EditPane::Preview {
+                    shown
+                } else {
+                    Task::batch([self.focus_editor(), shown])
                 }
             }
             Message::EditAction(_) if self.edit_sheet_id().is_some() => Task::none(),
@@ -111,13 +106,27 @@ impl MarkdownWindow {
                 if action.is_edit() && !self.take_edit_access() {
                     return Task::none();
                 }
+                self.edit.placing = None;
+                // Copy takes what was selected last.
+                if !matches!(action, iced::widget::text_editor::Action::Scroll { .. }) {
+                    self.chrome.selection = None;
+                }
                 if self.edit.perform(action) {
                     self.rewritten()
                 } else {
                     Task::none()
                 }
             }
-            Message::EditorPlaced { past, at } => self.placed(past, at),
+            Message::PageClicked(click) => self.page_clicked(click),
+            Message::PassageAction(action) => self.passage_action(action),
+            Message::PassageShown(shown, click) => self.passage_shown(shown, click),
+            Message::EndPassage => self.end_passage(),
+            Message::EditorPlaced(mark) => self.editor_placed(mark),
+            Message::PagePlaced(geometry, mark) => self.page_placed(geometry, mark),
+            Message::PageStands(mark) => {
+                self.page_stands(mark);
+                Task::none()
+            }
             Message::FormatMenu(open) => {
                 self.edit.more = open && self.formatting();
                 Task::none()
@@ -139,28 +148,27 @@ impl MarkdownWindow {
             Message::ToggleTask { index, done } => {
                 if !self.edit.active
                     || self.edit_sheet_id().is_some()
-                    || self.source != *self.edit.text()
+                    || (self.edit.passage.is_none() && self.source != *self.edit.text())
                     || !self.take_edit_access()
                 {
                     return Task::none();
                 }
-                if let Some(text) = format::tick(self.edit.text(), index, done) {
+                // The box was pressed on the page as it shows.
+                let ticked = format::tick(&self.source, index, done);
+                let text = ticked.and_then(|text| self.with_passage(text));
+                let closed = self.end_passage();
+                if let Some(text) = text {
                     self.edit.rewrite(text, self.edit.selected(), "checkbox");
                 }
-                self.rewritten()
+                Task::batch([closed, self.rewritten()])
             }
             _ => unreachable!(),
         }
     }
 
     fn focus_editor(&self) -> Task<Message> {
-        operation::focus(self.edit.editor_id.clone())
-    }
-
-    fn show_reading(&mut self) -> Task<Message> {
-        let page = self.keep_passage();
-        let land = self.land();
-        Task::batch([page, land.unwrap_or_else(|| self.refresh_find(true))])
+        let passage = self.edit.passage.as_ref().map(|passage| &passage.id);
+        operation::focus(passage.unwrap_or(&self.edit.editor_id).clone())
     }
 
     /// Draws the edited words on the page, with the same passage at its top.
@@ -194,6 +202,8 @@ impl MarkdownWindow {
                     Message::PreviewDue
                 })
             }
+            // The page takes it in when the passage is closed.
+            edit::EditPane::Preview if self.edit.passage.is_some() => self.show_passage(None),
             edit::EditPane::Preview => {
                 Task::batch([self.sync_preview_from_buffer(), self.refresh_find(false)])
             }
@@ -229,6 +239,7 @@ impl MarkdownWindow {
         self.source = Arc::clone(self.edit.text());
         self.content_revision += 1;
         self.set_items(&Arc::clone(&self.source));
+        let seated = self.seat_passage();
         self.counts = (
             self.source.split_whitespace().count(),
             self.source.lines().count(),
@@ -238,7 +249,7 @@ impl MarkdownWindow {
         let wanted: std::collections::HashSet<_> = urls.iter().collect();
         self.images.retain(|k, _| wanted.contains(k));
         self.images_requested.retain(|k| wanted.contains(k));
-        let drawn = Task::batch([self.request_images(urls), self.request_all_rich()]);
+        let drawn = Task::batch([seated, self.request_images(urls), self.request_all_rich()]);
         self.edit.refreshed = Some((Instant::now(), started.elapsed()));
         drawn
     }

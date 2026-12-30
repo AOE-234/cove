@@ -47,7 +47,9 @@ fn starts_gps(name: &str) -> bool {
 /// A camera without a fix still writes some of these, which say nothing.
 fn says(name: &str, value: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    let numbers = name.contains("latitude") || name.contains("longi");
+    let numbers = ["latitude", "longi", "areainformation"]
+        .iter()
+        .any(|part| name.contains(part));
     (numbers || !starts_gps(&name)) && !value.trim().is_empty()
 }
 

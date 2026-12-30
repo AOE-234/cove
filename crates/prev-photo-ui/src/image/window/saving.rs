@@ -368,11 +368,7 @@ impl ImageWindow {
             }
             pdf_window::UnsavedChoice::Export => {
                 let index = *self.unkept_pictures().first().unwrap_or(&self.current);
-                let select = self.select(index);
-                if self.current != index {
-                    return select;
-                }
-                Task::batch([select, self.export()])
+                self.select_to_export(index)
             }
         }
     }

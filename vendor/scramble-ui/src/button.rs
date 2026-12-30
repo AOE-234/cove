@@ -543,6 +543,16 @@ impl<'a, Message: Clone + 'a> Widget<Message, Theme, iced::Renderer> for Built<'
         {
             state.unfocus();
         }
+        // A release somebody else took ends the press all the same.
+        if shell.is_event_captured()
+            && state.press == Press::Mouse
+            && matches!(
+                event,
+                Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            )
+        {
+            state.press = Press::None;
+        }
         if !shell.is_event_captured() {
             match event {
                 Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {

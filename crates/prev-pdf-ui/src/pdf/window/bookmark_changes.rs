@@ -90,6 +90,7 @@ impl PdfWindow {
         self.editing_bookmark = None;
         self.cancel_note_gesture();
         self.reload_note_folders();
+        self.bookmarks.borrow_mut().filed.clear();
         if self.viewer().is_some() {
             self.read_bookmarks(self.shown_pages());
         }
@@ -105,23 +106,26 @@ impl PdfWindow {
         self.viewer().map_or(usize::MAX, PdfViewer::page_count)
     }
 
-    /// Takes over what the file says about this document.
+    /// Takes over what the file says about this document. If it cannot be
+    /// read, what it said before stays.
     pub(super) fn read_bookmarks(&mut self, pages: usize) {
         let Some(path) = bookmarks::default_path() else {
             return;
         };
         let read = BookmarkStore::read_for_update(&path);
         let mut state = self.bookmarks.borrow_mut();
-        state.filed = read
-            .as_ref()
-            .map(|store| store.get(&self.path).to_vec())
-            .unwrap_or_default();
+        if let Ok(store) = &read {
+            state.filed = store.get(&self.path).to_vec();
+        }
         state.show(pages);
         drop(state);
-        if let Err(error) = read {
-            self.notice.get_or_insert_with(|| {
-                crate::fl!("pdf-bookmarks-read-failed", error = error.to_string())
-            });
+        if let Err(error) = read
+            && self.notice.is_none()
+        {
+            self.tell_about_bookmarks(crate::fl!(
+                "pdf-bookmarks-read-failed",
+                error = error.to_string()
+            ));
         }
     }
 
@@ -129,6 +133,11 @@ impl PdfWindow {
     pub(super) fn bookmarks_of_reloaded_file(&mut self) {
         self.bookmarks.borrow_mut().detached.clear();
         self.read_bookmarks(self.shown_pages());
+        let bookmarks = self.bookmarks.borrow();
+        let gone = |(page, _): &mut (usize, String)| {
+            !bookmarks.rows.iter().any(|bookmark| bookmark.page == *page)
+        };
+        self.editing_bookmark.take_if(gone);
     }
 
     /// Makes one change, in the file at once unless its page numbers wait
@@ -137,7 +146,11 @@ impl PdfWindow {
         self.bookmarks.borrow_mut().steps.push(step);
         let written = self.write_bookmarks(path);
         if written {
-            self.notice = None;
+            // What it has to say about anything else stays.
+            let told = self.bookmarks_told.take();
+            self.shell
+                .notice
+                .take_if(|notice| told.as_ref() == Some(notice));
         } else {
             self.bookmarks.borrow_mut().steps.pop();
         }
@@ -183,13 +196,18 @@ impl PdfWindow {
         }
         drop(state);
         if let Err(error) = written {
-            self.notice = Some(crate::fl!(
+            self.tell_about_bookmarks(crate::fl!(
                 "pdf-bookmarks-save-failed",
                 error = error.to_string()
             ));
             return false;
         }
         true
+    }
+
+    fn tell_about_bookmarks(&mut self, told: String) {
+        self.notice = Some(told.clone());
+        self.bookmarks_told = Some(told);
     }
 
     pub(super) fn reorder_bookmarks(

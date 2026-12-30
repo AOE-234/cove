@@ -22,6 +22,7 @@ mod links;
 mod navigation;
 mod output;
 mod paired_blocks;
+mod passage;
 mod pictures;
 mod position;
 mod revert;
@@ -179,10 +180,15 @@ pub enum Message {
     ToggleEdit,
     SetEditPane(edit::EditPane),
     EditAction(iced::widget::text_editor::Action),
-    EditorPlaced {
-        past: iced::widget::text_editor::Position,
-        at: iced::widget::text_editor::Position,
-    },
+    EditorPlaced(landing::Mark),
+    PagePlaced(position::Geometry, landing::Mark),
+    PageStands(landing::Mark),
+    /// A click on the page while its Preview is edited.
+    PageClicked(passage::Click),
+    PassageAction(iced::widget::text_editor::Action),
+    /// Where the open passage was laid out, and the click that opened it.
+    PassageShown(passage::Shown, Option<f32>),
+    EndPassage,
     Format(Format),
     FormatMenu(bool),
     ToggleTask {
@@ -410,11 +416,11 @@ type LoadResult = Result<(String, prev_store::atomic::FileIdentity), String>;
 /// The text without the mark it may begin with: shown, that would hide the
 /// first heading. A save puts it back.
 fn read_revision(path: &Path) -> std::io::Result<(String, prev_store::atomic::FileIdentity)> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let identity = prev_store::atomic::FileIdentity::from_metadata(&file.metadata()?);
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
+    /// Far more than anyone writes, and as much as can be laid out.
+    const MOST: u64 = 64 * 1024 * 1024;
+    let identity = prev_store::atomic::FileIdentity::of_path(path)?;
+    let bytes = prev_store::paths::read_regular(path, MOST)?;
+    let mut text = String::from_utf8(bytes).map_err(std::io::Error::other)?;
     if text.starts_with(edit::MARK) {
         text.drain(..edit::MARK.len());
     }

@@ -241,23 +241,33 @@ fn move_exclusive(
 
     let intact = || lstat_raw(&temp_c).is_ok_and(|st| identity_from_stat(&st) == expected);
     if !intact() {
-        let _ = rename_excl(&temp_c, old_c);
-        return Err(RenameMove::Stopped(crate::fl!("rename-unsafe")));
+        // Whatever was there goes back to its name, or is said to be here.
+        return Err(match rename_excl(&temp_c, old_c) {
+            Ok(()) => RenameMove::Stopped(crate::fl!("rename-unsafe")),
+            Err(_) => RenameMove::Recovery(temp),
+        });
     }
     staged();
     let Err(err) = rename_excl(&temp_c, new_c) else {
         return Ok(());
     };
-    // Second step failed: try to put it back at the old name exclusively.
-    if intact() {
-        if rename_excl(&temp_c, old_c).is_ok() {
-            return Err(RenameMove::Refused(map_move_errno(err, old_flags)));
-        }
-        if intact() {
-            return Err(RenameMove::Recovery(temp));
-        }
+    // Second step failed: try to put it back at the old name exclusively. It
+    // may have been written to meanwhile, and is still the reader's file.
+    let same = || {
+        lstat_raw(&temp_c).is_ok_and(|st| {
+            let now = identity_from_stat(&st);
+            (now.dev, now.ino) == (expected.dev, expected.ino)
+        })
+    };
+    if !same() {
+        return Err(RenameMove::Stopped(crate::fl!("rename-unsafe")));
     }
-    Err(RenameMove::Stopped(crate::fl!("rename-unsafe")))
+    let written_to = !intact();
+    Err(match rename_excl(&temp_c, old_c) {
+        Ok(()) if written_to => RenameMove::Stopped(crate::fl!("rename-unsafe")),
+        Ok(()) => RenameMove::Refused(map_move_errno(err, old_flags)),
+        Err(_) => RenameMove::Recovery(temp),
+    })
 }
 
 fn map_move_errno(errno: i32, old_flags: u32) -> String {

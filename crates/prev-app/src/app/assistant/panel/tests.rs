@@ -226,3 +226,64 @@ fn a_summary_that_did_not_come_does_not_run_on_for_ever() {
     assert_eq!(panel.entries.len(), 2);
     assert!(!panel.entries.iter().any(running));
 }
+
+fn figure() -> prev::ask::Draft {
+    let image = prev::paste::FigureData::encode(prev_pdf::engine::Bitmap {
+        width: 1,
+        height: 1,
+        pixels: vec![0, 5, 10, 255],
+    });
+    prev::ask::Draft {
+        text: "[Figure]".into(),
+        image: Some(image.unwrap()),
+    }
+}
+
+#[test]
+fn a_picture_whose_question_failed_does_not_go_with_the_next_one() {
+    let (address, asked_for) = server();
+    let mut blind = model("blind", "open-ai-compatible", &address);
+    blind.vision = Some(false);
+    let sees = model("sees", "open-ai-compatible", &address);
+    let (_folder, mut app) = app(vec![sees, blind]);
+    let mut panel = Panel::new(Some("sees".into()));
+    let mut ask = |panel: &mut Panel, message| drop(app.panel_message(DOC, panel, message));
+    for blind in [false, true] {
+        panel.insert_draft(figure());
+        ask(&mut panel, PanelMessage::Send);
+        if blind {
+            ask(&mut panel, PanelMessage::Model("blind".into()));
+            let keyed = PanelMessage::Keyed(0, "blind".into(), Ok(None));
+            ask(&mut panel, keyed);
+        } else {
+            let failed = PanelMessage::Keyed(0, "sees".into(), Err("no key".into()));
+            ask(&mut panel, failed);
+        }
+        assert!(matches!(panel.entries.last(), Some(Entry::Problem(_))));
+        assert!(panel.unsent_images.is_empty() && panel.chat.is_none() && !panel.busy);
+    }
+    assert!(asked_for.try_recv().is_err());
+}
+
+#[test]
+fn a_picture_goes_when_its_own_label_is_taken_out() {
+    let (_folder, mut app) = app(vec![]);
+    let mut panel = Panel::new(None);
+    panel.insert_draft(figure());
+    panel.insert_draft(figure());
+    assert_eq!(panel.input, "[Figure]\n\n[Figure] (2)");
+    panel.editor = None;
+    let _ = app.panel_message(
+        DOC,
+        &mut panel,
+        PanelMessage::Input("See [Figure] (2)".into()),
+    );
+    let left: Vec<_> = panel
+        .attachments
+        .iter()
+        .map(|(label, _)| &**label)
+        .collect();
+    assert_eq!(left, ["[Figure] (2)"]);
+    let _ = app.panel_message(DOC, &mut panel, PanelMessage::Input("[Figure".into()));
+    assert!(panel.attachments.is_empty());
+}

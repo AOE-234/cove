@@ -7,7 +7,9 @@ mod size_field;
 impl MarkdownWindow {
     pub(crate) fn toolbar(&self, width: f32, tabs: bool) -> Element<'_, Message> {
         let has_headings = self.headings().next().is_some();
-        let subtitle_text = if self.edit.is_dirty() {
+        let subtitle_text = if self.edit.saving {
+            crate::fl!("markdown-saving")
+        } else if self.edit.is_dirty() {
             crate::fl!("markdown-edited")
         } else {
             word_count(self.counts.0)
@@ -742,7 +744,7 @@ impl MarkdownWindow {
     /// Whether the second pane shows: the editor's split while editing.
     pub fn split_on(&self) -> bool {
         if self.edit.active {
-            self.edit.pane == crate::edit::EditPane::Split
+            self.edit_pane(self.edit.pane_width.get()).0 == crate::edit::EditPane::Split
         } else {
             self.split_active
         }

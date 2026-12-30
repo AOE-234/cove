@@ -14,6 +14,7 @@ use crate::ui::{self, Icon};
 mod edit_strip;
 mod editor;
 pub use editor::tips_sheet;
+pub(crate) use editor::typed;
 mod outline;
 mod selection;
 mod toolbar;

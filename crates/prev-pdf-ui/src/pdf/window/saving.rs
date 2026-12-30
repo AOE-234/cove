@@ -309,13 +309,18 @@ impl PdfWindow {
         if failed {
             return SaveState::Failed;
         }
-        let typing =
-            viewer.edit.text.is_some() || viewer.edit.field_changed() || viewer.circle_edit_owed();
         if self.save_generation > self.saved_generation
             || viewer.figures_dirty()
-            || typing
+            || viewer.circle_edit_owed()
             || self.has_unsaved_in_flight_edits()
         {
+            return SaveState::Owed;
+        }
+        // All else is in the file, and trying these again changes nothing.
+        if viewer.edit.words_refused() {
+            return SaveState::Failed;
+        }
+        if viewer.edit.text.is_some() || viewer.edit.field_changed() {
             return SaveState::Owed;
         }
         SaveState::Saved
@@ -403,12 +408,19 @@ impl PdfWindow {
                 ],
             );
         }
+        // A copy would lack words the document refused, too.
+        let only_words =
+            !self.save_failed && (self.viewer()).is_some_and(|viewer| viewer.edit.words_refused());
         component::unsaved_dialog(
             base,
-            crate::fl!("pdf-unsaved-failed"),
+            if only_words {
+                crate::fl!("pdf-unsaved-words")
+            } else {
+                crate::fl!("pdf-unsaved-failed")
+            },
             Message::Unsaved(UnsavedChoice::Cancel),
             Message::Unsaved(UnsavedChoice::Discard),
-            Message::Unsaved(UnsavedChoice::Export),
+            (!only_words).then_some(Message::Unsaved(UnsavedChoice::Export)),
         )
     }
 

@@ -114,10 +114,26 @@ fn share_uses_pdf_and_image_save_acknowledgements() {
     // a write and receiving a write error both leave its generation unpaid.
     let _ = pdf.perform_request(Request::Changed);
     assert!(!pdf.share_status().permits(true));
-    let _ = pdf.update(Message::Saved(1, 0, Err("write failed".into())));
-    assert!(!pdf.share_status().permits(true));
     let _ = pdf.update(Message::Saved(1, 0, Ok(())));
     assert!(pdf.share_status().permits(true));
+    let _ = pdf.perform_request(Request::Changed);
+    let _ = pdf.update(Message::Saved(2, 0, Err("write failed".into())));
+    assert!(!pdf.share_status().permits(true));
+}
+
+#[test]
+fn an_earlier_save_answering_late_does_not_say_that_saving_goes_on() {
+    use crate::saving::SaveState;
+    let (_dir, _path, mut pdf) = open_pages("late.pdf", 1);
+    let _ = pdf.perform_request(Request::Changed);
+    let _ = pdf.perform_request(Request::Changed);
+    pdf.saves_running = 1;
+    pdf.mark_rename_stopped("changed".into());
+    let _ = pdf.update(Message::Saved(1, 0, Ok(())));
+    assert_eq!(pdf.saved_generation, 1);
+    assert_eq!(pdf.save_state(), SaveState::Failed);
+    let stopped = crate::fl!("pdf-save-stopped");
+    assert_eq!(pdf.shown_notice(), Some(stopped.as_str()));
 }
 
 #[test]

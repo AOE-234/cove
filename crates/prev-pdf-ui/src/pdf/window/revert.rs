@@ -17,7 +17,6 @@ impl PdfWindow {
         self.notes.clear();
         self.redaction_marks = 0;
         self.clear_redact_confirm();
-        self.editing_bookmark = None;
         self.context = None;
         self.note_color_strip = None;
         self.note_custom_picker = None;
@@ -27,6 +26,7 @@ impl PdfWindow {
     pub(super) fn lock_reverted(&mut self, handle: DocumentHandle) {
         self.last_known_stamp = handle.last_stamp();
         self.forget_shown_document();
+        self.editing_bookmark = None;
         if self.split_viewer.take().is_some() && !self.pairing.paired {
             self.reading.linked = Default::default();
             self.reading.pane = Default::default();
@@ -132,7 +132,7 @@ impl PdfWindow {
                 return Task::none();
             }
             // An edit the document answered only after the save was asked for.
-            SaveState::Owed => return self.flush().unwrap_or_else(Task::none),
+            SaveState::Owed => return self.save_owed(),
             SaveState::Saving => return Task::none(),
         }
         if let Some(version) = self.revert_to.take() {

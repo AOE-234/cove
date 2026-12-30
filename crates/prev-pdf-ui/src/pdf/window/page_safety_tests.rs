@@ -641,3 +641,62 @@ fn a_second_tab_of_the_same_file_shows_its_note_folders() {
     assert_eq!(b.sidebar, Some(Sidebar::Notes));
     assert_eq!(b.note_folders.len(), 1);
 }
+
+#[test]
+fn words_typed_on_a_page_that_another_tab_deletes_do_not_go_unsaid() {
+    for typed in [false, true] {
+        let (_dir, _path, mut a) = open(&WIDTHS);
+        let (mut b, ready) = a.duplicate_tab().unwrap();
+        deliver(&mut b, ready);
+        a.viewer_mut().unwrap().selected_pages = [3].into();
+        let removed = a.viewer_mut().unwrap().remove_pages();
+        let removed = a.viewer_task(removed);
+        let _ = b.update(Message::Edit(EditMessage::CreateContextText {
+            page: 3,
+            point: Point::new(60., 60.),
+            note: true,
+        }));
+        if typed {
+            let _ = b.update(Message::Edit(EditMessage::TextAction(Type::Edit(
+                Edit::Paste(Arc::new("92/100".into())),
+            ))));
+        }
+        deliver(&mut a, removed);
+        sync(&mut a, &mut b);
+        assert!(!b.editing_note());
+        assert_eq!(b.notice().is_some(), typed);
+    }
+}
+
+#[test]
+fn text_marked_over_several_lines_or_pages_is_one_step_of_undo() {
+    for redacts in [false, true] {
+        let (_dir, path, mut a) = open(&WIDTHS);
+        let viewer = a.viewer_mut().unwrap();
+        for page in [0, 1] {
+            let display = flatten(block_on(viewer.handle.display(page))).unwrap();
+            viewer.texts.insert(page, display.shared_text().unwrap());
+        }
+        viewer.replace_selection(Some(TextSelection {
+            anchor: (0, Point::new(30., 90.)),
+            focus: (1, Point::new(150., 105.)),
+            granularity: Granularity::Line,
+        }));
+        let marking = if redacts {
+            viewer.redact_selection()
+        } else {
+            viewer.highlight_selection(TextMarkup::Highlight)
+        };
+        let marking = a.viewer_task(marking);
+        deliver(&mut a, marking);
+        let marks = |a: &mut PdfWindow| {
+            save(a);
+            let saved = MupdfEngine.open(&path).unwrap();
+            [0, 1].map(|page| saved.annotations(page).unwrap().len())
+        };
+        assert_eq!(marks(&mut a), [1, 1]);
+        let undo = a.update(Message::Edit(EditMessage::Undo));
+        deliver(&mut a, undo);
+        assert_eq!(marks(&mut a), [0, 0]);
+    }
+}

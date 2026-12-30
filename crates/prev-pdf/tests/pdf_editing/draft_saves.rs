@@ -182,3 +182,20 @@ fn an_unchanged_document_gives_back_the_bytes_it_was_read_from() {
         assert_eq!(again.annotations(0).unwrap().len(), marks + 1, "{at}");
     }
 }
+
+#[test]
+fn a_draft_no_pdf_can_hold_does_not_stop_the_saving_of_a_grade() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_file(&dir, "essay.pdf", &book(2));
+    let (handle, opened) = DocumentHandle::open(Arc::new(MupdfEngine), path.clone());
+    flatten(block_on(opened)).unwrap();
+    let writes = Arc::new(AtomicUsize::new(0));
+    let save = |draft| flatten(block_on(handle.save_markup(guarded(&writes, &path), draft)));
+    assert_eq!(save(typing("9\0")), Ok(()));
+    assert_eq!(writes.load(Ordering::SeqCst), 0);
+    edit_doc(&handle, 0, Edit::Add(note("Good", 100.), None));
+    assert_eq!(save(typing("9\0")), Ok(()));
+    assert_eq!(notes(&path), ["Good"]);
+    assert_eq!(save(typing("92")), Ok(()));
+    assert_eq!(notes(&path), ["92", "Good"]);
+}

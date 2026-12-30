@@ -332,6 +332,9 @@ impl Prev {
             return (commit_here, None);
         };
         let Some(source) = self.pdf_mut(doc) else {
+            if let Some(pdf) = self.pdf_mut(target_doc) {
+                pdf.cancel_pending_insert(id);
+            }
             return (commit_here, None);
         };
         let half_redacted = source.half_redacted();

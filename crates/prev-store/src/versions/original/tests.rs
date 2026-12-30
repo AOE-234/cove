@@ -6,7 +6,13 @@ use std::time::{Duration, UNIX_EPOCH};
 
 thread_local! {
     pub(super) static NO_CLONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    pub(super) static WHILE_READING: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    static WHILE_COPYING: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn while_copying() {
+    if let Some(change) = WHILE_COPYING.take() {
+        change();
+    }
 }
 
 fn work() -> Vec<u8> {
@@ -186,17 +192,20 @@ fn a_file_the_system_compressed_is_kept_whole() {
 }
 
 #[test]
-fn an_original_changed_while_it_was_read_is_not_kept() {
-    let (_dir, store, document) = chosen_store(false);
-    let kept = store.keep(&document).unwrap();
-    let changing = document.clone();
-    WHILE_READING.set(Some(Box::new(move || {
-        let file = std::fs::File::options().write(true).open(changing);
-        std::os::unix::fs::FileExt::write_all_at(&file.unwrap(), b"grade 95", 9).unwrap();
-    })));
-    assert!(store.keep(&document).is_err());
-    assert_eq!(store.list(&document), [kept]);
-    assert_eq!(files(&store, &document), 2);
+fn an_original_changed_while_it_was_copied_is_not_kept() {
+    for clones in [true, false] {
+        let (_dir, store, document) = chosen_store(clones);
+        let kept = store.keep(&document).unwrap();
+        let changing = document.clone();
+        WHILE_COPYING.set(Some(Box::new(move || {
+            let file = std::fs::File::options().write(true).open(changing);
+            std::os::unix::fs::FileExt::write_all_at(&file.unwrap(), b"grade 95", 9).unwrap();
+        })));
+        assert!(store.keep(&document).is_err(), "{clones}");
+        assert_eq!(store.list(&document), [kept]);
+        assert_eq!(files(&store, &document), 2);
+        assert_eq!(store.keep(&document).unwrap().size, 3_000_000);
+    }
 }
 
 #[test]

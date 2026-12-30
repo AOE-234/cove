@@ -217,14 +217,12 @@ fn two_pages_targets_visible_paper_across_full_screen() {
 }
 
 #[test]
-fn code_blocks_swapped_on_disk_start_at_their_edge_after_full_screen() {
-    let block = |label: &str, n| {
-        format!(
-            "# {label}\n\n```\n{label}: {}\n```\n\n",
-            "0123456789".repeat(n)
-        )
+fn tables_swapped_on_disk_start_at_their_edge_after_full_screen() {
+    let block = |label: &str, columns| {
+        let row = |cell: &str| format!("|{}\n", format!("{cell}|").repeat(columns));
+        format!("# {label}\n\n{}{}{}\n", row(label), row("---"), row("93"))
     };
-    let (a, b) = (block("A", 100), block("B", 34));
+    let (a, b) = (block("A", 80), block("B", 30));
     for order in ["full screen first", "read again first", "both at once"] {
         let mut app = App::open("student.md", |p| {
             std::fs::write(p, format!("{a}{b}")).unwrap()

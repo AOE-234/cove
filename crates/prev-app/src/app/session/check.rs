@@ -2,6 +2,7 @@
 //! number of workers and stop collecting results at the common deadline.
 //! A worker still in a filesystem call cannot publish after that deadline.
 use super::*;
+use crate::app::tab_open::named;
 use iced::futures::{
     StreamExt,
     channel::{mpsc, oneshot},
@@ -19,7 +20,11 @@ fn probe(file: &Reference) -> Option<FileKind> {
     if !metadata.is_file() || !file.identity.is_but_for_the_drive(&found) {
         return None;
     }
-    let kind = filetype::detect_path(&file.path).ok()??;
+    let kind = if named::in_the_cloud(&metadata) {
+        named::or_by_name(Ok(None), &file.path).ok()??
+    } else {
+        filetype::detect_path(&file.path).ok()??
+    };
     found.require_at(&file.path).ok()?;
     Some(kind)
 }

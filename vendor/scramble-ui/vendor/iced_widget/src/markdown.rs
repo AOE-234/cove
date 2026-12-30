@@ -52,7 +52,7 @@ use crate::{
     checkbox, column, container, rich_text, row, rule, scrollable, span, text,
 };
 
-use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, MetadataBlockKind, Options, Parser, Tag, TagEnd};
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -520,8 +520,8 @@ pub fn front_matter(markdown: &str) -> usize {
     let options = Options::ENABLE_YAML_STYLE_METADATA_BLOCKS
         | Options::ENABLE_PLUSES_DELIMITED_METADATA_BLOCKS;
     match Parser::new_ext(markdown, options).into_offset_iter().next() {
-        Some((Event::Start(Tag::MetadataBlock(_)), block))
-            if is_information(&markdown[block.clone()]) =>
+        Some((Event::Start(Tag::MetadataBlock(kind)), block))
+            if is_information(&markdown[block.clone()], kind) =>
         {
             block.end
         }
@@ -529,8 +529,9 @@ pub fn front_matter(markdown: &str) -> usize {
     }
 }
 
-/// Whether the lines between the first and the last are all like `name: value`.
-fn is_information(block: &str) -> bool {
+/// Whether the lines between the first and the last are all like `name: value`,
+/// or like `name = value` between `+++`.
+fn is_information(block: &str, kind: MetadataBlockKind) -> bool {
     let count = block.trim_end().lines().count();
     let mut named = false;
     block.lines().take(count - 1).skip(1).all(|line| {
@@ -538,9 +539,11 @@ fn is_information(block: &str) -> bool {
             let words = name.split_whitespace().count();
             (1..=3).contains(&words) && name.chars().count() <= 40
         };
-        let value = line.split_once(": ").or_else(|| line.split_once('='));
-        let name = line.trim_end().strip_suffix(':');
-        let name = value.map(|(name, _)| name).or(name);
+        let name = match kind {
+            MetadataBlockKind::YamlStyle => (line.split_once(": ").map(|(name, _)| name))
+                .or_else(|| line.trim_end().strip_suffix(':')),
+            MetadataBlockKind::PlusesStyle => line.split_once('=').map(|(name, _)| name),
+        };
         if line.trim().is_empty() || line.starts_with(['#', '[']) {
             true
         } else if line.starts_with([' ', '\t']) || line.starts_with("- ") {
@@ -968,7 +971,10 @@ impl<'a> Reader<'a> {
             let tag = tag_end(rest);
             let end = if rest.starts_with("<!--") {
                 rest.find("-->").map_or(rest.len(), |at| at + 3)
-            } else if opening && matches!(name.as_str(), "script" | "style") {
+            } else if opening
+                && matches!(name.as_str(), "script" | "style")
+                && !tag.is_some_and(|tag| rest[..tag].ends_with("/>"))
+            {
                 rest.match_indices("</")
                     .find(|(i, _)| tag_name(&rest[*i..]).eq_ignore_ascii_case(&name))
                     .map_or(rest.len(), |(i, _)| i)

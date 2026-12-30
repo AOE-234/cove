@@ -79,6 +79,15 @@ over a zoomable view scrolled instead of zooming.
   setting's switch takes the place of this one (`tests/switch_glide.rs`).
 - `iced_widget/src/scrollable/hand.rs`: a slow frame shortens the glide after
   a Hand drag and no longer ends it (`tests/hand_glide.rs`).
+- `iced_widget/src/scrollable.rs`: `.device_scale(scale)` moves the content by
+  whole pixels of the display instead of whole points, so a page held by the
+  Hand keeps to the pointer. A glide ends before it creeps (`hand.rs`).
+- `iced_graphics/src/text/editor.rs`, `iced_widget/src/text_editor.rs`: an app
+  can ask which row is at the top of an editor (`top`, `first_row`,
+  `line_top`) or holds the cursor (`caret`), and scroll a row to a height
+  (`show`).
+- `iced_widget/src/text/rich.rs` tells an operation its words and place, as
+  `Words` to `custom`, and the letter nearest to a point it asks about.
 - `iced_widget/src/slider.rs`: the pointer and the handle use the same track,
   and a handle taken hold of stays under the pointer, so a click on it leaves
   the value alone.

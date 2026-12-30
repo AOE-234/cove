@@ -285,6 +285,7 @@ impl PdfViewer {
             .pending_fields
             .retain(|_, (order, _)| *order != sent.order);
         let removed_pending = self.edit.pending_annotations.remove(&sent.order);
+        let typed = self.edit.typed.remove(&sent.order);
         if result.is_err() {
             self.edit.sent_marks.retain(|mark| mark.order != sent.order);
         }
@@ -334,6 +335,9 @@ impl PdfViewer {
                     "markup-change-failed",
                     error = error
                 )));
+                if let Some(typed) = typed {
+                    self.give_back(typed, sent.epoch);
+                }
                 if let Some((page, _)) = removed_pending {
                     return self.flush_deferred_refresh(page);
                 }
@@ -393,11 +397,17 @@ impl PdfViewer {
             .take_while(|(l, r)| l == r)
             .count();
         let mut bounds = moved;
-        // Imported stamps can have text in their appearance. Only a new
-        // image stamp is known to have no text of its own.
+        // Imported stamps can have text in their appearance, also one that Undo
+        // brings back. Only a new image stamp is known to have none of its own.
+        let placed = |mark: &Annotation| {
+            let mut placed = self.edit.pending_overlays.iter();
+            placed.any(|o| o.image.is_some() && o.page == page && o.annotation.id == mark.id)
+        };
+        let old_stamps = a[..a.len() - suffix].iter();
+        let new_stamps = b[..b.len() - suffix].iter().filter(|mark| !placed(mark));
         let mut keep_words = moved.is_none()
             && !self.ocr_in_flight.contains_key(&page)
-            && !a[..a.len() - suffix].iter().any(|m| m.kind == Kind::Stamp);
+            && !old_stamps.chain(new_stamps).any(|m| m.kind == Kind::Stamp);
         for mark in a[..a.len() - suffix].iter().chain(&b[..b.len() - suffix]) {
             let r = mark.rect;
             if !mark.named || !mark.kind.is_editable() || !(r.width() > 0. && r.height() > 0.) {

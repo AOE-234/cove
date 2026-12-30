@@ -96,6 +96,7 @@ impl DocumentThread {
         images: Enhancements,
         (page, edit): (usize, Edit),
     ) -> Result<bool> {
+        let due = self.document.has_changes() || self.redacted.is_some() || self.typing_on_disk;
         let mut copy = match self.copy_of_unchanged() {
             Some(copy) => copy,
             None => {
@@ -104,16 +105,21 @@ impl DocumentThread {
                 self.check(&bytes, pages)?
             }
         };
-        match edit {
-            Edit::SetField { id, value } => {
-                copy.set_field(page, id, &value)?;
-            }
-            Edit::Add(mark, _) => copy.add_annotation(page, &mark, None)?,
-            Edit::Update(mark, _) => copy.update_annotation(page, &mark, None)?,
-            Edit::Remove(id) => {
-                copy.remove_annotation(page, &id)?;
-            }
+        let drafted = match edit {
+            Edit::SetField { id, value } => copy.set_field(page, id, &value).map(drop),
+            Edit::Add(mark, _) => copy.add_annotation(page, &mark, None),
+            Edit::Update(mark, _) => copy.update_annotation(page, &mark, None),
+            Edit::Remove(id) => copy.remove_annotation(page, &id).map(drop),
             _ => return Err(Error::Closed),
+        };
+        if drafted.is_err() {
+            // The words stay in the editor, which says so once they are done.
+            // What else is due is saved without them.
+            return if due {
+                self.save_checked(write, images, false)
+            } else {
+                Ok(false)
+            };
         }
         let live = std::mem::replace(&mut self.document, copy);
         let result = self.save_checked(write, images, false);

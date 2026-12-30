@@ -22,7 +22,8 @@ fn only_a_block_at_the_very_start_is_information_about_the_document() {
     for mark in ["---", "+++"] {
         let below = format!("a\n\n{mark}\nb\n\n{mark}\nc\n\n{mark}\nd\n{mark}\ne");
         let above = format!("\n{mark}\nb\n{mark}\n");
-        let first = format!("{mark}\ntitle: x\n{mark}\n{below}");
+        let is = if mark == "---" { ":" } else { " =" };
+        let first = format!("{mark}\ntitle{is} x\n{mark}\n{below}");
         for (text, words) in [(&below, "abcde"), (&above, "b"), (&first, "abcde")] {
             for items in [parse(text).collect(), Content::parse(text).items().to_vec()] {
                 let shown = shown(&items).replace("[rule]", "");
@@ -36,15 +37,16 @@ fn only_a_block_at_the_very_start_is_information_about_the_document() {
 #[test]
 fn a_persons_own_words_at_the_very_start_are_shown() {
     use iced::widget::markdown::front_matter;
-    for lines in [
-        "title: a",
-        "my first title: a\ntags:\n  - b\n- c\n\n# d\ne:\n  f g h i j",
-        "a = 1\n[b]\nc = \"d\"",
+    for (mark, lines) in [
+        ("---", "title: a"),
+        (
+            "---",
+            "my first title: a\ntags:\n  - b\n- c\n\n# d\ne:\n  f g h i j",
+        ),
+        ("+++", "a = 1\n[b]\nc = \"d: e\""),
     ] {
-        for mark in ["---", "+++"] {
-            let text = format!("{mark}\n{lines}\n{mark}\nafter");
-            assert_eq!(text[front_matter(&text)..].trim(), "after", "{text:?}");
-        }
+        let text = format!("{mark}\n{lines}\n{mark}\nafter");
+        assert_eq!(text[front_matter(&text)..].trim(), "after", "{text:?}");
     }
     for lines in [
         "I was ill this week",
@@ -53,6 +55,7 @@ fn a_persons_own_words_at_the_very_start_are_shown() {
         "- weighed it",
         "  weighed it",
         "at 10:30 it was warm",
+        "2+2=4",
     ] {
         let text = format!("---\n{lines}\n---\nafter");
         assert_eq!(front_matter(&text), 0, "{text:?}");
@@ -402,6 +405,7 @@ fn words_between_angle_brackets_are_shown_unless_they_are_html() {
         ),
         ("<a href='a b' title = t>e</a> <!-- no -->f", "e f"),
         ("<i >g</i > <svg><path d=\"M0 0\"/></svg>h", "g h"),
+        ("<script src=\"x.js\"/>j <style/>k", "j k"),
     ] {
         for markdown in [format!("I {html}"), format!("<p>I {html}</p>")] {
             let items: Vec<_> = parse(&markdown).collect();

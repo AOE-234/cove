@@ -1,6 +1,6 @@
 //! Dispatch real widget events using an isolated clipboard and software renderer.
 use iced::advanced::graphics::text::{Editor, Paragraph};
-use iced::advanced::text::editor::{Action, Editor as _, Motion, Selection};
+use iced::advanced::text::editor::{Action, Editor as _, Motion, Position, Selection};
 use iced::advanced::text::highlighter::PlainText;
 use iced::advanced::text::{Alignment, Hit, LineHeight, Paragraph as _, Shaping, Text, Wrapping};
 use iced::advanced::{
@@ -376,4 +376,29 @@ fn a_table_without_columns_resolves_its_width_and_has_no_rows() {
     let node = table.layout(&mut tree, &renderer, &limits);
     assert_eq!(node.size(), Size::new(80., 0.));
     assert!(node.children().is_empty());
+}
+
+#[test]
+fn an_editor_tells_only_of_lines_it_has() {
+    let lay_out = |height| {
+        let mut editor = Editor::with_text("one\ntwo");
+        editor.update(
+            Size::new(300.0, height),
+            Font::DEFAULT,
+            Pixels(16.0),
+            LineHeight::Absolute(Pixels(20.0)),
+            Wrapping::Word,
+            &mut PlainText,
+        );
+        editor
+    };
+    for (height, below) in (1..80).flat_map(|h| (0..60).map(move |b| (h as f32, b as f32))) {
+        let mut editor = lay_out(height);
+        editor.show(Position { line: 1, column: 0 }, -below);
+        let first = editor.first_row().line;
+        assert!(first < 2, "{height} {below}: {first}");
+    }
+    let editor = lay_out(100.0);
+    assert_eq!(editor.line_top(1), Some(20.0));
+    assert_eq!(editor.line_top(2), None);
 }

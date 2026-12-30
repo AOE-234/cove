@@ -3,6 +3,7 @@
 use iced::advanced::widget::operation::{Operation, Outcome, Scrollable};
 use iced::widget::Id;
 use iced::widget::markdown::{Bullet, Item};
+use iced::widget::text::Words;
 use iced::{Rectangle, Size, Vector};
 
 #[derive(Debug, Clone, Default)]
@@ -11,6 +12,17 @@ pub struct Geometry {
     pub extent: f32,
     pub y: f32,
     pub blocks: Vec<Option<(f32, f32)>>,
+    pub texts: Vec<Text>,
+}
+
+/// A paragraph, list item, table cell or line of code on the page.
+#[derive(Debug, Clone)]
+pub struct Text {
+    pub block: usize,
+    pub top: f32,
+    pub height: f32,
+    /// What it begins with.
+    pub words: String,
 }
 
 /// What decides where each block sits on the page.
@@ -120,12 +132,16 @@ impl Anchor {
     }
 }
 
+/// Enough of a text to know it again in the source.
+const WORDS: usize = 80;
+
 pub struct Measure {
     scroll: Id,
     ids: std::collections::HashMap<Id, usize>,
     geometry: Geometry,
     origin: f32,
     in_document: bool,
+    block: Option<usize>,
 }
 
 impl Measure {
@@ -144,6 +160,7 @@ impl Measure {
             },
             origin: 0.,
             in_document: false,
+            block: None,
         }
     }
 }
@@ -175,6 +192,21 @@ impl Operation<Geometry> for Measure {
             && let Some(i) = id.and_then(|id| self.ids.get(id))
         {
             self.geometry.blocks[*i] = Some((bounds.y - self.origin, bounds.height));
+            self.block = Some(*i);
+        }
+    }
+
+    fn custom(&mut self, _: Option<&Id>, bounds: Rectangle, state: &mut dyn std::any::Any) {
+        if self.in_document
+            && let Some(block) = self.block
+            && let Some(Words { text: words, .. }) = state.downcast_ref()
+        {
+            self.geometry.texts.push(Text {
+                block,
+                top: bounds.y - self.origin,
+                height: bounds.height,
+                words: words.chars().take(WORDS).collect(),
+            });
         }
     }
 

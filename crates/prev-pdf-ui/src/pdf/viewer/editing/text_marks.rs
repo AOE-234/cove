@@ -11,9 +11,13 @@ impl PdfViewer {
     pub(super) fn marks_wait(&mut self) -> bool {
         let wait = self.page_change_pending();
         if wait {
-            self.requests.push(Request::Notice(PAGES_CHANGING.into()));
+            self.tell_pages_changing();
         }
         wait
+    }
+
+    pub(in crate::pdf::viewer) fn tell_pages_changing(&mut self) {
+        self.requests.push(Request::Notice(PAGES_CHANGING.into()));
     }
 
     /// Marks the selected text for redaction, one mark per line.
@@ -32,6 +36,7 @@ impl PdfViewer {
             return Task::none();
         }
         let mut tasks = Vec::new();
+        self.edit.history.begin_group();
         for page in selection.pages() {
             let (Some(range), Some(text)) = (
                 self.page_selection_in(selection, page),
@@ -43,6 +48,7 @@ impl PdfViewer {
                 tasks.push(self.add(page, redaction(rect, self.edit.tools.redact_fill), None));
             }
         }
+        self.edit.history.end_group();
         self.drop_selection(selection);
         Task::batch(tasks)
     }
@@ -73,6 +79,7 @@ impl PdfViewer {
             return Task::none();
         }
         let mut tasks = Vec::new();
+        self.edit.history.begin_group();
         for page in selection.pages() {
             let Some((text, range, quads)) = self.quads_in(selection, page) else {
                 continue;
@@ -99,6 +106,7 @@ impl PdfViewer {
             );
             tasks.push(self.add(page, annotation, None));
         }
+        self.edit.history.end_group();
         self.drop_selection(selection);
         Task::batch(tasks)
     }

@@ -128,3 +128,37 @@ fn a_pipe_cannot_hold_the_rename_worker() {
     ));
     assert!(old.exists() && !destination.exists());
 }
+
+/// Another program saves into it between the two moves, and both names are
+/// taken by then, or only the new one.
+#[test]
+fn a_file_written_to_meanwhile_is_put_back_or_said_where_it_is() {
+    for old_taken in [false, true] {
+        let (_dir, root) = canonical_temp();
+        let (old, new) = (root.join("a.pdf"), root.join("b.pdf"));
+        std::fs::write(&old, b"from A").unwrap();
+        let before = FileStamp::of_path(&old).unwrap();
+        let result = move_exclusive(
+            &old,
+            &path_cstring(&old).unwrap(),
+            &path_cstring(&new).unwrap(),
+            before,
+            0,
+            || {
+                let entry = std::fs::read_dir(&root).unwrap().next().unwrap();
+                std::fs::write(entry.unwrap().path(), b"from A, graded").unwrap();
+                std::fs::write(&new, b"other").unwrap();
+                if old_taken {
+                    std::fs::write(&old, b"new arrival").unwrap();
+                }
+            },
+        );
+        let kept = match result {
+            Err(RenameMove::Recovery(path)) if old_taken => path,
+            Err(RenameMove::Stopped(_)) if !old_taken => old,
+            other => panic!("{old_taken}: {other:?}"),
+        };
+        assert_eq!(std::fs::read(kept).unwrap(), b"from A, graded");
+        assert_eq!(std::fs::read(&new).unwrap(), b"other");
+    }
+}

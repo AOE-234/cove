@@ -193,8 +193,8 @@ impl ImageWindow {
 
     /// The file at `path` as this window read or last wrote it, if it shows it.
     pub fn file_identity(&self, path: &Path) -> Option<prev_store::atomic::FileIdentity> {
-        self.items
-            .iter()
+        let mut shown = self.order.iter().map(|&index| &self.items[index]);
+        shown
             .find(|item| item.path == path)?
             .known_revision
             .as_ref()?

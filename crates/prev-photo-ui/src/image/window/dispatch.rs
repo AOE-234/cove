@@ -515,6 +515,12 @@ impl ImageWindow {
             }
             Message::AutosaveDue(index, generation) => self.autosave(index, generation),
             Message::Saved(index, generation, result) => self.on_saved(index, generation, result),
+            Message::FullFailed(index, load, generation, error) => {
+                if self.items.get(index).is_none_or(|item| item.load != load) {
+                    return Task::none();
+                }
+                self.on_saved(index, generation, Err(error))
+            }
             Message::FullStopped(index, load, generation) => {
                 if self.items.get(index).is_none_or(|item| item.load != load) {
                     return Task::none();
@@ -579,6 +585,12 @@ impl ImageWindow {
             Message::KeepProportions(keep) => {
                 self.keep_proportions = keep;
                 Task::none()
+            }
+            Message::InspectorRead(index, load, details, writable, versions) => {
+                if self.items.get(index).is_none_or(|item| item.load != load) {
+                    return Task::none();
+                }
+                self.dispatch(Message::InspectorLoaded(index, details, writable, versions))
             }
             Message::InspectorLoaded(index, details, writable_xmp, versions) => {
                 if index == self.current && self.metadata_running == 0 {
@@ -679,8 +691,12 @@ impl ImageWindow {
                                 file.publish(());
                             }
                         }
-                        if let Some(next) = next {
-                            return self.select(next);
+                        if let Some((next, export)) = next {
+                            return if export {
+                                self.select_to_export(next)
+                            } else {
+                                self.select(next)
+                            };
                         }
                     }
                     Err(error) => {

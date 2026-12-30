@@ -265,10 +265,18 @@ pub(crate) fn clear_of_places(tiff: &mut [u8]) -> bool {
             }
             let (_, gps) = tiff.entries(tiff.u32(entry + 8)? as usize)?;
             for entry in gps {
-                if matches!(tiff.u16(entry)?, 2 | 4) {
+                let tag = tiff.u16(entry)?;
+                // Where the camera stood, and what it pointed at.
+                if matches!(tag, 2 | 4 | 20 | 22) {
                     let (at, length) = tiff.external_value(entry)?;
                     let parts = tiff.data[at..at + length].as_chunks::<8>().0;
                     found |= parts.iter().any(|part| part[4..] != [0; 4]);
+                }
+                // The area's name, behind eight bytes that name its alphabet.
+                if tag == 28 && tiff.length(entry)? > 8 {
+                    let (at, length) = tiff.external_value(entry)?;
+                    let name = &tiff.data[at + 8..at + length];
+                    found |= name.iter().any(|byte| !matches!(byte, 0 | b' '));
                 }
             }
         }
@@ -282,6 +290,14 @@ pub(crate) fn clear_of_places(tiff: &mut [u8]) -> bool {
 pub(crate) fn remove_description(tiff: &mut [u8]) -> Option<bool> {
     let mut tiff = Tiff::new(tiff)?;
     let ifd = tiff.first_ifd()?;
+    let mut removed = false;
+    while drop_description(&mut tiff, ifd)? {
+        removed = true;
+    }
+    Some(removed)
+}
+
+fn drop_description(tiff: &mut Tiff<'_>, ifd: usize) -> Option<bool> {
     let (count, entries) = tiff.entries(ifd)?;
     let caption = |entry: &usize| tiff.u16(*entry) == Some(DESCRIPTION);
     let Some(entry) = entries.into_iter().find(caption) else {

@@ -1104,3 +1104,9 @@ color kind, and draws many tiles of one page at once.
   no longer name them: SGI's and ThunderScan's ways to pack a TIFF, which no PDF
   uses. Such a TIFF is refused as one of unknown compression. Cove opens TIFFs
   with other readers.
+
+### Cells of a comb field (30 Dec 2026)
+
+- `pdf-appearance.c`: a comb field with more cells than fit is written as a plain line.
+  Its letters lay on each other.
+  (Test in pdf_forms, form_fields.)

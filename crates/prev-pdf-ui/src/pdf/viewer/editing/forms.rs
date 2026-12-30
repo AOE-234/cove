@@ -41,7 +41,12 @@ impl Editing {
 }
 
 impl PdfViewer {
-    pub(in crate::pdf) fn focus_field(&mut self, page: usize, mut field: Field) {
+    /// Returns whether it is open. During a page change it is not: an answer
+    /// that is being redacted could come back with it.
+    pub(in crate::pdf) fn focus_field(&mut self, page: usize, mut field: Field) -> bool {
+        if self.marks_wait() {
+            return false;
+        }
         // A quick Shift-Tab can arrive before the last edit's page snapshot.
         if let Some((_, value)) = self.edit.pending_fields.get(&field.owner) {
             field.value.clone_from(value);
@@ -67,6 +72,7 @@ impl PdfViewer {
         let value = field.value.clone();
         self.edit.field_size = field.text_size(field.label(&value));
         self.edit.field = Some(FieldEdit { page, field, value });
+        true
     }
 
     pub(super) fn reveal_field(&mut self, page: usize, field: Field) -> Task<PdfMessage> {

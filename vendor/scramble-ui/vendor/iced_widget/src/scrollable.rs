@@ -95,6 +95,7 @@ pub struct Scrollable<
     direction: Direction,
     grab_pan: bool,
     viewport_hand: Option<bool>,
+    device_scale: f32,
     content: Element<'a, Message, Theme, Renderer>,
     lock_horizontal: bool,
     lock_vertical: bool,
@@ -133,6 +134,7 @@ where
             direction: direction.into(),
             grab_pan: false,
             viewport_hand: None,
+            device_scale: 1.0,
             content: content.into(),
             on_scroll: None,
             lock_horizontal: false,
@@ -213,6 +215,13 @@ where
     /// its first frame. Existing widget state and gestures are unaffected.
     pub fn initial_offset(mut self, offset: AbsoluteOffset) -> Self {
         self.initial_offset = offset;
+        self
+    }
+
+    /// Moves the content by whole pixels of a display with this many to a
+    /// point, instead of by whole points.
+    pub fn device_scale(mut self, scale: f32) -> Self {
+        self.device_scale = scale.max(1.0);
         self
     }
 
@@ -470,6 +479,7 @@ where
     fn state(&self) -> tree::State {
         let mut state = State::new();
         state.scroll_to(self.initial_offset.into());
+        state.device_scale = self.device_scale;
         tree::State::new(state)
     }
 
@@ -478,6 +488,7 @@ where
     }
 
     fn diff(&self, tree: &mut Tree) {
+        tree.state.downcast_mut::<State>().device_scale = self.device_scale;
         tree.diff_children(std::slice::from_ref(&self.content));
     }
 
@@ -998,7 +1009,10 @@ where
 
                 let passive_drag = self.viewport_hand.is_some() && match event {
                     Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
-                        cursor_over_scrollable.is_some() && !state.keyboard_modifiers.control()
+                        // A press on a scrollbar drags that alone.
+                        cursor_over_scrollable.is_some()
+                            && !state.scrollers_grabbed()
+                            && !state.keyboard_modifiers.control()
                     }
                     Event::Mouse(mouse::Event::ButtonReleased(_) | mouse::Event::CursorMoved { .. }) => {
                         state.hand.dragging()
@@ -1032,11 +1046,11 @@ where
                         {
                             // The canvas decides who owns the press (selection, laser,
                             // crop handles, links, etc.) and can interrupt a held hand.
-                            let grabbing = passive_drag || self.content.as_widget().mouse_interaction(
+                            let grabbing = !state.scrollers_grabbed() && (passive_drag || self.content.as_widget().mouse_interaction(
                                 &tree.children[0], content, cursor,
                                 &Rectangle { x: bounds.x + translation.x, y: bounds.y + translation.y, ..bounds },
                                 renderer,
-                            ) == mouse::Interaction::Grabbing;
+                            ) == mouse::Interaction::Grabbing);
                             if !grabbing {
                                 state.hand = hand::Hand::default();
                             } else if let Event::Mouse(mouse::Event::CursorMoved { position }) = event {
@@ -1602,6 +1616,7 @@ struct State {
     stretch: stretch::Stretch,
     /// A mouse button pressed on the content is still down.
     pressed: bool,
+    device_scale: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1625,6 +1640,7 @@ impl Default for State {
             is_scrollbar_visible: true,
             stretch: stretch::Stretch::default(),
             pressed: false,
+            device_scale: 1.0,
         }
     }
 }
@@ -1867,26 +1883,25 @@ impl State {
         bounds: Rectangle,
         content_bounds: Rectangle,
     ) -> Vector {
+        let whole = |offset: f32| (offset * self.device_scale).round() / self.device_scale;
         Vector::new(
             if let Some(horizontal) = direction.horizontal() {
-                self.offset_x
+                whole(self.offset_x
                     .translation(
                         bounds.width,
                         content_bounds.width,
                         horizontal.alignment,
-                    )
-                    .round()
+                    ))
             } else {
                 0.0
             },
             if let Some(vertical) = direction.vertical() {
-                self.offset_y
+                whole(self.offset_y
                     .translation(
                         bounds.height,
                         content_bounds.height,
                         vertical.alignment,
-                    )
-                    .round()
+                    ))
             } else {
                 0.0
             },

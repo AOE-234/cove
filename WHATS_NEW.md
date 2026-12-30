@@ -1,3 +1,22 @@
+## Cove 1.0.8
+
+- **Edit Markdown right in Preview.** While editing a Markdown note in Preview, click any paragraph, heading, list, table, or code block to open its Markdown right there with the cursor where you clicked, then click elsewhere or press Escape to turn it back into the finished page. The formatting buttons, Undo, and Save work there, links and checkboxes still work as usual, and clicking while reading still never changes the note.
+- **Switching Markdown views while editing keeps your place.** Moving between Preview, Source, and Split in either direction keeps the line you were on at the same height on the screen.
+- **Highlights, underlines, and redaction marks undo in one step.** Highlighting, underlining, or marking text for redaction across several lines or pages now undoes in one step.
+- **The Hand drags Markdown notes smoothly.** In Markdown, the page follows the Hand smoothly while you drag, and the glide after you let go stops cleanly instead of creeping.
+- **Long lines wrap inside code boxes.** Long lines in Markdown code boxes now wrap inside the box instead of running off the side.
+- **The Markdown editing bar is centered.** Source, Split, and Preview now sit in the middle of the window, and the title shows "Edited" once when you have unsaved changes instead of showing "Editing" and "Edited" together.
+- **Words a PDF cannot store return to their box, and other edits still save.** If a PDF cannot store words you typed into a text box or form field, they go back into their box and closing asks what to do while they are there; if you already opened another box or the pages changed meanwhile, Cove only tells you they were not saved. A note or text box that Cove cannot put into the PDF no longer stops the rest of your edits from saving.
+- **Form fields stay closed while pages change.** While a redaction or another page change is running, a form field does not open, so an old answer can no longer come back.
+- **Remove Location Info cleans more from photos.** Remove Location Info now also clears places a photo names in words or points to, as well as second copies of the notes in iPhone (HEIC) photos. If a HEIC photo's notes cannot be read, Cove says it could not remove the location instead of saying it did. Photos cleaned with 1.0.3 or earlier can still hold such a place, so open them in 1.0.8 and, if Remove Location Info is offered, use it before sharing them again.
+- **Unsavable photo edits ask what to do on close.** If a photo edit cannot be saved when you close it, Cove now asks what you want to do instead of waiting without end.
+- **Renaming a file keeps its earlier versions.** Earlier versions stay with the file when you rename it, and Cove never deletes versions it cannot list.
+- **Dragging the Markdown scrollbar stays where you let go.** Dragging a Markdown page by its scrollbar no longer also grabs it with the Hand, so the page follows the scrollbar and stays in place instead of lagging and sliding back.
+- **Crowded PDF form fields stay readable.** When a PDF form field has more boxes than can fit, Cove shows the answer as a normal line instead of letters lying on top of each other.
+- **Bookmarks stay put while you work.** The bookmark name you are typing stays in place if another app updates the PDF, and your bookmarks list stays visible if the bookmarks file cannot be read for a moment.
+- **Unsent Assistant pictures do not carry over.** If an Assistant question could not be sent, its picture is no longer attached to the next question you ask.
+- **Updates found while quitting wait until next time.** If Cove finds an update while quitting, it offers the update the next time you open Cove instead of installing it without you seeing it.
+
 ## Cove 1.0.3
 
 - **PDFs open, scroll, and mark faster.** When you open a PDF without a table of contents, the first page no longer waits while Cove looks for headings, and after a very fast scroll through heavy pages, the page in front of you comes first. With the Notes sidebar open, clicking a note is faster, and drawing a stroke stays quick even with 300 notes in the document.

@@ -650,6 +650,7 @@ fn the_formatting_bar_follows_the_caret_the_selection_and_the_words() {
     assert!(w.edit.has_format(Format::Heading));
 }
 
+mod copies;
 mod preview;
 
 /// Return near the top puts a block above all others. What is laid out, what

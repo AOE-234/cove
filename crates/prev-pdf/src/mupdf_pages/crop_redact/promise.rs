@@ -221,7 +221,8 @@ fn no_drawn_words(document: &PdfDocument, drawings: &HashSet<u64>) -> Result<()>
             for form in Drawn::on(font)? {
                 let form = document.new_indirect(form, 0)?;
                 words |= name(&form, "Subtype").as_deref() == Some(b"Form")
-                    && shows_words(&form.read_stream().unwrap_or_default());
+                    && form.is_stream()?
+                    && shows_words(&form.read_stream()?);
             }
             ensure(!words, "words in the drawing of a letter")?;
         }

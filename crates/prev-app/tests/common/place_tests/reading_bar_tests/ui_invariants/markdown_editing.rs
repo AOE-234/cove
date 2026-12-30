@@ -7,8 +7,12 @@ mod pictures;
 pub(super) use pictures::{audit, split};
 #[path = "markdown_editing/front.rs"]
 mod front;
+#[path = "markdown_editing/height.rs"]
+mod height;
 #[path = "markdown_editing/missing.rs"]
 mod missing;
+#[path = "markdown_editing/passages.rs"]
+mod passages;
 #[path = "markdown_editing/shown.rs"]
 mod shown;
 
@@ -82,17 +86,25 @@ fn saved(app: &mut App) -> String {
     panic!("never saved");
 }
 
+/// The first line with words that shows in the editor.
 fn first_line_showing(app: &mut App) -> (usize, String) {
     let editor = editor(app);
-    toolbar_click(app, iced::Point::new(editor.x + 34., editor.y + 24. + 8.));
-    type_text_in_app(app, "§");
-    finish(app);
-    let text = saved(app);
-    app.shortcut(Action::Undo);
-    finish(app);
-    let at = text.find('§').expect("a mark where the editor was clicked");
-    let line = text[..at].matches('\n').count();
-    (at, text.lines().nth(line).unwrap().replace('§', ""))
+    for row in 0..4 {
+        let y = editor.y + 24. + 11. + 21.7 * row as f32;
+        toolbar_click(app, iced::Point::new(editor.x + 34., y));
+        type_text_in_app(app, "§");
+        finish(app);
+        let text = saved(app);
+        app.shortcut(Action::Undo);
+        finish(app);
+        let at = text.find('§').expect("a mark where the editor was clicked");
+        let line = text[..at].matches('\n').count();
+        let words = text.lines().nth(line).unwrap().replace('§', "");
+        if !words.trim().is_empty() {
+            return (at, words);
+        }
+    }
+    panic!("no words at the top of the editor");
 }
 
 fn read_station(app: &mut App, station: usize) {
@@ -107,113 +119,57 @@ fn edit(app: &mut App, pane: EditPane) {
     finish(app);
 }
 
-#[test]
-fn edit_opens_at_the_passage_being_read_in_every_window_and_goes_back_to_it() {
-    let text = long_notes();
-    for size in SIZES {
-        let mut app = open(&text, size);
-        for station in [48, 24, 72] {
-            read_station(&mut app, station);
-            let read = app.offset().y;
-            app.shortcut(Action::EditMarkdown);
-            finish(&mut app);
-            let (_, line) = first_line_showing(&mut app);
-            assert_eq!(line, format!("## Station {station}"), "{size:?}");
-            app.shortcut(Action::EditMarkdown);
-            finish(&mut app);
-            let back = app.offset().y;
-            assert!((back - read).abs() < 2., "{size:?}: {read} then {back}");
+fn uneven_notes() -> String {
+    let mut text = "# Field Notes\n\n".to_owned();
+    for n in 1..=60 {
+        let long = format!("part {n} was calm at low tide, ").repeat(1 + n % 7 * 3);
+        text.push_str(&match n % 6 {
+            0 => format!("## Heading {n}\n\n"),
+            1 => format!("- First {n} **bold** {long}\n- Second {n} {long}\n- Third {n}\n\n"),
+            2 => format!("```sh\nrun {n} {long}\nstop {n}\n```\n\n"),
+            3 => format!("| Name {n} | Grade |\n|---|---|\n| Ada {n} | {long} |\n\n"),
+            4 => format!("> Quoted {n} [a link](b.md) {long}\n\n"),
+            _ => format!("Words {n} {long}\n\n"),
+        });
+    }
+    text
+}
+
+/// The texts of the page and where they are.
+fn page_texts(app: &mut App) -> Vec<(String, Rectangle)> {
+    struct Texts(Vec<(String, Rectangle)>);
+    impl Operation for Texts {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self);
+        }
+        fn custom(
+            &mut self,
+            _: Option<&iced::widget::Id>,
+            bounds: Rectangle,
+            state: &mut dyn std::any::Any,
+        ) {
+            if let Some(iced::widget::text::Words { text: words, .. }) = state.downcast_ref() {
+                self.0.push((words.clone(), bounds));
+            }
         }
     }
+    let mut texts = Texts(Vec::new());
+    app.operate(&mut texts);
+    texts.0
 }
 
-#[test]
-fn edit_opens_part_way_down_a_long_paragraph() {
-    let words = "The tide came in over the flats and went out again. ".repeat(900);
-    let text = format!("# Log\n\n{words}\n");
-    for size in SIZES {
-        let mut app = open(&text, size);
-        for part in [0.3, 0.8] {
-            let extent = app.scroller().1.height - app.scroller().0.height;
-            let by = extent * part - app.offset().y;
-            wheel_at(&mut app, iced::Point::new(size.0 / 2., 400.), -by);
-            finish(&mut app);
-            let read = app.offset().y / app.scroller().1.height;
-            app.shortcut(Action::EditMarkdown);
-            finish(&mut app);
-            let (at, _) = first_line_showing(&mut app);
-            let shown = at as f32 / text.len() as f32;
-            assert!((shown - read).abs() < 0.02, "{size:?}: {read} then {shown}");
-            app.shortcut(Action::EditMarkdown);
-            finish(&mut app);
-        }
-    }
-}
-
-#[test]
-fn split_view_and_the_preview_keep_the_passage_too() {
-    let text = long_notes();
-    let mut app = open(&text, SIZES[1]);
-    read_station(&mut app, 48);
-    edit(&mut app, EditPane::Split);
-    assert_eq!(first_line_showing(&mut app).1, "## Station 48");
-    let preview = app.offset().y;
-    app.send_markdown(M::JumpTo(48));
-    finish(&mut app);
-    assert!((app.offset().y - preview).abs() < 40., "{preview}");
-
-    app.send_markdown(M::SetEditPane(EditPane::Preview));
-    finish(&mut app);
-    read_station(&mut app, 72);
-    app.send_markdown(M::SetEditPane(EditPane::Source));
-    finish(&mut app);
-    assert_eq!(first_line_showing(&mut app).1, "## Station 72");
-
-    let mut app = open(&text, SIZES[2]);
-    show_again(&mut app);
-    finish(&mut app);
-    let panes = app.scrollers();
-    let page = |app: &mut App| {
-        let mut panes = app.scrollers();
-        panes.retain(|(view, content, _)| view.height > 400. && content.height > 3000.);
-        panes.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-        panes
-    };
-    assert_eq!(page(&mut app).len(), 2, "{panes:?}");
-    let (view, content, _) = page(&mut app)[1];
-    wheel_at(&mut app, view.center(), -0.5 * content.height);
-    finish(&mut app);
-    assert_eq!(page(&mut app)[0].2.y, 0.);
-    app.shortcut(Action::EditMarkdown);
-    finish(&mut app);
-    let (at, line) = first_line_showing(&mut app);
-    let part = at as f32 / text.len() as f32;
-    assert!((0.4..0.6).contains(&part), "{part} {line}");
-}
-
-#[test]
-fn an_edit_opened_again_at_the_same_passage_keeps_its_cursor() {
-    let mut app = open(&long_notes(), SIZES[1]);
-    read_station(&mut app, 48);
-    app.shortcut(Action::EditMarkdown);
-    finish(&mut app);
-    let editor = editor(&mut app);
-    wheel_at(&mut app, editor.center(), -900.);
-    finish(&mut app);
-    let (_, line) = first_line_showing(&mut app);
-    assert_ne!(line, "## Station 48");
-    app.shortcut(Action::EditMarkdown);
-    app.shortcut(Action::EditMarkdown);
-    finish(&mut app);
-    assert_eq!(first_line_showing(&mut app).1, line);
-    toolbar_click(&mut app, iced::Point::new(editor.x + 34., editor.y + 300.));
-    for _ in 0..2 {
-        type_text_in_app(&mut app, "A");
-        app.shortcut(Action::EditMarkdown);
-        app.shortcut(Action::EditMarkdown);
-        finish(&mut app);
-    }
-    assert!(saved(&mut app).contains("AA"));
+/// The first text to start on the page as it shows, and where its first line
+/// is on the screen.
+fn first_text(app: &mut App) -> (String, f32) {
+    let (view, _, offset) = app.scroller();
+    let labels = page_texts(app).into_iter();
+    let mut shown = labels.filter_map(|(words, at)| {
+        let top = at.y - offset.y;
+        let whole =
+            top >= view.y + 23. && words.chars().filter(|c| c.is_alphanumeric()).count() > 4;
+        (whole && at.x > view.x).then_some((words, top + 11.))
+    });
+    shown.next().unwrap()
 }
 
 fn tool(app: &mut App, index: usize) -> iced::Point {
@@ -311,11 +267,57 @@ fn the_formatting_bar_fits_and_works_in_every_window_and_view() {
 }
 
 #[test]
+fn the_pane_switcher_sits_in_the_middle_and_the_state_is_said_once() {
+    let long = format!("```\n{}\n```", "a long command ".repeat(40));
+    for size in SIZES {
+        let mut app = open(&long, size);
+        app.shortcut(Action::EditMarkdown);
+        for pane in [EditPane::Source, EditPane::Split, EditPane::Preview] {
+            app.send_markdown(M::SetEditPane(pane));
+            finish(&mut app);
+            let first = label_bounds(&mut app, "Source").unwrap();
+            let last = label_bounds(&mut app, "Preview").unwrap();
+            let middle = (first.center_x() + last.center_x()) / 2.;
+            assert!(
+                (middle - size.0 / 2.).abs() < 1.,
+                "{size:?} {pane:?}: {middle}"
+            );
+        }
+        app.send_markdown(M::SetEditPane(EditPane::Source));
+        finish(&mut app);
+        type_text_in_app(&mut app, "x");
+        finish(&mut app);
+        let labels = laid_out_labels(&mut app);
+        let said = |word: &str| labels.iter().filter(|(label, _)| label == word).count();
+        assert_eq!((said("Edited"), said("Editing")), (1, 0), "{size:?}");
+    }
+}
+
+#[test]
+fn long_lines_of_code_wrap_inside_their_box() {
+    let line = "a long command ".repeat(40);
+    for size in SIZES {
+        for pane in [None, Some(EditPane::Preview)] {
+            let mut app = open(&format!("```sh\n{line}\n```\n"), size);
+            if let Some(pane) = pane {
+                edit(&mut app, pane);
+            }
+            let texts = page_texts(&mut app);
+            let found = texts.iter().find(|(words, _)| words.starts_with("a long"));
+            let (_, code) = found.unwrap();
+            assert!(
+                code.width <= size.0 && code.height > 40.,
+                "{size:?}: {code:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn more_formatting_waits_in_a_menu_that_escape_or_a_click_outside_closes() {
     let more = ["Code", "Quote", "Link", "Checklist", "Divider"];
     for size in SIZES {
         let mut app = open(LINES, size);
-        assert!(label_bounds(&mut app, "Editing").is_none());
         app.shortcut(Action::EditMarkdown);
         finish(&mut app);
         let shown = |app: &mut App| more.map(|name| label_bounds(app, name).is_some());
@@ -416,23 +418,6 @@ fn a_double_click_formats_its_word_and_a_triple_click_its_line() {
         press_tool(&mut app, 0);
         assert_eq!(saved(&mut app), LINES, "{clicks} clicks, taken off again");
     }
-}
-
-#[test]
-fn a_format_far_down_a_long_note_does_not_move_the_page() {
-    let mut app = open(&long_notes(), SIZES[1]);
-    read_station(&mut app, 48);
-    app.shortcut(Action::EditMarkdown);
-    finish(&mut app);
-    let editor = editor(&mut app);
-    let (_, top) = first_line_showing(&mut app);
-    for _ in 0..2 {
-        toolbar_click(&mut app, iced::Point::new(editor.x + 60., editor.y + 220.));
-    }
-    press_tool(&mut app, 0);
-    press_command(&mut app, "z");
-    press_command(&mut app, "b");
-    assert_eq!(first_line_showing(&mut app).1, top);
 }
 
 const BOXES: &str = "- [x] Read\n- [ ] Rinse\n  - [ ] Twice\n\n1. [ ] Numbered\n\n> - [ ] Quoted\n";

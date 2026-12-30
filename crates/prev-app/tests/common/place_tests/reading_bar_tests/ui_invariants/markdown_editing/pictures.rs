@@ -49,6 +49,17 @@ pub(in super::super) fn audit(out: &Path) {
             }
         }
     }
+    for (words, name) in [
+        ("Bring", "paragraph"),
+        ("Lab 4", "heading"),
+        ("Rinse", "list"),
+    ] {
+        let mut app = open(TASKS, SIZES[1]);
+        edit(&mut app, EditPane::Preview);
+        passages::click_end(&mut app, words);
+        app.pointer = mouse::Cursor::Unavailable;
+        ctx.both(&mut app, &format!("editing-passage-{name}"));
+    }
     let mut app = open(TASKS, SIZES[1]);
     let id = app.doc();
     let path = app.prev.markdown_mut(id).unwrap().path().to_path_buf();

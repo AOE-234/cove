@@ -213,29 +213,53 @@ pub(super) fn may_show_words(content: &[u8]) -> bool {
 /// anything.
 fn without_pictures(content: &[u8]) -> Cow<'_, [u8]> {
     let space = |byte: Option<&u8>| byte.is_none_or(|byte| b"\0\t\n\x0c\r ".contains(byte));
-    let find = |word: &[u8], from: usize| {
-        let mut places = content[from..].windows(2).enumerate();
-        let alone = |at: usize| {
-            space(at.checked_sub(1).and_then(|at| content.get(at))) && space(content.get(at + 2))
-        };
-        places.find_map(|(at, two)| (two == word && alone(from + at)).then_some(from + at))
+    let alone = |word: &[u8], at: usize| {
+        content[at..].starts_with(word)
+            && space(at.checked_sub(1).and_then(|at| content.get(at)))
+            && space(content.get(at + 2))
     };
-    let Some(mut dots) = find(b"ID", 0) else {
-        return content.into();
-    };
-    let (mut kept, mut from) = (Vec::new(), 0);
-    loop {
-        kept.extend(&content[from..dots]);
-        let Some(end) = find(b"EI", dots + 2) else {
+    let (mut kept, mut from, mut at) = (Vec::new(), 0, 0);
+    while at < content.len() {
+        if !alone(b"ID", at) {
+            at = past(content, at);
+            continue;
+        }
+        kept.extend(&content[from..at]);
+        let Some(end) = (at + 2..content.len()).find(|&end| alone(b"EI", end)) else {
             return kept.into();
         };
-        from = end;
-        let Some(next) = find(b"ID", from) else {
-            kept.extend(&content[from..]);
-            return kept.into();
-        };
-        dots = next;
+        (from, at) = (end, end + 2);
     }
+    if from == 0 {
+        return content.into();
+    }
+    kept.extend(&content[from..]);
+    kept.into()
+}
+
+/// The place after the string or comment that begins `at`, or after that byte.
+fn past(content: &[u8], at: usize) -> usize {
+    let rest = &content[at..];
+    let length = match rest {
+        [b'%', ..] => rest.iter().position(|byte| b"\r\n".contains(byte)),
+        [b'<', b'<', ..] => Some(2),
+        [b'<', ..] => rest.iter().position(|byte| *byte == b'>'),
+        [b'(', ..] => {
+            let (mut depth, mut escaped) = (0, false);
+            rest.iter().position(|byte| {
+                match byte {
+                    _ if escaped => escaped = false,
+                    b'\\' => escaped = true,
+                    b'(' => depth += 1,
+                    b')' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+        }
+        _ => Some(1),
+    };
+    at + length.unwrap_or(rest.len()).max(1)
 }
 
 fn has_command(content: &[u8], commands: &[&[u8]]) -> bool {

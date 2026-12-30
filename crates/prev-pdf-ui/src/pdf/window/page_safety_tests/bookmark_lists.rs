@@ -1,6 +1,13 @@
 //! Bookmarks changed while the file they stand in is another one, or was
 //! changed by someone else. Every check reads the files again.
+use super::chosen::replaced;
 use super::*;
+
+fn reload(window: &mut PdfWindow) {
+    let task = window.update(Message::FileChangedOnDisk);
+    assert!(window.live_reload_pending.is_some());
+    deliver_until(window, task, |window| window.live_reload_pending.is_none());
+}
 
 fn rows(list: &Path, document: &Path) -> Vec<(usize, String)> {
     let store = BookmarkStore::read_for_update(list).unwrap();
@@ -155,4 +162,58 @@ fn a_name_being_typed_at_the_switch_does_not_go_into_the_other_list() {
         assert_eq!(rows(&places.bookmarks, &path), named(&[(1, name)]));
         assert_eq!(folders(&places.note_folders)[0].name, name);
     }
+}
+
+#[test]
+fn a_bookmark_name_being_typed_outlives_a_new_version_of_the_file() {
+    let list = bookmarks::default_path();
+    for pages in [5, 1] {
+        let (_dir, path, mut a) = open(&WIDTHS);
+        let _ = a.toggle_bookmark(1);
+        let _ = a.update(Message::RenameBookmark(1));
+        let _ = a.update(Message::BookmarkTitleChanged("Typed".into()));
+        replaced(&path, &[300; 5][..pages]);
+        reload(&mut a);
+        assert_eq!(shown(&a), vec![300; pages]);
+        let _ = a.update(Message::SaveBookmarkTitle);
+        let kept = rows(list.as_ref().unwrap(), &path);
+        assert_eq!(kept[0].1 == "Typed", pages > 1, "{kept:?}");
+    }
+}
+
+#[test]
+fn bookmarks_stay_listed_when_their_file_cannot_be_read_again() {
+    let (_dir, path, mut a) = open(&WIDTHS);
+    let list = bookmarks::default_path().unwrap();
+    elsewhere(&list, &path, &[(1, "One")]);
+    a.reload_lists();
+    let whole = std::fs::read(&list).unwrap();
+    std::fs::write(&list, "[[[").unwrap();
+    replaced(&path, &[300; 5]);
+    reload(&mut a);
+    assert!(a.notice().is_some());
+    assert_eq!(listed(&a), named(&[(1, "One")]));
+    // Those of another list are not these.
+    a.reload_lists();
+    assert!(listed(&a).is_empty());
+    std::fs::write(&list, whole).unwrap();
+    a.reload_lists();
+    assert_eq!(listed(&a), named(&[(1, "One")]));
+}
+
+#[test]
+fn a_bookmark_leaves_other_warnings_and_ends_its_own() {
+    let (_dir, _path, mut a) = open(&WIDTHS);
+    let list = bookmarks::default_path().unwrap();
+    a.notice = Some("An older version is still there.".into());
+    let _ = a.toggle_bookmark(1);
+    assert_eq!(a.notice(), Some("An older version is still there."));
+    let whole = std::fs::read(&list).unwrap();
+    std::fs::write(&list, "[[[").unwrap();
+    let _ = a.toggle_bookmark(2);
+    assert_ne!(a.notice(), Some("An older version is still there."));
+    assert!(a.notice().is_some());
+    std::fs::write(&list, whole).unwrap();
+    let _ = a.toggle_bookmark(2);
+    assert_eq!(a.notice(), None);
 }

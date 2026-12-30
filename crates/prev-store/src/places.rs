@@ -79,8 +79,14 @@ struct Entry {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 struct Entries {
+    /// Keys only a later Cove knows, which stay in the file.
+    #[serde(flatten)]
+    keys: toml::Table,
     #[serde(default, rename = "document")]
     documents: Vec<Entry>,
+    /// Places only a later Cove can read, which stay too.
+    #[serde(skip)]
+    odd: Vec<toml::Value>,
 }
 
 #[derive(Default)]
@@ -120,11 +126,15 @@ impl Places {
     fn parse(text: &str) -> Option<Entries> {
         let mut catalog: toml::Table = toml::from_str(text).ok()?;
         let Some(value) = catalog.remove("document") else {
-            return Some(Entries::default());
+            return Some(Entries {
+                keys: catalog,
+                ..Entries::default()
+            });
         };
         let toml::Value::Array(documents) = value else {
             return None;
         };
+        let mut odd = Vec::new();
         let documents = documents
             .into_iter()
             .filter_map(|mut value| {
@@ -135,12 +145,23 @@ impl Places {
                     place.remove("sidebar");
                     place.insert("filmstrip".into(), true.into());
                 }
-                value.try_into::<Entry>().ok()
+                match value.clone().try_into::<Entry>() {
+                    Ok(entry) => entry.place.valid().then_some(entry),
+                    Err(_) => {
+                        odd.push(value);
+                        None
+                    }
+                }
             })
-            .filter(|entry| entry.place.valid())
-            .take(LIMIT)
-            .collect();
-        Some(Entries { documents })
+            .collect::<Vec<_>>();
+        let mut entries = Entries {
+            keys: catalog,
+            documents,
+            odd,
+        };
+        entries.documents.truncate(LIMIT);
+        entries.odd.truncate(LIMIT);
+        Some(entries)
     }
 
     fn entries(&mut self) -> &mut Entries {
@@ -283,10 +304,29 @@ impl Entries {
             .filter(|e| seen.insert(e.path.clone()))
             .take(LIMIT)
             .collect();
+        self.odd.retain(|odd| {
+            let path = odd.get("path").and_then(toml::Value::as_str);
+            !batch.iter().any(|(new, _)| new.to_str() == path)
+        });
     }
 
     fn write(&self, path: &Path) -> io::Result<()> {
-        crate::write_toml(path, self)
+        #[derive(Serialize)]
+        #[serde(untagged)]
+        enum Row<'a> {
+            Known(&'a Entry),
+            Odd(&'a toml::Value),
+        }
+        #[derive(Serialize)]
+        struct File<'a> {
+            #[serde(flatten)]
+            keys: &'a toml::Table,
+            document: Vec<Row<'a>>,
+        }
+        let known = self.documents.iter().map(Row::Known);
+        let document = known.chain(self.odd.iter().map(Row::Odd)).collect();
+        let keys = &self.keys;
+        crate::write_toml(path, &File { keys, document })
     }
 }
 

@@ -363,11 +363,12 @@ pub fn selection_to_crop(selection: (f32, f32, f32, f32), size: (u32, u32)) -> O
     let (x0, y0, x1, y1) = selection;
     let (left, right) = (x0.min(x1).max(0.0), x0.max(x1).min(size.0 as f32));
     let (top, bottom) = (y0.min(y1).max(0.0), y0.max(y1).min(size.1 as f32));
+    let [x, y, right, bottom] = [left, top, right, bottom].map(|edge| edge.round() as u32);
     let crop = CropRect {
-        x: left.round() as u32,
-        y: top.round() as u32,
-        width: (right - left).round() as u32,
-        height: (bottom - top).round() as u32,
+        x,
+        y,
+        width: right.saturating_sub(x),
+        height: bottom.saturating_sub(y),
     };
     (crop.width >= 1 && crop.height >= 1).then_some(crop)
 }

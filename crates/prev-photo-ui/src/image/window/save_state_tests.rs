@@ -958,3 +958,137 @@ fn a_photo_being_saved_is_not_called_changed_by_another_app() {
     assert_eq!(rename, Some(crate::fl!("rename-changed")));
     assert!(warned && path.exists());
 }
+
+#[test]
+fn an_edit_that_cannot_be_written_now_asks_instead_of_waiting_for_ever() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "photo.png", 8, 5, [9; 4]);
+    for another_tab in [false, true] {
+        let mut win = open_loaded(vec![(path.clone(), PNG)]);
+        let mut owner = open_loaded(vec![(path.clone(), PNG)]);
+        let turn = win.update(Message::Edit(Edit::RotateRight));
+        if another_tab {
+            let _ = owner.update(Message::Edit(Edit::RotateLeft));
+            assert!(win.share_edits_with(&mut owner, &path));
+        } else {
+            win.shown_mut(0).unwrap().image.revision = None;
+        }
+        finish(&mut win, turn);
+        assert_eq!(win.save_state(), SaveState::Failed, "{another_tab}");
+        assert!(win.notice.is_some() && win.edited());
+        assert_eq!(size(&path), (8, 5));
+        win.ask_unsaved();
+        assert!(win.unsaved_exports());
+    }
+}
+
+#[test]
+fn a_drawing_that_failed_for_an_earlier_load_says_nothing_of_this_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "photo.png", 8, 5, [9; 4]);
+    let mut win = open_loaded(vec![(path, PNG)]);
+    let load = win.items[0].load;
+    let failed = |load| Message::FullFailed(0, load, 1, "stopped".into());
+    let _ = win.update(failed(load + 1_000_000));
+    assert!(!win.items[0].save_failed && win.notice.is_none());
+    let _ = win.update(failed(load));
+    assert!(win.items[0].save_failed && win.notice.is_some());
+}
+
+#[test]
+fn details_read_before_a_reload_never_replace_the_later_ones() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_png(&dir, "photo.png", 8, 5, [9; 4]);
+    let mut win = open_loaded(vec![(path.clone(), PNG)]);
+    let early = win.update(Message::TogglePanel(Panel::Inspector));
+    image::RgbaImage::new(5, 8).save(&path).unwrap();
+    let _ = win.update(Message::FileChangedOnDisk);
+    let generation = win.live_reload_generation;
+    let later = win.update(Message::LiveReloaded(0, generation, load(&path, PNG)));
+    run(&mut win, later);
+    assert!(win.inspector.as_ref().unwrap().writable_xmp);
+    run(&mut win, early);
+    let inspector = win.inspector.as_ref().unwrap();
+    assert!(inspector.writable_xmp);
+    assert_eq!(inspector.details.unsure, None);
+}
+
+#[test]
+fn the_questions_export_opens_once_a_typed_description_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut win, paths, _lock) = first_photo_locked(&dir);
+    let _ = win.select(1);
+    captioned(&mut win, "Resubmit by Friday");
+    win.ask_unsaved();
+    let saving = win.update(Message::Unsaved(pdf_window::UnsavedChoice::Export));
+    assert_eq!(win.current, 1);
+    run(&mut win, saving);
+    assert_eq!(win.current, 0);
+    assert!(win.export_dialog_open());
+    let saved = metadata::read(&std::fs::read(&paths[1]).unwrap());
+    assert_eq!(saved.description.as_deref(), Some("Resubmit by Friday"));
+
+    // Choosing a photo in the strip opens no export.
+    let _ = win.update(Message::ExportCancel);
+    let _ = win.select(1);
+    captioned(&mut win, "Thanks");
+    let stepping = win.update(Message::Select(0));
+    run(&mut win, stepping);
+    assert_eq!(win.current, 0);
+    assert!(!win.export_dialog_open());
+}
+
+/// More typed while the description is being saved puts the switch off again.
+/// Until the asked photo shows, no export opens for the one that still does.
+#[test]
+fn the_questions_export_never_opens_for_another_photo() {
+    for saves in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut win, paths, _lock) = first_photo_locked(&dir);
+        let _ = win.select(1);
+        captioned(&mut win, "Score 88");
+        win.ask_unsaved();
+        let first = win.update(Message::Unsaved(pdf_window::UnsavedChoice::Export));
+        captioned(&mut win, "Score 89");
+        let mut answers = outputs(first);
+        let Some(saved @ Message::MetadataSaved(_, Ok(()))) = answers.pop() else {
+            panic!("the first description is saved");
+        };
+        let away = dir.path().join("away.png");
+        if !saves {
+            std::fs::rename(&paths[1], &away).unwrap();
+        }
+        let second = win.update(saved);
+        assert!(!win.export_dialog_open());
+        assert_eq!(win.current, 1);
+        run(&mut win, second);
+        assert_eq!(win.export_dialog_open(), saves);
+        assert_eq!(win.current, usize::from(!saves));
+    }
+}
+
+#[test]
+fn a_color_refused_by_a_marked_up_photo_leaves_its_sliders() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut win = unmarked(&dir);
+    let _ = win.update(Message::ToggleMarkup);
+    assert!(win.item_is_marked(0));
+    let adjust = ColorAdjust {
+        exposure: 0.5,
+        ..ColorAdjust::default()
+    };
+    let _ = win.update(Message::Edit(Edit::Color(adjust)));
+    assert!(win.notice.is_some());
+    assert_eq!(win.color, ColorAdjust::default());
+}
+
+#[test]
+fn a_photo_gone_from_the_window_no_longer_speaks_for_its_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = ["1.png", "2.png"].map(|name| write_png(&dir, name, 8, 5, [9; 4]));
+    let mut win = open_loaded(paths.iter().map(|p| (p.clone(), PNG)).collect());
+    assert!(win.file_identity(&paths[0]).is_some());
+    win.order.retain(|&index| index != 0);
+    assert_eq!(win.file_identity(&paths[0]), None);
+    assert!(win.file_identity(&paths[1]).is_some());
+}

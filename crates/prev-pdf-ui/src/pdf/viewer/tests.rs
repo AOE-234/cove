@@ -1209,3 +1209,28 @@ fn an_empty_document_has_no_field_to_tab_to() {
 }
 
 mod text;
+
+#[test]
+fn live_text_turned_off_leaves_the_text_of_a_page_still_being_read() {
+    for asked in [false, true] {
+        let (_dir, mut v) = parsed_pdf();
+        let _ = v.set_live_text_enabled(true);
+        let display = SharedDisplay(v.displays[&0].clone());
+        let ticket = Ticket::new();
+        v.ocr_in_flight.insert(0, reading(&ticket, asked));
+        v.ocr_attempted.insert(0);
+        let _ = v.set_live_text_enabled(false);
+        assert_eq!(ticket.is_cancelled(), !asked);
+        let bounds = Rect::new(10., 10., 70., 20.);
+        let letter = prev_pdf::text::TextChar {
+            character: 'a',
+            quad: bounds.into(),
+        };
+        let chars = vec![letter];
+        let lines = vec![prev_pdf::text::TextLine { bounds, chars }];
+        let words = Arc::new(TextLayout { lines });
+        let _ = v.ocr_ready(0, &display, Ok(words), asked, &ticket);
+        assert_eq!(v.is_page_ocr(0), asked);
+        assert_eq!(v.ocr_attempted.contains(&0), asked);
+    }
+}

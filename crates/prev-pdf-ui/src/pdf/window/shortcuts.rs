@@ -115,7 +115,9 @@ impl PdfWindow {
                 | Action::RotateRight
                 | Action::Crop
         );
-        let naming = self.page_input.is_some() || self.editing_note_folder.is_some();
+        let naming = self.page_input.is_some()
+            || self.editing_note_folder.is_some()
+            || self.name_popover.is_some();
         if naming && (edit || matches!(action, Action::ToggleBookmark | Action::Sharpen)) {
             return Some(Task::none());
         }

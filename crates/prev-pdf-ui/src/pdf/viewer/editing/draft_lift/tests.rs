@@ -118,3 +118,22 @@ fn a_large_mark_is_held_as_a_sensible_picture() {
     let (_, pixels, _) = held(16.);
     assert!((60e6..65e6).contains(&pixels), "{pixels}");
 }
+
+#[test]
+fn the_page_behind_a_large_box_or_an_unseen_stroke_is_a_sensible_picture() {
+    let (_dir, mut viewer) = navigation_pdf();
+    let area = Rect::new(60., 60., 540., 740.);
+    for kind in [Kind::FreeText, Kind::Square] {
+        let mark = Annotation::new("mark", kind, area);
+        for (zoom, whole) in [(3., true), (16., false)] {
+            viewer.layout.zoom = zoom;
+            // Scrolled away from the stroke, so nothing of it can be cut off.
+            (viewer.view.x, viewer.view.y) = (-9e6, -9e6);
+            let _ = viewer.lift_background_only(0, &mark);
+            let lift = viewer.edit.lift.as_ref().unwrap();
+            assert_eq!(lift.scale == viewer.render_scale(), whole);
+            let pixels = lift.area.width() * lift.area.height() * lift.scale * lift.scale;
+            assert!(pixels < 65e6, "{pixels}");
+        }
+    }
+}

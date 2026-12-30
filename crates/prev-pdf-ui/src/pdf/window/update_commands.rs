@@ -691,7 +691,8 @@ impl PdfWindow {
                 match result {
                     Ok(()) => {
                         self.original_kept = true;
-                        self.save_failed = false;
+                        // A failure told meanwhile holds: nothing more is
+                        // written after it.
                         self.acknowledge_save(generation, covered);
                         if let Some(handle) = self.document() {
                             self.last_known_stamp = handle.last_stamp();

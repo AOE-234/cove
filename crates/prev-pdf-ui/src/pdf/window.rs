@@ -760,6 +760,8 @@ pub struct PdfWindow {
     device_scale: f32,
     tab_active: bool,
     bookmarks: std::rc::Rc<std::cell::RefCell<bookmark_changes::Bookmarks>>,
+    /// The last notice about them, which the next change that is kept ends.
+    bookmarks_told: Option<String>,
     editing_bookmark: Option<(usize, String)>,
     expanded_notes: std::collections::HashSet<(usize, String)>,
     note_filter: NoteFilter,

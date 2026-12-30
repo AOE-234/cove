@@ -593,6 +593,25 @@ fn one_line_answers_in_letters_of_any_font_are_drawn_whole() {
     assert!(text_of(&path).contains("gyp jumps"));
 }
 
+/// A form can say that a field holds two billion letters, each in its own cell.
+#[test]
+fn an_answer_shows_though_its_cells_are_too_narrow_to_be_any() {
+    let dir = tempfile::tempdir().unwrap();
+    for answer in ["Grade 90", "Grade ≤ 90"] {
+        for most in [5000, i32::MAX] {
+            let comb = format!("/FT /Tx /Ff 16777216 /MaxLen {most} /DA (/Helv 12 Tf 0 g)");
+            let form = two_page_form("", "", [&[("comb", "72 520 272 540", comb)], &[]]);
+            let (handle, _, path) = open_handle(&dir, "form.pdf", &form);
+            set_field(&handle, 0, "comb", answer);
+            save_handle(&handle, &path);
+            let ink = ink(&path, 0, "72 520 272 540");
+            let left = ink.iter().map(|p| p.0).fold(999., f32::min);
+            let right = ink.iter().map(|p| p.0).fold(0., f32::max);
+            assert!(right - left > 40., "{answer} {most}: {left} to {right}");
+        }
+    }
+}
+
 /// The letters around a sign decide its encoding. These have no `≤`, and a dot
 /// took its place.
 #[test]

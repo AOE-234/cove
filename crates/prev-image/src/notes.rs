@@ -125,6 +125,13 @@ pub(crate) fn from_text(image: &DynImage, wanted: impl Fn(&[u8]) -> bool) -> Opt
     png.chunks().iter().find_map(raw).map(Bytes::from)
 }
 
+/// Photoshop's resources, as an older PNG keeps them.
+fn text_resources(image: &DynImage) -> Option<Bytes> {
+    let mark = crate::details::resources_mark;
+    let details = from_text(image, |details| mark(details).is_some())?;
+    Some(details.slice(mark(&details)?..))
+}
+
 /// What else a JPEG or PNG says of itself, for a picture made from it and
 /// written the same way: captions, comments, texts and print size, and for a
 /// PNG the numbers that tell its colors. Whether there was anything.
@@ -167,10 +174,8 @@ pub(crate) fn carry_rest(from: &DynImage, to: &mut DynImage) -> bool {
                 _ => false,
             });
             let mut rest: Vec<_> = chunks.cloned().collect();
-            let resources = |details: &[u8]| crate::details::resources_mark(details).is_some();
-            if let Some(details) = from_text(&DynImage::Png(from.clone()), resources) {
-                let from = crate::details::resources_mark(&details).unwrap_or_default();
-                let kept = crate::details::resources_for_edited(&details[from..]);
+            if let Some(resources) = text_resources(&DynImage::Png(from.clone())) {
+                let kept = crate::details::resources_for_edited(&resources);
                 let kept = kept.unwrap_or_default();
                 let digits: String = kept.iter().map(|byte| format!("{byte:02x}")).collect();
                 let text = format!("\niptc\n{:8}\n{digits}\n", kept.len());
@@ -261,7 +266,9 @@ pub(crate) fn kept(file: &[u8]) -> bool {
             let resources = crate::details::jpeg_resources(jpeg);
             crate::details::resources_for_edited(&resources).is_ok()
         }
-        _ => true,
+        DynImage::Png(_) => text_resources(&image)
+            .is_none_or(|resources| crate::details::resources_for_edited(&resources).is_ok()),
+        DynImage::WebP(_) => true,
     };
     block && captions && resources && profile(&image).is_ok()
 }

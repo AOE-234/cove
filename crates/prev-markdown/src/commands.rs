@@ -45,15 +45,16 @@ impl MarkdownWindow {
         if self.query.trim().is_empty() {
             return Task::none();
         }
+        let closed = self.close_passage();
         if self.search_source() {
             self.current =
                 self.results
                     .index_source(self.edit.editor_mut(), self.query.trim(), select);
             if !select {
-                return Task::none();
+                return closed;
             }
         }
-        self.reveal()
+        Task::batch([closed, self.reveal()])
     }
 
     pub(super) fn follow_results(&mut self, opening: bool) -> Task<Message> {
@@ -76,7 +77,8 @@ impl MarkdownWindow {
             self.focused_at = Some(std::time::Instant::now());
         }
         self.current = Some(index);
-        self.reveal()
+        let closed = self.close_passage();
+        Task::batch([closed, self.reveal()])
     }
 
     /// Moves to the next or previous match, going round at the ends.
@@ -279,6 +281,8 @@ impl MarkdownWindow {
             self.chrome.pill_dismissed = true;
         } else if self.chrome.selection.is_some() {
             self.chrome.selection = None;
+        } else if self.edit.passage.is_some() {
+            return Some(self.end_passage());
         } else if self.inspector {
             self.inspector = false;
         } else if self.chrome.font_draft.is_some() {

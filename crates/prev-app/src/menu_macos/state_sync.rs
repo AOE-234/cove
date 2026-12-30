@@ -9,7 +9,7 @@ pub struct FolderSwitches {
 }
 
 /// Live Menu Bar availability derived from the active window and document.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct MenuState {
     pub has_window: bool,
     pub fullscreen: bool,

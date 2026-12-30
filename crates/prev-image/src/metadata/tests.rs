@@ -563,3 +563,121 @@ fn photo_details_that_cannot_be_cleared_are_not_called_clear() {
         assert!(remove_location(file).is_err());
     }
 }
+
+/// Bytes at the end of an iPhone photo, in a box readers pass over.
+fn with_more(mut photo: Vec<u8>, more: &[u8]) -> Vec<u8> {
+    photo.extend((more.len() as u32 + 8).to_be_bytes());
+    photo.extend(b"free");
+    photo.extend(more);
+    photo
+}
+
+#[test]
+fn an_iphone_photo_whose_notes_cannot_be_read_is_not_called_clear() {
+    let mut photo = heic_with_gps();
+    let notes = crate::exif_read::photo(&photo).unwrap().unwrap();
+    let at = photo.windows(notes.buf().len());
+    let at = at.clone().position(|part| part == notes.buf()).unwrap();
+    photo[at..at + 2].copy_from_slice(b"XX");
+    assert!(crate::exif_read::photo(&photo).is_err());
+    assert!(remove_location(photo).is_err());
+
+    // One without any notes is an ordinary photo.
+    let frame = crate::decode::decode(&heic_with_gps(), crate::ImageFormat::Heif).unwrap();
+    let plain = crate::apple::encode_heic(&frame.frames[0], None).unwrap();
+    assert_eq!(remove_location(plain.clone()).unwrap(), plain);
+}
+
+#[test]
+fn a_second_copy_of_an_iphone_photos_notes_is_cleared_too() {
+    let photo = heic_with_gps();
+    let notes = crate::exif_read::photo(&photo).unwrap().unwrap();
+    let cleaned = remove_location(with_more(photo, notes.buf())).unwrap();
+    assert!(!holds(&cleaned, notes.buf()));
+    let mut clear = notes.buf().to_vec();
+    crate::exif_edit::remove_gps(&mut clear).unwrap();
+    assert_eq!(
+        cleaned.windows(clear.len()).filter(|p| *p == clear).count(),
+        2
+    );
+}
+
+#[test]
+fn a_packet_under_any_name_is_cleared_in_an_iphone_photo() {
+    let words = "xmlns:p='http://ns.adobe.com/photoshop/1.0/' p:City='Paris' p:Headline='Beach'";
+    let inside = format!("<r:Description {words}/>");
+    let bare = format!("<r:RDF xmlns:r='{RDF}'>{inside}</r:RDF>");
+    let named = format!("<xmp:xmpmeta xmlns:xmp='adobe:ns:meta/'>{bare}</xmp:xmpmeta>");
+    // An opening that never ends must not hide what follows it.
+    let photo = with_more(heic_with_gps(), b"<x:xmpmeta <rdf:RDF ");
+    let photo = with_more(with_more(photo, bare.as_bytes()), named.as_bytes());
+    let cleaned = remove_location(photo.clone()).unwrap();
+    assert_eq!(cleaned.len(), photo.len());
+    assert!(!holds(&cleaned, b"Paris") && holds(&cleaned, b"Beach"));
+}
+
+#[test]
+fn a_place_photographed_or_named_in_words_is_a_place() {
+    let entry = |at: usize| 58 + 2 + at * 12;
+    let mut facing = fixture::exif(1);
+    for (at, tag) in [19u16, 20, 21, 22].into_iter().enumerate() {
+        facing[entry(at)..entry(at) + 2].copy_from_slice(&tag.to_le_bytes());
+    }
+    let mut words = facing.clone();
+    // Only the name of the area is left: 24 bytes, of which 8 say how.
+    let values = words.len() - 48;
+    words[values..].fill(0);
+    words[values..values + 13].copy_from_slice(b"ASCII\0\0\0Paris");
+    words[entry(1)..entry(1) + 8].copy_from_slice(&[28, 0, 7, 0, 24, 0, 0, 0]);
+    let mut empty = words.clone();
+    empty[values + 8..values + 24].fill(b' ');
+    for (block, place) in [(facing, true), (words, true), (empty, false)] {
+        let file = with_block(jpeg(), block);
+        let details = read(&file);
+        assert_eq!(details.location, None);
+        assert_eq!(details.unsure, place.then_some(Unsure::Place));
+        let cleaned = read(&remove_location(file).unwrap());
+        assert_eq!((cleaned.location, cleaned.unsure), (None, None));
+    }
+}
+
+#[test]
+fn every_copy_of_a_deleted_caption_goes() {
+    // Two captions and a make in one directory.
+    let mut block = b"II*\0\x08\0\0\0\x03\0".to_vec();
+    for (tag, length, at) in [
+        (0x010e_u16, 8_u32, 50_u32),
+        (0x010e, 8, 58),
+        (0x010f, 8, 66),
+    ] {
+        block.extend(tag.to_le_bytes());
+        block.extend(2u16.to_le_bytes());
+        block.extend(length.to_le_bytes());
+        block.extend(at.to_le_bytes());
+    }
+    block.extend([0; 4]);
+    block.extend(b"Student\0Student\0prevcam\0");
+    let file = with_block(jpeg(), block);
+    let emptied = set_description_and_keywords(file, None, &[]).unwrap();
+    assert!(!holds(&emptied, b"Student"));
+    assert_eq!(read(&emptied).description, None);
+    assert_eq!(
+        camera(&read(&emptied)),
+        Some(&Value::Text("prevcam".into()))
+    );
+}
+
+#[test]
+fn a_caption_with_characters_no_photo_can_hold_is_saved_without_them() {
+    for file in [
+        jpeg(),
+        crate::xmp::embed(jpeg(), place_packet("", "").as_bytes()),
+    ] {
+        let keywords = ["la\u{0}b".to_owned()];
+        let words = "Beach\u{b} at\ndusk\u{c}\u{ffff}";
+        let saved = set_description_and_keywords(file, Some(words), &keywords).unwrap();
+        let details = read(&saved);
+        assert_eq!(details.description.as_deref(), Some("Beach at\ndusk"));
+        assert_eq!(details.keywords, ["lab"]);
+    }
+}

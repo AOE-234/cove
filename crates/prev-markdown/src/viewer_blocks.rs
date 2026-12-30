@@ -117,11 +117,15 @@ impl MarkdownWindow {
                         }
                     }
                     let block = markdown::item(&viewer, preferences, item, i);
+                    // Made all the same, so that what comes after it is
+                    // counted as before.
+                    let block = self.in_passage(theme, &preferences, i, block);
                     container(block).id(id.clone()).width(Fill).into()
                 },
             ))
             .spacing(preferences.spacing.0);
-            paired_blocks::paired(blocks, self.block_keys.clone())
+            let blocks = paired_blocks::paired(blocks, self.block_keys.clone());
+            self.after_blocks(theme, &preferences, blocks)
         } else {
             markdown::view_with(&self.items, preferences, &viewer)
         }
@@ -258,9 +262,8 @@ impl<'a> Viewer<'a> {
     ) -> Element<'static, Message> {
         let font = settings.style.code_block_font;
         // Lines that are only indented are mostly writing: they keep the text's
-        // color and wrap, so none runs off a printed page.
-        let indented = language == Some("");
-        let lines = if indented {
+        // color.
+        let lines = if language == Some("") {
             code.lines()
                 .map(|line| vec![text::Span::new(line.to_owned())])
                 .collect()
@@ -277,7 +280,7 @@ impl<'a> Viewer<'a> {
                 .font(font)
                 .size(settings.code_size)
                 .line_height(text::LineHeight::Relative(1.6))
-                .wrapping(self.wrapping())
+                .wrapping(text::Wrapping::WordOrGlyph)
                 .style(|theme| iced::widget::text::Style {
                     color: Some(code_text(theme)),
                 })
@@ -285,22 +288,6 @@ impl<'a> Viewer<'a> {
             self.finder.track(first, text)
         }));
         let lines = container(lines).padding([13, 8]);
-        // On the page code keeps its own line breaks, so long lines are not wrapped:
-        // they scroll sideways inside the block, under a thin bar that sits in
-        // the block's bottom padding and shows whenever a line runs past.
-        let lines: Element<'static, Message> = if indented || self.is_output() {
-            lines.into()
-        } else {
-            let scroller = ui::reading::reading_scroll::styled(lines).direction(
-                scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::default()
-                        .width(5)
-                        .scroller_width(5)
-                        .margin(3),
-                ),
-            );
-            laser::inside(scroller, 11., self.bars.clone())
-        };
         container(lines)
             .width(Fill)
             .padding([0, 8])
@@ -978,12 +965,14 @@ impl<'a> markdown::Viewer<'a, Message> for Viewer<'a> {
                     ..self.clone()
                 };
                 let header = markdown::items(&headings, settings, &column.header);
+                let header = container(header).id(passage::CELL);
                 let viewer = self.clone();
                 table::column(header, move |row: &'a markdown::Row| {
-                    row.cells().get(i).map_or_else(
+                    let cell = row.cells().get(i).map_or_else(
                         || text("").into(),
                         |cells| markdown::items(&viewer, settings, cells),
-                    )
+                    );
+                    container(cell).id(passage::CELL)
                 })
                 .width(
                     if column.alignment == markdown::Alignment::Right && fit == 1. {

@@ -176,8 +176,21 @@ impl ImageWindow {
             });
             return task;
         }
-        self.select_after_save = Some(index);
+        self.select_after_save = Some((index, false));
         task
+    }
+
+    /// Export opens for this photo alone, so only once it is the one that
+    /// shows, however often a description still being typed puts that off.
+    pub(super) fn select_to_export(&mut self, index: usize) -> Task<Message> {
+        let select = self.select(index);
+        if self.current == index {
+            return Task::batch([select, self.export()]);
+        }
+        if let Some((next, export)) = &mut self.select_after_save {
+            *export = *next == index;
+        }
+        select
     }
 
     pub(super) fn restart_animation(&mut self) -> Task<Message> {

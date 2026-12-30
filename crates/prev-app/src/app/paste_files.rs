@@ -62,13 +62,8 @@ fn number(path: &Path) -> Option<(u64, u64)> {
 }
 
 fn look(path: PathBuf) -> Copied {
-    use std::os::darwin::fs::MetadataExt;
-    /// `<sys/stat.h>`: the file's contents are still in iCloud.
-    const SF_DATALESS: u32 = 0x4000_0000;
     let info = path.metadata().ok();
-    let away = info
-        .as_ref()
-        .is_some_and(|i| i.st_flags() & SF_DATALESS != 0);
+    let away = info.as_ref().is_some_and(tab_open::named::in_the_cloud);
     // Reading one would wait for its download, so its name has to do.
     let read = if away {
         Ok(None)
@@ -107,10 +102,13 @@ fn becomes_pages(kind: Option<FileKind>) -> bool {
 }
 
 fn picture(path: &Path) -> Option<prev_pdf::engine::Bitmap> {
-    let Ok(Some(FileKind::Image(format))) = filetype::detect_path(path) else {
+    /// More than any photo a camera makes.
+    const MOST: u64 = 512 * 1024 * 1024;
+    let path = path.canonicalize().ok()?;
+    let Ok(Some(FileKind::Image(format))) = filetype::detect_path(&path) else {
         return None;
     };
-    prev::paste::decode(&std::fs::read(path).ok()?, format)
+    prev::paste::decode(&prev_store::paths::read_regular(&path, MOST).ok()?, format)
 }
 
 /// The menu, its rows as they were when it opened, and the one that is lit.

@@ -64,6 +64,7 @@ impl PdfWindow {
             device_scale: 1.0,
             tab_active: true,
             bookmarks: Default::default(),
+            bookmarks_told: None,
             editing_bookmark: None,
             expanded_notes: Default::default(),
             note_filter: NoteFilter::All,

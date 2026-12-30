@@ -281,6 +281,9 @@ where
         ) && std::mem::take(&mut tree.state.downcast_mut::<State>().is_pressed);
 
         if shell.is_event_captured() {
+            if was_pressed {
+                shell.request_redraw();
+            }
             return;
         }
 

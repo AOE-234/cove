@@ -150,8 +150,13 @@ impl MarkdownWindow {
                 self.edit.revert = None;
                 self.edit.saving = false;
                 self.release_if_clean();
-                if let SaveOutcome::Failed(error) = *why {
-                    self.notice = Some(error);
+                let refused = match *why {
+                    SaveOutcome::Failed(error) => Some(error),
+                    SaveOutcome::Locked => Some(crate::fl!("markdown-save-failed-locked")),
+                    _ => None,
+                };
+                if refused.is_some() {
+                    self.notice = refused;
                     return Task::none();
                 }
                 self.notice = Some(crate::fl!("rename-changed"));

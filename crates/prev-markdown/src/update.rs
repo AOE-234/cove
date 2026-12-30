@@ -76,6 +76,7 @@ impl MarkdownWindow {
                     self.file_edits.release();
                 }
                 self.source = source;
+                let seated = self.seat_passage();
                 if self.search_source() {
                     let _ = self.refresh_find(false);
                 }
@@ -103,7 +104,7 @@ impl MarkdownWindow {
                 } else {
                     self.restore(anchor)
                 };
-                Task::batch([self.request_images(urls), rich_task, restore])
+                Task::batch([seated, self.request_images(urls), rich_task, restore])
             }
             Message::Loaded(Err(error)) => {
                 // A failed refresh must leave the last readable snapshot intact.
@@ -261,7 +262,13 @@ impl MarkdownWindow {
             Message::ToggleEdit
             | Message::SetEditPane(_)
             | Message::EditAction(_)
-            | Message::EditorPlaced { .. }
+            | Message::EditorPlaced(_)
+            | Message::PagePlaced(..)
+            | Message::PageStands(_)
+            | Message::PageClicked(_)
+            | Message::PassageAction(_)
+            | Message::PassageShown(..)
+            | Message::EndPassage
             | Message::Format(_)
             | Message::FormatMenu(_)
             | Message::ToggleTask { .. } => self.update_editing(message),
@@ -386,8 +393,10 @@ impl MarkdownWindow {
                         if crate::saving::same_file(&target, &original) {
                             return edit::SaveCopyOutcome::Failed(SAME_FILE_COPY_ERROR.to_owned());
                         }
+                        let marked = edit::is_marked(&original);
+                        let mark = if marked { edit::MARK } else { "" };
                         target
-                            .write(text.as_bytes())
+                            .write([mark, &text].concat().as_bytes())
                             .map(|()| edit::SaveCopyOutcome::Saved(target.into_path()))
                             .unwrap_or_else(|e| edit::SaveCopyOutcome::Failed(e.to_string()))
                     }),
