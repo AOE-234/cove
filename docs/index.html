@@ -353,6 +353,23 @@ html:not(.js) .live{display:none!important}
 .why{padding-top:96px}
 .why .label{margin-bottom:16px}
 .why .says{max-width:none;color:var(--ink);font:560 var(--chapter)/1.2 var(--serif);letter-spacing:-.022em;text-wrap:pretty}
+.recordings{row-gap:24px;align-items:start}
+.recordings h2{margin-bottom:12px}
+.picks{margin-top:24px;border-bottom:1px solid var(--line)}
+.picks button{display:flex;align-items:center;gap:14px;min-height:50px;width:100%;text-align:left;border-top:1px solid var(--line);font-weight:600;color:var(--soft)}
+.picks button::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;box-shadow:inset 0 0 0 1.5px currentColor}
+.picks button[aria-pressed="true"]{color:var(--ink)}
+.picks button[aria-pressed="true"]::before{background:var(--accent);box-shadow:none}
+.picks .num{margin-left:auto;font-weight:400}
+@media (hover:hover){.picks button:hover{color:var(--accent)}}
+.recordings video{display:block;width:100%;height:auto;aspect-ratio:65/43;background:#251d18;border-radius:14px;box-shadow:var(--window-shadow)}
+.recordings figcaption{margin-top:20px;max-width:66ch}
+.recordings figure:not([hidden])+figure{margin-top:32px}
+@media (min-width:64em){
+.recordings .choices{grid-column:content-start/span 4;margin-right:clamp(20px,4vw,64px);padding-top:24px}
+.recordings .reels{grid-column:6/content-end}
+.picks{margin-top:40px}
+}
 .pages .said{display:flex;flex-direction:column;gap:24px}
 .pages .field{position:relative;margin-top:24px}
 .names{display:none}
@@ -918,6 +935,58 @@ li+li>.finding{min-height:2.84em}
 <p class="label small">Why Cove</p>
 <p class="says">I built Cove because the work I grade arrives as everything from iPhone photos to PDFs, and because reading a textbook shouldn’t mean losing your place every time a diagram is <span class="keep mark on">eighty pages away</span>.</p>
 </section>
+<section class="page recordings gap" id="recordings" aria-labelledby="recordings-title">
+<div class="choices">
+<h2 id="recordings-title">Watch Cove at work.</h2>
+<p class="small" id="recording-platform">Silent recordings of Cove 1.0.3 for Mac</p>
+<div class="picks" role="group" aria-label="Cove recordings" hidden>
+<button aria-controls="map-clip" aria-pressed="true">Zoom under pointer <span class="small num">0:09</span></button>
+<button aria-controls="ink-clip" aria-pressed="false">Draw, trim and undo <span class="small num">0:09</span></button>
+<button aria-controls="split-clip" aria-pressed="false">Pin in Split View <span class="small num">0:10</span></button>
+</div>
+</div>
+<div class="reels" aria-live="polite">
+<figure id="map-clip">
+<video controls muted playsinline preload="none" loading="lazy" width="1300" height="860" poster="recordings/zoom.webp" src="recordings/zoom.mp4" aria-labelledby="recording-platform map-caption">
+<track kind="captions" srclang="en" label="English" src="recordings/zoom.vtt">
+<a href="recordings/zoom.mp4">Open recording (MP4)</a>
+</video>
+<figcaption class="small" id="map-caption">Command-scroll zooms in and out around Station&nbsp;5 on the map, then scrolling reveals the shoreline profile.</figcaption>
+</figure>
+<figure id="ink-clip">
+<video controls muted playsinline preload="none" loading="lazy" width="1300" height="860" poster="recordings/erase.webp" src="recordings/erase.mp4" aria-labelledby="recording-platform ink-caption">
+<track kind="captions" srclang="en" label="English" src="recordings/erase.vtt">
+<a href="recordings/erase.mp4">Open recording (MP4)</a>
+</video>
+<figcaption class="small" id="ink-caption">The Pen circles the 2.8 tide peak in red. Circle Eraser trims the lower arc. Command-Z restores it.</figcaption>
+</figure>
+<figure id="split-clip">
+<video controls muted playsinline preload="none" loading="lazy" width="1300" height="860" poster="recordings/split.webp" src="recordings/split.mp4" aria-labelledby="recording-platform split-caption">
+<track kind="captions" srclang="en" label="English" src="recordings/split.vtt">
+<a href="recordings/split.mp4">Open recording (MP4)</a>
+</video>
+<figcaption class="small" id="split-caption">Split View holds page&nbsp;6 fixed on the left while page&nbsp;84 scrolls to a matching shoreline profile.</figcaption>
+</figure>
+</div>
+</section>
+<script>
+(() => {
+const picks = document.querySelector('.picks');
+const buttons = picks.querySelectorAll('button');
+function choose(selected) {
+for (const button of buttons) {
+const clip = document.getElementById(button.getAttribute('aria-controls'));
+const video = clip.querySelector('video');
+if (button !== selected && !video.paused) video.pause();
+clip.hidden = button !== selected;
+button.setAttribute('aria-pressed', button === selected);
+}
+}
+for (const button of buttons) button.onclick = () => choose(button);
+choose(buttons[0]);
+picks.hidden = false;
+})();
+</script>
 <section class="page pages gap" id="split-view" aria-labelledby="pages-title">
 <i class="spot" id="thumbnails"></i><i class="spot" id="bookmarks"></i>
 <div class="said">
