@@ -4,15 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<title>Cove for Mac | One calm window for PDFs, photos, Markdown and SVGs</title>
-<meta name="description" content="Open one file and move smoothly through the whole folder on Mac. Compare distant PDF pages side by side, sharpen blurry scans, mark up with precision, and keep every file local.">
+<title>Cove for Mac | PDFs, photos, Markdown and SVGs in one window</title>
+<meta name="description" content="Open one file and move straight through the whole folder on Mac. Pin distant PDF pages side by side, sharpen blurry scans, mark up with precision, and keep every file local.">
 <meta name="theme-color" content="#f8f4ee">
 <link rel="canonical" href="https://aoe-234.github.io/cove/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Cove">
 <meta property="og:url" content="https://aoe-234.github.io/cove/">
-<meta property="og:title" content="Cove for Mac | One calm window for PDFs, photos, Markdown and SVGs">
-<meta property="og:description" content="Open one file and move smoothly through the whole folder on Mac. Compare distant PDF pages side by side, sharpen blurry scans, mark up with precision, and keep every file local.">
+<meta property="og:title" content="Cove for Mac | PDFs, photos, Markdown and SVGs in one window">
+<meta property="og:description" content="Open one file and move straight through the whole folder on Mac. Pin distant PDF pages side by side, sharpen blurry scans, mark up with precision, and keep every file local.">
 <meta property="og:image" content="https://aoe-234.github.io/cove/screenshots/social.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="640">
@@ -90,6 +90,7 @@ a{color:var(--ink);text-underline-offset:.2em;text-decoration-thickness:1px;text
 @media (hover:hover){a:hover{text-decoration-color:currentColor}}
 button,input{font:inherit;color:inherit}
 button{padding:0;border:0;background:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button svg,button svg *{pointer-events:none}
 fieldset{min-width:0;padding:0;border:0}
 legend{padding:0}
 img{display:block;max-width:none}
@@ -186,6 +187,12 @@ html:not(.js) .live{display:none!important}
 .title{display:grid;gap:2px;white-space:nowrap;max-width:none}
 .title b{font-size:14.6px;font-weight:650;line-height:1.2;letter-spacing:-.005em}
 .title small{color:var(--c-soft);font-size:12.6px;line-height:1.2;font-variant-numeric:tabular-nums}
+#bar .mid{flex-shrink:1}
+#title{position:relative;min-width:0;margin-inline:-6px;padding:5px 20px 5px 6px;border-radius:8px;text-align:left;transition:background-color .16s ease-out}
+#title :is(b,small){overflow:hidden;text-overflow:ellipsis}
+#title .i{position:absolute;right:5px;top:9px;width:12px;height:12px;stroke-width:2.4;color:var(--c-soft);opacity:.55}
+#title:is(:hover,:focus-visible,[aria-expanded="true"]){background:var(--c-plate)}
+#title:is(:hover,:focus-visible,[aria-expanded="true"]) .i{color:var(--c-on);opacity:1}
 .find{position:relative;display:flex;align-items:center;gap:6px;width:160px;height:37px;padding:0 8px 0 7px;border-radius:10px;background:var(--c-field);box-shadow:inset 0 0 0 1px var(--c-hair);color:var(--c-soft);font-size:14.5px;text-align:left}
 .find>.i{width:15px;height:15px;stroke-width:2;color:var(--c-icon)}
 .find input{flex:1;min-width:0;width:0;height:34px;padding:0;border:0;background:none;outline:0;color:var(--c-ink);user-select:text;-webkit-user-select:text}
@@ -227,7 +234,9 @@ html:not(.js) .live{display:none!important}
 .strip .i{width:18px;height:18px;stroke-width:1.6}
 .strip-gap{width:1px;height:16px;margin:0 6px 0 10px;background:var(--c-hair)}
 .strip .strip-more{position:absolute;right:9px}
+#eraser[aria-pressed="true"]::after{content:"";position:absolute;right:4px;bottom:10px;width:4px;height:4px;border:solid currentColor;border-width:0 1px 1px 0;rotate:45deg}
 .n-only,.n-block,.x-only{display:none!important}
+@container cove (max-width:1219px){#bar:has(#find:not(:placeholder-shown)) .turns{display:none}}
 @container cove (max-width:1179px){.t-a{display:none!important}}
 @container cove (max-width:1089px){.t-b{display:none!important}}
 @container cove (max-width:1039px){.bar:has(.halves) .t-c{display:none!important}}
@@ -236,8 +245,11 @@ html:not(.js) .live{display:none!important}
 @container cove (max-width:949px){[data-kind="md"] .t-d{display:none!important}}
 @container cove (max-width:799px){.bar:has(.halves) .t-d{display:none!important}}
 @container cove (max-width:769px){.t-d,[data-kind="md"] .find{display:none!important}[data-kind="md"] .tool.n-only{display:inline-flex!important}}
-@container cove (max-width:689px){[data-kind="svg"] .find{display:none!important}[data-kind="svg"] .tool.n-only{display:inline-flex!important}}
-@container cove (max-width:769px){[data-kind].finding .find{display:flex!important;position:absolute;z-index:2;left:14px;right:58px;width:auto}}
+@container cove (max-width:769px){[data-kind="svg"] .find{display:none!important}[data-kind="svg"] .tool.n-only{display:inline-flex!important}}
+@container cove (max-width:989px){
+#bar:has(#find:not(:placeholder-shown)) .t-d{display:none!important}
+[data-kind].finding .find{display:flex!important;position:absolute;z-index:2;left:14px;right:58px;width:auto}
+}
 @container cove (max-width:734px){
 .folder-side{position:absolute;z-index:4;inset:0 auto 0 0;background:var(--c-bar);box-shadow:8px 0 24px -12px rgb(0 0 0 / 40%)}
 }
@@ -253,9 +265,9 @@ html:not(.js) .live{display:none!important}
 .strip{justify-content:space-between;padding:0 6px}.strip .tool,.strip .tool.bare{flex:1 1 0;min-width:0;padding:0}.strip .tool::before{inset:5px 3px}.strip .strip-more{position:relative;right:0}.strip-gap{margin:0 3px}
 }
 @container cove (max-width:399px){.bar{padding:0 6px 0 14px;gap:2px}.lights{gap:7px;margin-right:7px}.lights i{width:11px;height:11px}.side-a .tool{width:36px}.turns .tool{width:26px}.title b{font-size:14px}.title small{font-size:12px}}
-@container cove (max-width:449px){.bar:has(.halves) .turns{display:none}}
+@container cove (max-width:449px){.bar:has(.halves) .turns,#bar .turns{display:none}}
 @container cove (max-width:345px){.turns{display:none}}
-@container cove (max-width:329px){.bar:has(.halves) .side-a>[data-do="side"],.bar:has(.halves) .side-a>.plain{display:none}.side-b .tool{width:36px}}
+@container cove (max-width:329px){.bar:has(.halves) .side-a>[data-do="side"],.bar:has(.halves) .side-a>.plain{display:none}.side-b .tool{width:36px}#bar .mid{margin-left:4px}#bar .lights{gap:4px;margin-right:3px}#bar .lights i{width:9px;height:9px}}
 .rooms{position:relative;display:flex;flex:1;min-height:0;overflow:hidden}
 .folder-side{flex:none;width:196px;padding:8px;border-right:1px solid var(--c-hair);transition:margin-left .18s ease-out,visibility .18s}
 .no-side .folder-side{margin-left:-196px;visibility:hidden}
@@ -312,7 +324,7 @@ html:not(.js) .live{display:none!important}
 .pen{position:absolute;inset:0;width:100%;height:100%;overflow:hidden;fill:none;stroke:#dc4f2f;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 .pen .near{stroke-width:var(--thick)}
 .pen.glow{stroke:#ffd84d;stroke-opacity:.62;stroke-linecap:butt;mix-blend-mode:multiply}
-.pen.glow .near{stroke-width:inherit;stroke-opacity:.35}
+.pen.glow .near{stroke-width:inherit;stroke:#ffac30;stroke-opacity:.85}
 [data-paper="hearth"] .ink,[data-paper="night"] .ink{stroke:#dd5637}
 [data-paper="hearth"] .glow,[data-paper="night"] .glow,.doc[data-back]:not([data-back="white"],[data-back="warm"]) .glow{mix-blend-mode:normal;stroke-opacity:.34}
 .notes{container-type:inline-size;position:relative;min-height:100%;background:var(--c-md);color:var(--c-ink);font-size:calc(var(--size)*1px);line-height:1.55;padding:1.6em clamp(12px,12.5vw - var(--size)*1px,24px) 78px}
@@ -355,12 +367,23 @@ html:not(.js) .live{display:none!important}
 .disc .i,.folder-bar .disc .i,.cove .disc .i{width:9px;height:9px;stroke-width:3.4}
 .no-ticks .check{display:none}
 .panel{border-radius:11px;background:var(--c-menu);box-shadow:0 0 0 1px var(--c-edge),var(--c-shadow)}
-#folder-menu{position:absolute;z-index:4;left:11px;right:10px;bottom:56px;min-height:196px;padding:8px}
+#folder-menu{position:absolute;z-index:5;width:min(460px,100% - 16px);padding:8px;overflow:auto;scrollbar-width:thin}
 .panel-head{display:flex;align-items:center;gap:12px;height:26px;margin-bottom:6px;font-size:12.4px;color:var(--c-icon);white-space:nowrap}
-.panel-head small{margin-left:auto;color:var(--c-soft);font-size:11.8px;font-variant-numeric:tabular-nums}
+.panel-head small{color:var(--c-soft);font-size:11.8px;font-variant-numeric:tabular-nums}
+.panel-head .seg{margin-left:auto}
+@container cove (max-width:399px){.panel-head small{display:none}}
 .panel .row .name{flex:1;width:auto}
-.tiles{display:flex;justify-content:center;gap:4px;padding-top:12px}
-.tile{flex:0 1 108px;min-width:0;padding:4px 4px 6px;border-radius:9px;text-align:center}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding-top:6px}
+.tiles>div{position:relative}
+.tiles .check{position:absolute;top:0;right:0;display:grid;place-items:center;width:28px;height:28px;border-radius:50%}
+.tiles .disc{background:var(--c-menu);box-shadow:inset 0 0 0 1.4px var(--c-soft),0 0 0 2px var(--c-menu)}
+.tiles [aria-pressed="true"] .disc{background:var(--c-disc);box-shadow:0 0 0 2px var(--c-menu)}
+.no-ticks .tiles .check{display:none}
+.tile{width:100%;padding:4px 4px 6px;border-radius:9px;text-align:center}
+.folder-prefs{margin-top:8px;padding-top:4px;border-top:1px solid var(--c-hair)}
+.folder-prefs summary{-webkit-tap-highlight-color:transparent;padding:5px 6px;color:var(--c-icon);font-weight:500;font-size:12.5px;line-height:1.4;cursor:pointer}
+.folder-prefs>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(188px,1fr))}
+.folder-prefs [aria-disabled="true"]{color:var(--c-off);cursor:default}
 .tile b,.tile small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile b{margin-top:5px;font-size:11.6px;font-weight:400}.tile small{color:var(--c-soft);font-size:10px}
 .tile[aria-current]{background:var(--c-tint);box-shadow:inset 0 0 0 1.5px var(--c-line)}
@@ -562,8 +585,9 @@ html:not(.js) .live{display:none!important}
 .ends button{position:relative;display:inline-flex;align-items:center;min-height:44px;color:var(--soft);font-size:var(--support);font-weight:600;white-space:nowrap}
 .ends [aria-pressed="true"]{color:var(--ink)}
 @media (hover:hover){.ends button:hover{color:var(--ink)}}
-.blurry .ends{visibility:hidden}
-.menu.scan-menu{left:46%;top:calc(54px + 104px);width:218px;font-family:"Roboto Flex",Roboto,var(--mac)}
+.blurry .ends{display:none}
+#sharpen-now{justify-self:start;gap:8px;min-height:46px;padding:10px 18px;font-size:1rem}
+.menu.scan-menu{width:218px;font-family:"Roboto Flex",Roboto,var(--mac)}
 .sharpen-panel{position:absolute;z-index:5;right:8px;top:61px;width:305px;padding:10px 9px 8px;color:var(--c-icon);animation:arrive .2s ease-out}
 .sharpen-panel h3{padding:0 2px;color:var(--c-ink);font-size:13px;font-weight:400;line-height:1.3}
 .sharpen-panel p{max-width:none;margin:7px 2px 3px;font-size:11.4px;line-height:1.3}
@@ -721,7 +745,8 @@ footer .help{max-width:44rem;margin:0 0 12px}
 .masthead nav{gap:4px 20px}
 .pick{padding:6px;gap:12px}.words{padding:0}.why-watch{font-size:.8125rem;line-height:1.32}.pick b{font-size:.9375rem}
 .state{position:absolute;left:10px;top:10px;margin:0;font-size:11px;line-height:17px}
-.pick:not(.playing,.seen) .state{width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media (prefers-reduced-motion:no-preference){.pick:not(.playing,.seen) .state{width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@media (prefers-reduced-motion:reduce){.pick:not(.playing,.seen) .state{position:static;margin-top:3px}}
 .seen:not(.playing) .state{padding:0 7px 0 4px;gap:4px;border-radius:9px;background:rgb(255 253 250 / 94%);color:#a03e25}
 .big-play .i{width:64px;height:64px;padding:16px}
 .ended{padding-top:28px}.ended>*{padding:0 13px}
@@ -730,8 +755,7 @@ footer .help{max-width:44rem;margin:0 0 12px}
 .after>.keep{display:flex;align-items:center;justify-content:space-between;max-width:none}.after .real{margin:0 -12px 0 0}
 .after .small:first-child{min-height:3em}
 .speeds{margin-top:20px}
-.ends{display:grid;grid-template-columns:repeat(2,max-content);justify-items:start;gap:0 32px}.blurry .ends{display:none}
-.menu.scan-menu{left:auto;right:12px;top:64px}
+.ends{display:grid;grid-template-columns:repeat(2,max-content);justify-items:start;gap:0 32px}
 .papers fieldset{flex:1}.papers label{flex:1 0 88px;min-width:min-content}.papers .slip{width:100%}
 .while{padding:18px 18px 10px}.while h2{padding:0}#while-hide{position:static;display:block}
 .install{padding:18px 18px 8px}
@@ -806,7 +830,7 @@ li+li>.finding{min-height:2.84em}
 .opening .facts{grid-area:3/3;margin-top:8px;font-size:.875rem}
 .also{grid-area:2/4/4/5;flex-direction:column;flex-wrap:nowrap;margin:14px 0 0;white-space:nowrap}
 .also .quiet{min-height:36px}.also #get-windows{padding-left:22px}.also .quiet:first-child{min-height:52px}
-.while{grid-area:5/1/6/5;margin-top:22px}
+.opening .while{grid-area:5/1/6/5;margin-top:22px}
 #window{height:clamp(520px,100svh - 312px,636px)}
 .under{margin-top:14px;grid-template-columns:1fr auto}
 .once{text-align:right}
@@ -868,11 +892,12 @@ li+li>.finding{min-height:2.84em}
 @media (pointer:coarse){
 .row .name{height:44px}.row .check{width:36px;height:44px}.folder-side{width:206px}.no-side .folder-side{margin-left:-206px}
 .item,.switch{min-height:44px}.menu{font-size:14px}.pair{grid-template-columns:1fr}#folder-options{width:210px}
-.folder-bar{width:264px;height:50px;border-radius:25px}.folder-bar button{height:44px;border-radius:22px}.folder-bar .place{width:112px}.folder-bar button.check{width:40px;margin-right:2px}.place::before,.place::after{bottom:5px}#folder-menu{bottom:68px}
+.folder-bar{width:264px;height:50px;border-radius:25px}.folder-bar button{height:44px;border-radius:22px}.folder-bar .place{width:112px}.folder-bar button.check{width:40px;margin-right:2px}.place::before,.place::after{bottom:5px}
+.panel-head{height:38px}.tiles .check{width:36px;height:36px}.folder-prefs summary{padding-block:10px}
 .strip{--h:46px}.strip .tool{height:46px}.strip .tool::before{inset:7px 0}
 .seg button,.rates button{min-height:34px}.swatches button,.stepper button{width:36px}
 }
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+@media (prefers-reduced-motion:reduce){#recording-platform .live{display:none}*,*::before,*::after{transition:none!important;animation:none!important}}
 </style>
 </head>
 <body>
@@ -971,21 +996,21 @@ li+li>.finding{min-height:2.84em}
 <section class="page first" id="top" aria-labelledby="promise">
 <div class="opening">
 <h1 id="promise"><span>Open one file.</span> <span>Work through the folder.</span></h1>
-<p class="lead">A calm, native Mac viewer for PDFs, iPhone photos, Markdown and <span class="keep">SVGs—</span>built so a mixed folder feels like one quiet desk instead of four separate apps.</p>
+<p class="lead">One native Mac app for PDFs, iPhone photos, Markdown, and SVGs. Open any file, move straight through the rest of the folder, and check off work as you go.</p>
 <a class="button" id="get" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.8-arm64.dmg">Download Cove for Mac</a>
 <aside class="while" id="while" aria-labelledby="while-title" hidden>
-<h2 id="while-title">While Cove downloads — your 15-second first launch</h2>
-<p>You’re right to pause when macOS warns about a new app. Cove is free, independent, and open source, without a paid Apple Developer ID <span class="keep">yet—</span>so your Mac asks you to approve it once, and remembers Cove after that.</p>
+<h2 id="while-title">First time opening Cove? It takes 15 seconds.</h2>
+<p>It is smart to pause at a macOS security warning. Cove is free, independent, and open source without a paid Apple Developer ID yet, so macOS asks you to approve it once. After that, it opens like any other Mac app.</p>
 <ol class="steps">
 <li>Open <strong>Cove-1.0.8-arm64.dmg</strong>, drag Cove into <strong>Applications</strong>, and open it once. Click <strong>Done</strong> on the warning.</li>
 <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>, and click <strong class="keep">Open Anyway</strong> beside Cove.</li>
-<li>Click <strong>Open</strong>. That’s <span class="keep">it—</span>every launch after this works like any other Mac app.</li>
+<li>Click <strong>Open</strong>. Your Mac remembers Cove from then on.</li>
 </ol>
 <p class="proofs"><span>Only continue if you trust the download.</span> <a href="https://github.com/AOE-234/cove">Inspect source on GitHub</a> <a href="#check-download">Check SHA-256 &amp; build record</a></p>
 <button class="quiet" id="while-hide">Hide steps</button>
 </aside>
 <p class="hush" id="while-says" role="status"></p>
-<p class="small facts num"><span>Free · Open source · No account or tracking</span> <span>Apple Silicon (M1 or newer) · <span class="keep">macOS 26+</span></span></p>
+<p class="small facts num"><span>Free, open source, no account or tracking</span> <span>Apple Silicon (M1 or newer) · <span class="keep">macOS 26+</span></span></p>
 <p class="also"><a class="quiet" href="#recordings"><svg class="i"><use href="#i-play"/></svg>Watch 3 short demos</a> <a class="quiet" id="get-windows" href="https://github.com/AOE-234/cove-windows/releases">Windows beta</a></p>
 </div>
 <div class="desk">
@@ -1011,11 +1036,6 @@ li+li>.finding{min-height:2.84em}
 <canvas class="beam" aria-hidden="true"></canvas>
 <i class="rub" aria-hidden="true"></i>
 </div>
-<div class="panel" id="folder-menu" role="group" aria-label="Marram Bay" hidden>
-<div class="panel-head"><span>Marram Bay</span><small class="tally"></small><span class="seg" role="group" aria-label="Folder view"><button data-look="previews" aria-pressed="true">Previews</button><button data-look="list" aria-pressed="false">List</button></span></div>
-<div class="tiles" id="tiles"></div>
-<div class="rows-here" hidden></div>
-</div>
 <div class="folder-bar" role="group" aria-label="Folder Bar">
 <button class="back" data-step="-1" aria-label="Previous file in folder" title="Previous file (⌥← in Cove)"><svg class="i"><use href="#i-left"/></svg></button>
 <button class="place" id="place" aria-haspopup="true" aria-expanded="false" aria-controls="folder-menu" title="Files in this folder"><svg class="i"><use href="#i-folder"/></svg><span>File 1 of 4</span></button>
@@ -1024,6 +1044,18 @@ li+li>.finding{min-height:2.84em}
 </div>
 </div>
 </div>
+<div class="panel" id="folder-menu" role="group" aria-label="Marram Bay" hidden>
+<div class="panel-head"><span>Marram Bay</span><small class="tally"></small><span class="seg" role="group" aria-label="Folder view"><button data-look="previews" aria-pressed="true">Previews</button><button data-look="list" aria-pressed="false">List</button></span></div>
+<div class="tiles" id="tiles"></div>
+<div class="rows-here" hidden></div>
+<details class="folder-prefs">
+<summary>Folder Options</summary>
+<div>
+<button class="switch" role="switch" data-do="ticks" aria-checked="true">Show Checkmarks<i></i></button>
+<button class="switch" role="switch" data-do="skip" aria-checked="false">Skip Checked Files<i></i></button>
+</div>
+</details>
+</div>
 <div class="menu checks-left" id="folder-options" role="menu" aria-label="Folder Bar options" hidden></div>
 <div class="menu" id="erasers-menu" role="menu" aria-label="Eraser" hidden></div>
 <div class="menu" id="strip-menu" role="menu" aria-label="More markup" hidden></div>
@@ -1031,20 +1063,20 @@ li+li>.finding{min-height:2.84em}
 <div class="menu" id="paper-menu" role="menu" aria-label="Paper" hidden></div>
 </div>
 <div class="under">
-<p class="reply small live"><span id="reply" role="status">Someone circled “Water level” and wrote “unit?” on this chart. The answer is sitting in this <span class="keep">folder—</span>step through the files, or try Pen, Highlight, or Eraser.</span><a class="quiet" id="ready" href="#download" hidden>Download Cove</a><button class="quiet" id="show-skip" hidden>Show me the switch</button><button class="quiet" id="reset" aria-label="Reset sample marks" hidden>Reset</button></p>
+<p class="reply small live"><span id="reply" role="status">Someone circled “Water level” and wrote “unit?” on this chart. The answer is in this folder. Step through the files, or try Pen, Highlight, and Eraser.</span><a class="quiet" id="ready" href="#download" hidden>Download Cove</a><button class="quiet" id="show-skip" aria-controls="folder-options" aria-haspopup="menu" aria-expanded="false" hidden>Show me the switch</button><button class="quiet" id="reset" aria-label="Reset sample marks" hidden>Reset</button></p>
 <p class="small once">One-time macOS approval on first launch. <a class="keep" href="#install">See 3 quick steps</a> <a class="real live" href="screenshots/folder-survey-light.webp" data-alt="A tide chart in Cove with its water level label circled in coral ink and the word unit written beside it." aria-label="Enlarge screenshot of the real Cove window" title="Enlarge screenshot"><svg class="i"><use href="#i-grow"/></svg></a></p>
 </div>
 </div>
 </section>
 <section class="page recordings gap" id="recordings" aria-labelledby="recordings-title">
 <div class="choices">
-<h2 id="recordings-title">See Cove solve three everyday desk snags.</h2>
-<p id="recording-platform">Three silent, unedited recordings of Cove 1.0.3 for Mac.<span class="live"> Choose any card to watch.</span></p>
+<h2 id="recordings-title">Watch Cove in action.</h2>
+<p id="recording-platform">Three short, silent recordings of Cove 1.0.3 for Mac.<span class="live"> Click any card to play.</span></p>
 </div>
 <div class="picks live" id="picks" role="group" aria-label="Demos">
-<button class="pick" data-clip="folder" aria-controls="folder-clip" aria-pressed="false"><span class="thumb thumb-folder"><img src="recordings/folder.webp" width="2080" height="1376" alt="" loading="lazy"><i class="play"><svg class="i"><use href="#i-play"/></svg><svg class="i"><use href="#i-pause"/></svg></i><span class="long num">0:11</span></span><span class="words"><b>Step through a mixed folder</b><span class="why-watch">PDF, iPhone photo, and Markdown in one <span class="keep">window—</span>then check the file off.</span><span class="state"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i><span>Play demo</span></span></span><i class="run"></i></button>
-<button class="pick" data-clip="split" aria-controls="split-clip" aria-pressed="false"><span class="thumb thumb-split"><img src="recordings/split.webp" width="2080" height="1376" alt="" loading="lazy"><i class="play"><svg class="i"><use href="#i-play"/></svg><svg class="i"><use href="#i-pause"/></svg></i><span class="long num">0:11</span></span><span class="words"><b>Pin a diagram beside page&nbsp;84</b><span class="why-watch">Keep page 6 still while you read its explanation 78 pages later.</span><span class="state"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i><span>Play demo</span></span></span><i class="run"></i></button>
-<button class="pick" data-clip="erase" aria-controls="erase-clip" aria-pressed="false"><span class="thumb thumb-erase"><img src="recordings/erase.webp" width="2080" height="1376" alt="" loading="lazy"><i class="play"><svg class="i"><use href="#i-play"/></svg><svg class="i"><use href="#i-pause"/></svg></i><span class="long num">0:10</span></span><span class="words"><b>Trim just part of a pen line</b><span class="why-watch">Shave off one corner with Circle Eraser instead of losing the whole mark.</span><span class="state"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i><span>Play demo</span></span></span><i class="run"></i></button>
+<button class="pick" data-clip="folder" aria-controls="folder-clip" aria-pressed="false"><span class="thumb thumb-folder"><img src="recordings/folder.webp" width="2080" height="1376" alt="" loading="lazy"><i class="play"><svg class="i"><use href="#i-play"/></svg><svg class="i"><use href="#i-pause"/></svg></i><span class="long num">0:11</span></span><span class="words"><b>Step through a mixed folder</b><span class="why-watch">PDF, iPhone photo, and Markdown in one window, then check the file off.</span><span class="state"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i><span>Play demo</span></span></span><i class="run"></i></button>
+<button class="pick" data-clip="split" aria-controls="split-clip" aria-pressed="false"><span class="thumb thumb-split"><img src="recordings/split.webp" width="2080" height="1376" alt="" loading="lazy"><i class="play"><svg class="i"><use href="#i-play"/></svg><svg class="i"><use href="#i-pause"/></svg></i><span class="long num">0:11</span></span><span class="words"><b>Pin a diagram beside page&nbsp;84</b><span class="why-watch">Keep page 6 open on the left while you read its notes 78 pages later.</span><span class="state"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i><span>Play demo</span></span></span><i class="run"></i></button>
+<button class="pick" data-clip="erase" aria-controls="erase-clip" aria-pressed="false"><span class="thumb thumb-erase"><img src="recordings/erase.webp" width="2080" height="1376" alt="" loading="lazy"><i class="play"><svg class="i"><use href="#i-play"/></svg><svg class="i"><use href="#i-pause"/></svg></i><span class="long num">0:10</span></span><span class="words"><b>Trim just part of a pen line</b><span class="why-watch">Erase one edge with Circle Eraser without losing the whole mark.</span><span class="state"><i class="disc"><svg class="i"><use href="#i-tick"/></svg></i><span>Play demo</span></span></span><i class="run"></i></button>
 </div>
 <div class="reels" id="reels">
 <figure class="reel" id="folder-clip">
@@ -1056,7 +1088,7 @@ li+li>.finding{min-height:2.84em}
 <button class="big-play live" aria-label="Play demo: Step through a mixed folder"><svg class="i"><use href="#i-play"/></svg></button>
 <div class="ended" hidden><button data-again>Replay</button><button data-next>Next demo</button><a href="#folder">Try it yourself</a></div>
 </div>
-<figcaption class="small"><span id="folder-caption">Open one PDF in a mixed folder, step to the sunset HEIC photo and Markdown field notes to find the missing unit, return to the survey, and tick it off in the Folder Bar.</span> <a class="keep" href="#folder">Try the sample folder</a></figcaption>
+<figcaption class="small"><span id="folder-caption">Open a PDF, step straight to the sunset photo and Markdown notes to find the missing unit, come back, and check the file off in the Folder Bar.</span> <a class="keep" href="#folder">Try the sample folder</a></figcaption>
 </figure>
 <figure class="reel" id="split-clip">
 <div class="stage">
@@ -1067,7 +1099,7 @@ li+li>.finding{min-height:2.84em}
 <button class="big-play live" aria-label="Play demo: Pin a diagram beside page 84"><svg class="i"><use href="#i-play"/></svg></button>
 <div class="ended" hidden><button data-again>Replay</button><button data-next>Next demo</button><a href="#split-view">Try it yourself</a></div>
 </div>
-<figcaption class="small"><span id="split-caption">Page 6 stays pinned on the left in Split View while the right pane jumps to page 84 and scrolls down to the matching shoreline <span class="keep">profile—</span>no more losing your place.</span> <a class="keep" href="#split-view">Try Split View below</a></figcaption>
+<figcaption class="small"><span id="split-caption">Page 6 stays pinned on the left in Split View while the right pane jumps to page 84 and scrolls down to the matching shoreline diagram.</span> <a class="keep" href="#split-view">Try Split View below</a></figcaption>
 </figure>
 <figure class="reel" id="erase-clip">
 <div class="stage">
@@ -1078,7 +1110,7 @@ li+li>.finding{min-height:2.84em}
 <button class="big-play live" aria-label="Play demo: Trim just part of a pen line"><svg class="i"><use href="#i-play"/></svg></button>
 <div class="ended" hidden><button data-again>Replay</button><button data-next>Next demo</button><a href="#erasers">Try it yourself</a></div>
 </div>
-<figcaption class="small"><span id="erase-caption">Pen circles the 2.8 tide peak in coral ink, Circle Eraser shaves away only the lower arc while keeping the rest intact, and Command-Z brings it straight back.</span> <a class="keep" href="#erasers">Try Circle Eraser above</a></figcaption>
+<figcaption class="small"><span id="erase-caption">Pen circles the 2.8 tide peak, Circle Eraser shaves away only the lower arc, and Command-Z puts it right back.</span> <a class="keep" href="#erasers">Try Circle Eraser above</a></figcaption>
 </figure>
 </div>
 <p class="hush" id="reel-says" role="status" aria-live="polite"></p>
@@ -1086,21 +1118,21 @@ li+li>.finding{min-height:2.84em}
 <script>
 (() => {
 const picks = [...document.querySelectorAll('.pick')], reels = picks.map(p => document.getElementById(p.dataset.clip + '-clip')), films = reels.map(r => r.querySelector('video'));
-const calm = matchMedia('(prefers-reduced-motion:reduce)'), says = document.getElementById('reel-says'), seen = new Set();
+const reduced = matchMedia('(prefers-reduced-motion:reduce)'), says = document.getElementById('reel-says'), seen = new Set();
 const title = i => picks[i].querySelector('b').textContent;
 let at = 0;
 function draw() {
 picks.forEach((pick, i) => {
 const film = films[i], going = i === at && !film.paused && !film.ended;
 pick.setAttribute('aria-pressed', i === at); pick.classList.toggle('playing', going); pick.classList.toggle('seen', seen.has(i));
-pick.querySelector('.state>span').textContent = going ? 'Now playing' : seen.has(i) ? 'Watched' : 'Play demo';
+pick.querySelector('.state>span').textContent = going ? 'Now playing' : seen.has(i) ? 'Watched' : reduced.matches ? (i === at ? 'Selected' : 'Select demo') : 'Play demo';
 reels[i].hidden = i !== at;
 });
 }
 function choose(i) { films.forEach((film, n) => { if (n !== i) film.pause(); }); at = i; draw(); }
 function show(i) { // on a phone the cards sit under the player, so bring it back into view
 const r = reels[i].querySelector('.stage').getBoundingClientRect();
-if (r.top < 0 || r.bottom > innerHeight) reels[i].scrollIntoView({ block: r.top < 0 ? 'start' : 'nearest', behavior: calm.matches ? 'auto' : 'smooth' });
+if (r.top < 0 || r.bottom > innerHeight) reels[i].scrollIntoView({ block: r.top < 0 ? 'start' : 'nearest', behavior: reduced.matches ? 'auto' : 'smooth' });
 }
 function play(i) {
 choose(i); show(i);
@@ -1108,7 +1140,7 @@ const film = films[i]; if (film.ended) film.currentTime = 0;
 film.play().catch(draw);
 }
 function select(i) { // with Reduce Motion on, a card only chooses its demo, and the big button plays it
-if (!calm.matches) return play(i);
+if (!reduced.matches) return play(i);
 choose(i); show(i); reels[i].querySelector(reels[i].classList.contains('over') ? '[data-again]' : reels[i].classList.contains('started') ? 'video' : '.big-play').focus({ preventScroll: true });
 }
 picks.forEach((pick, i) => {
@@ -1117,30 +1149,31 @@ film.controls = false;
 pick.onclick = () => i === at && !film.paused ? film.pause() : select(i);
 reel.querySelector('.big-play').onclick = () => play(i);
 end.querySelector('[data-again]').onclick = () => { play(i); film.focus({ preventScroll: true }); };
-end.querySelector('[data-next]').onclick = () => { const next = (i + 1) % picks.length; select(next); if (!calm.matches) films[next].focus({ preventScroll: true }); };
+end.querySelector('[data-next]').onclick = () => { const next = (i + 1) % picks.length; select(next); if (!reduced.matches) films[next].focus({ preventScroll: true }); };
 for (const link of reel.querySelectorAll('a[href^="#"]')) link.addEventListener('click', () => film.pause());
 film.addEventListener('play', () => { film.controls = true; reel.classList.add('started'); reel.classList.remove('over'); end.hidden = true; if (at !== i) choose(i); draw(); says.textContent = `Playing: ${title(i)}.`; });
 film.addEventListener('pause', draw);
 film.addEventListener('timeupdate', () => pick.style.setProperty('--run', film.duration ? film.currentTime / film.duration : 0));
 film.addEventListener('ended', () => { seen.add(i); film.controls = false; reel.classList.add('over'); end.hidden = false; draw(); says.textContent = `Finished: ${title(i)}.`; });
 });
+reduced.addEventListener('change', draw);
 draw();
 })();
 </script>
 <section class="page why" id="why" aria-labelledby="why-title">
 <h2 class="label small" id="why-title">Why I built Cove</h2>
 <div>
-<p class="says">I built Cove for my own desk because the work I grade arrives as everything from iPhone photos to PDFs, and reading a textbook shouldn’t mean losing your place every time a figure is <span class="keep mark on">eighty pages away</span>.</p>
-<p class="small signed">Free and open source, shared in case your folders look a lot like mine.</p>
+<p class="says">I built Cove because the work I grade arrives as everything from iPhone photos to PDFs, and reading a textbook shouldn’t mean losing your place every time a diagram is <span class="keep mark on">eighty pages away</span>.</p>
+<p class="small signed">Free and open source, shared in case your folders look like mine.</p>
 </div>
 </section>
 <section class="page pages gap" id="split-view" aria-labelledby="pages-title">
 <i class="spot" id="thumbnails"></i><i class="spot" id="bookmarks"></i>
 <div class="said">
-<h2 id="pages-title">Read page&nbsp;84 with page&nbsp;6 still right beside&nbsp;you.</h2>
+<h2 id="pages-title">Read page 84 with page 6 still open.</h2>
 <div>
-<p>Keep a diagram anchored while you read the notes that explain <span class="keep">it—</span>even seventy-eight pages later. When one side runs longer, turn on Linked Scrolling so both panes keep pace.</p>
-<p class="small">Pin two spots in the same PDF or open two separate files side by side or stacked.<span class="keys"> Press <kbd>⌘\</kbd> to open Split View in Cove.</span></p>
+<p>Keep a diagram pinned beside the text that explains it, even seventy-eight pages apart. Turn on Linked Scrolling when you want both panes to move together.</p>
+<p class="small">Pin two spots in the same PDF, or open two separate files side by side or stacked.<span class="keys"> Press <kbd>⌘\</kbd> to toggle Split View in Cove.</span></p>
 </div>
 </div>
 <div class="field" id="field">
@@ -1164,7 +1197,7 @@ draw();
 <div class="rates" id="rates" role="group" aria-label="Speed of page 84"><span>Page 84</span><button data-rate=".5">0.5×</button><button data-rate="1">1×</button><button data-rate="2">2×</button></div>
 </div>
 </div>
-<div class="after live"><p class="small" id="split-says" role="status">Linked Scrolling is <span class="keep">off—</span>scroll page 84 while page 6 stays still, or pick a linked speed below.</p><p class="small keep num">78 pages apart <a class="real" href="screenshots/split-view-light.webp" data-alt="A shoreline diagram on page 6 and its explanation on page 84, both from the same PDF." aria-label="Enlarge screenshot of Split View" title="Enlarge screenshot"><svg class="i"><use href="#i-grow"/></svg></a></p></div>
+<div class="after live"><p class="small" id="split-says" role="status">Linked Scrolling is off. Scroll page 84 while page 6 stays put, or pick a linked speed below.</p><p class="small keep num">78 pages apart <a class="real" href="screenshots/split-view-light.webp" data-alt="A shoreline diagram on page 6 and its explanation on page 84, both from the same PDF." aria-label="Enlarge screenshot of Split View" title="Enlarge screenshot"><svg class="i"><use href="#i-grow"/></svg></a></p></div>
 <fieldset class="speeds live" id="speeds">
 <legend>Linked Scrolling</legend>
 <div>
@@ -1179,7 +1212,7 @@ draw();
 <section class="page scan gap" id="sharpen" aria-labelledby="scan-title">
 <div class="said">
 <h2 id="scan-title">Make blurry scanned charts readable again.</h2>
-<p>Zooming a low-resolution scan only makes the blur larger. Right-click a supported figure in Cove to sharpen it on your <span class="keep">Mac—</span>or sharpen the whole <span class="keep">page—</span>while your original file stays untouched.</p>
+<p>Zooming a low-resolution scan only makes the blur bigger. Right-click a supported figure in Cove to sharpen it on your Mac, or sharpen the whole page, while your original file stays untouched.</p>
 <p class="small still">Your original PDF never changes. <strong>Save Enhanced Copy</strong> writes a separate file.</p>
 </div>
 <figure class="still"><picture><source media="(prefers-color-scheme:dark)" srcset="screenshots/sharpen-before-dark.webp"><img src="screenshots/sharpen-before-light.webp" width="2200" height="1360" alt="The same scanned chart before sharpening, with blurry coastlines and labels." loading="lazy"></picture><figcaption>Original</figcaption></figure>
@@ -1196,7 +1229,7 @@ draw();
 <div class="sharp" hidden><div class="plane"><img id="after" width="2200" height="1360" alt="The same scanned chart after sharpening, with crisp coastlines and labels."></div></div>
 <i class="edge" hidden></i>
 </div>
-<button class="hit" id="hit" aria-haspopup="menu" aria-label="Blurry chart. Open its menu"></button>
+<button class="hit" id="hit" aria-haspopup="menu" aria-expanded="false" aria-controls="scan-menu" aria-label="Blurry chart. Open its menu"></button>
 <input type="range" class="wipe" id="wipe" min="0" max="100" step=".1" value="50" aria-label="Compare the figure before and after sharpening" hidden>
 <div class="grab" id="grab" title="Drag to compare" hidden><i><svg class="i"><use href="#i-both"/></svg></i></div>
 <div class="glass" id="glass" tabindex="-1" role="img" aria-label="Loupe. The left half shows the original, the right half shows it sharpened."><div></div><div></div><span>magnified 4×</span></div>
@@ -1231,7 +1264,8 @@ draw();
 <p class="ends-words" aria-hidden="true"><span>Original</span><span>Sharpened</span></p>
 </div>
 <div class="chart-foot">
-<p id="scan-says" role="status">Right-click (or click) this scanned chart and choose Sharpen Image to see it clear up.</p>
+<p id="scan-says" role="status">Click or right-click the blurry chart and choose Sharpen Image to clear it up.</p>
+<button class="button" id="sharpen-now"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg>Sharpen Image</button>
 <div class="ends" id="ends" role="group" aria-label="Ways to look">
 <button data-end="100"><span class="mark">Show original</span></button>
 <button data-end="50"><span class="mark">Compare</span></button>
@@ -1245,8 +1279,8 @@ draw();
 <section class="page night" id="night" data-paper="original" aria-labelledby="night-title">
 <i class="spot" id="paper-original"></i><i class="spot" id="paper-hearth"></i><i class="spot" id="paper-night"></i><i class="spot" id="tour"></i>
 <div class="said">
-<h2 id="night-title">Dark paper that keeps your maps in true&nbsp;color.</h2>
-<p id="night-says" role="status">Bright white pages tire your eyes late at night. Try Hearth or <span class="keep">Night—</span>notice the map stays crisp and natural.</p>
+<h2 id="night-title">Dark paper that keeps your maps in color.</h2>
+<p id="night-says" role="status">Bright white pages are harsh late at night. Try Hearth or Night. Your maps and photos keep their real colors.</p>
 </div>
 <div class="papers live"><fieldset><legend class="hush">Paper</legend>
 <label title="Original white paper"><input type="radio" name="paper" value="original" checked><span class="slip" style="background:#fff;color:#22302f">Aa</span><b>Original</b></label>
@@ -1265,17 +1299,17 @@ draw();
 <section class="page compare gap" id="compare" aria-labelledby="compare-title">
 <i class="spot" id="matrix"></i>
 <div class="intro">
-<h2 id="compare-title">Keep Apple Preview for quick <span class="keep">glances—</span>and reach for Cove when the folder gets busy.</h2>
-<p>Apple Preview is already on your Mac and handles everyday single files well. Pick a job below to see where Cove saves you real friction, and where Preview is already plenty.</p>
+<h2 id="compare-title">Keep Apple Preview for quick looks, and reach for Cove when the folder gets busy.</h2>
+<p>Apple Preview is already on your Mac and handles everyday single files well. Pick a task below to see where Cove helps and where Preview is already enough.</p>
 </div>
-<fieldset class="index live"><legend>Pick what’s on your desk:</legend><div class="jobs" id="jobs"></div></fieldset>
+<fieldset class="index live"><legend>Pick a task:</legend><div class="jobs" id="jobs"></div></fieldset>
 <div class="weigh" id="weigh">
 <div class="leaves live" aria-hidden="true"><div class="leaf" id="leaf-p"><div></div></div><div class="leaf day" id="leaf-c"><div></div></div></div>
 <ul class="answers" id="answers">
 <li class="on" data-job="folder"><h3>Work through a mixed folder</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Great for opening selected PDFs or images together; switching to Markdown, SVGs, or marking files done means heading back to Finder or another app.</p></div><div><h4>Cove</h4><p>Open one file and step through every PDF, photo, Markdown note and SVG in the folder. Check off finished files and skip right past them.</p><a class="try" href="#folder">Try the folder</a></div></li>
-<li data-job="pages"><h3>Compare two distant pages</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Two Pages view works nicely for consecutive facing spreads in a book.</p></div><div><h4>Cove</h4><p>Pin page 6 right beside page <span class="keep">84—</span>side by side or <span class="keep">stacked—</span>with optional Linked Scrolling from 0.5× to 2× speed.</p><a class="try" href="#split-view">Try Split View</a></div></li>
-<li data-job="scan"><h3>Read a blurry scanned figure</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Zooms cleanly into sharp vector pages, though zooming a soft raster scan enlarges the blur.</p></div><div><h4>Cove</h4><p>Right-click a supported figure to sharpen it on <span class="keep">device—</span>up to 4× <span class="keep">resolution—</span>while keeping your original PDF untouched.</p><a class="try" href="#sharpen">Try it on the scan</a></div></li>
-<li data-job="markup"><h3>Mark up, trim a stroke, or point</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Handy for quick signatures and sketches; removing an ink slip deletes the whole stroke.</p></div><div><h4>Cove</h4><p>Draw with Pen<span class="keys"> (P)</span>, swipe Highlight<span class="keys"> (H)</span>, shave off just one edge with Circle Eraser<span class="keys"> (E)</span>, lift a stroke whole<span class="keys"> (X)</span>, or point with a fading laser<span class="keys"> (L)</span>.</p><a class="try" href="#erasers">Try the markup tools</a></div></li>
+<li data-job="pages"><h3>Compare two distant pages</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Two Pages view works nicely for consecutive facing spreads in a book.</p></div><div><h4>Cove</h4><p>Pin page 6 beside page 84, side by side or stacked, with optional Linked Scrolling from 0.5× to 2× speed.</p><a class="try" href="#split-view">Try Split View</a></div></li>
+<li data-job="scan"><h3>Read a blurry scanned figure</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Zooms cleanly into sharp vector pages, though zooming a soft raster scan enlarges the blur.</p></div><div><h4>Cove</h4><p>Right-click a supported figure to sharpen it on your Mac at up to 4× resolution while keeping your original PDF untouched.</p><a class="try" href="#sharpen">Try it on the scan</a></div></li>
+<li data-job="markup"><h3>Mark up, trim a stroke, or point</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Handy for quick signatures and sketches; removing an ink slip deletes the whole stroke.</p></div><div><h4>Cove</h4><p>Draw with Pen<span class="keys"> (P)</span>, swipe Highlight<span class="keys"> (H)</span>, trim one edge with Circle Eraser<span class="keys"> (E)</span>, lift a whole stroke<span class="keys"> (X)</span>, or point with a fading laser<span class="keys"> (L)</span>.</p><a class="try" href="#erasers">Try the markup tools</a></div></li>
 <li data-job="night"><h3>Read bright PDFs at night</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Offers Dark Appearance for PDFs when you want a dark page quickly.</p></div><div><h4>Cove</h4><p>Pick warm Hearth or deep Night paper per document while maps, charts and photos keep their true colors.</p><a class="try" href="#paper-hearth">Try dark paper</a></div></li>
 <li data-job="notes"><h3>Read and edit Markdown</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Focuses on PDFs and images, so Markdown files open in a separate editor.</p></div><div><h4>Cove</h4><p>Open and edit .md files directly offline with a formatting bar, tables, checklists, Mermaid diagrams and LaTeX math.</p><a class="try" href="#folder-notes">Open 3&nbsp;Notes.md above</a></div></li>
 <li data-job="logo"><h3>Inspect a white SVG logo</h3><p class="verdict">Cove helps</p><div><h4>Apple Preview</h4><p>Focuses on raster images and PDFs rather than live SVG vector files.</p></div><div><h4>Cove</h4><p>Open .svg and .svgz files over dark, checkerboard, white or warm backdrops, and export crisp PNG, JPEG or WebP copies.</p><a class="try" href="#folder-svg">Open 4&nbsp;Mark.svg above</a></div></li>
@@ -1303,7 +1337,7 @@ draw();
 </ol>
 <p class="label small">On your Mac</p>
 <div class="kept">
-<p class="lead">Grades, notes, forms, stamps and signatures save quietly when you pause, and Close and Quit wait for them to finish. Everything stays on your <span class="keep">Mac—</span>no account, no cloud sync, no tracking.</p>
+<p class="lead">Grades, notes, forms, stamps, and signatures save automatically when you pause, and Close and Quit wait for them to finish. Everything stays on your Mac, with no account and no tracking.</p>
 <p>If you use the optional Assistant with an online service, that service receives your messages and may also receive file names, selected text and other document content.</p>
 <div class="rows">
 <details>
@@ -1345,9 +1379,9 @@ draw();
 <h2 class="close-line" id="last-title"><span class="keep">Try Cove</span> <span class="keep">on a folder</span> <span class="keep">of your own.</span></h2>
 <a class="button num" id="quick" href="https://github.com/AOE-234/cove/releases/latest/download/Cove-1.0.8-arm64.dmg">Download Cove 1.0.8 for Mac</a>
 <p class="small facts num"><span>Free, open source, no account · Apple Silicon (M1 or newer) · <span class="keep">macOS 26+</span> · <span class="keep">No VoiceOver support yet.</span></span></p>
-<p class="trust">Checking what runs on your Mac is the smart habit. Cove is free, independent, and open source without a paid Apple Developer ID yet, so macOS asks you to approve it <span class="keep">once—</span>then leaves you alone. Only continue if you trust the download.</p>
+<p class="trust">Checking what runs on your Mac is the right habit. Cove is free, independent, and open source without a paid Apple Developer ID yet, so macOS asks you to approve it once. After that, it opens like any other Mac app. Only continue if you trust the download.</p>
 <section class="install" id="install" aria-labelledby="install-title">
-<h3 id="install-title">Opening Cove the first time (takes about 15 seconds)</h3>
+<h3 id="install-title">Opening Cove the first time (about 15 seconds)</h3>
 <ol class="steps">
 <li>Open <strong>Cove-1.0.8-arm64.dmg</strong>, drag <strong>Cove.app</strong> into <strong>Applications</strong>, and open it once. Click <strong>Done</strong> on the warning.</li>
 <li>Open <strong>System Settings → Privacy &amp; Security</strong>, scroll to <strong>Security</strong>, and click <strong class="keep">Open Anyway</strong> beside Cove.</li>
@@ -1452,7 +1486,7 @@ const HEADS = ['Time', 'Level (m)', 'Wind (knots)', 'From'];
 const leaf = (n, name, body) => `<div class="top"><span>Marram Bay coastal survey</span><span>${name}</span></div>${body}<div class="foot">${n}</div>`;
 const cap = (n, words) => `<p class="cap"><b>Figure ${n}.</b> ${words}</p>`;
 const roseLeaf = (n, name, title) => leaf(n, name, `<p class="t2">${title}</p><div class="cols"><div>${paras(ART.pages[n].p.slice(0, 3))}</div><div>${windRose(n)}${cap(n, 'Wind over the fortnight.')}</div></div>${grid(n, HEADS)}<div style="margin-top:12px">${ART.pages[n].p.slice(3).map(i => `<p style="margin-bottom:7px">${ART.words[i]}</p>`).join('')}</div>`);
-const KEY = [['Dune crest', 'Marram grass holds the sand here. The crest stands 6.1 m above the brass bolt and has not moved since the first survey.'], ['Berm', 'A flat shelf of dry sand built up by summer waves. Winter storms take most of it away.'], ['Beach face', 'The steep part between high and low water. The tide crosses it four times a day, so the sand stays firm and wet.'], ['Low-water line', 'Where the water stops at the lowest tide of the day. We took six samples along it.'], ['The bar', 'A ridge of sand that lies offshore. Waves break here first, which is why the inner bay stays calm.'], ['Outer channel', 'The deepest water on the line, at 7.4 m. The current runs east here on the ebb.']];
+const KEY = [['Dune crest', 'Marram grass holds the sand here. The crest stands 6.1 m above the brass bolt and has not moved since the first survey.'], ['Berm', 'A flat shelf of dry sand built up by summer waves. Winter storms take most of it away.'], ['Beach face', 'The steep part between high and low water. The tide crosses it four times a day, so the sand stays firm and wet.'], ['Low-water line', 'Where the water stops at the lowest tide of the day. We took six samples along it.'], ['The bar', 'A ridge of sand that lies offshore. Waves break here first, which is why the inner bay stays sheltered.'], ['Outer channel', 'The deepest water on the line, at 7.4 m. The current runs east here on the ebb.']];
 const PAGES = {
 1: () => leaf(1, 'Tides', `<p class="t1">Tides at Marram Bay</p><p class="deck">Water level at Station 4 over one day, logged every ten minutes on 14 June.</p><div style="margin-top:9px">${tideChart()}</div>${cap(1, 'Two high tides and two low tides.')}
 <div class="two" style="margin-top:24px"><p>The bay fills and empties twice a day. On 14 June the first high water came at 04:20 and the second at 16:50, about half an hour later than the day before.</p><p>The two high tides are not the same height. The morning tide reached the foot of the dunes, while the evening tide stopped at the line of dried weed two metres below it.</p><p>Low water uncovered the bar for less than an hour. We used that time to measure the channel behind it and to set the fourth marker post.</p><p>All heights are measured from the brass bolt on the sea wall at Lamp Point, so readings from different days can be compared.</p></div>
@@ -1506,11 +1540,18 @@ if (run.length > 1) pieces.push(run);
 return pieces;
 }
 const thin = p => p.filter((q, i) => { if (!i) { thin.last = q; return true; } if (i < p.length - 1 && Math.hypot(q[0] - thin.last[0], q[1] - thin.last[1]) < .6) return false; thin.last = q; return true; });
-const away = (stroke, a, b) => { // the nearest a stroke comes to a sweep from a to b
-let best = Infinity;
-for (let i = 0; i < stroke.length; i++) { best = Math.min(best, near(stroke[i], a, b)); if (i) best = Math.min(best, near(b, stroke[i - 1], stroke[i])); }
+const sideOf = (a, b, p) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+function away(stroke, a, b) {
+let best = near(stroke[0], a, b);
+for (let i = 1; i < stroke.length; i++) {
+const p = stroke[i - 1], q = stroke[i];
+// A fast sweep can cross a two-point highlight without approaching either end.
+if (a !== b && sideOf(a, b, p) * sideOf(a, b, q) < 0 && sideOf(p, q, a) * sideOf(p, q, b) < 0) return 0;
+best = Math.min(best, near(b, p, q));
+if (a !== b) best = Math.min(best, near(q, a, b), near(a, p, q));
+}
 return best;
-};
+}
 function seedInk() {
 const ring = Array.from({ length: 67 }, (_, i) => { const t = i / 60, a = -2.2 + t * Math.PI * 2, g = 1 + .07 * t + .02 * Math.sin(a * 2); return [83.5 + 38.5 * g * Math.cos(a), 118.8 + 12.4 * g * Math.sin(a) - 2.2 * (t - .5)]; });
 const letters = '0 -1 0 -.45 .2 -.03 .5 -.14 .66 -.55 .7 -1 .68 -.4 .82 -.02 .98 -.12|1.18 -.98 1.2 -.5 1.18 0 1.22 -.45 1.42 -.88 1.66 -.9 1.75 -.5 1.76 -.1 1.92 -.04|2.18 -.92 2.15 -.4 2.2 -.04 2.34 -.06|2.2 -1.42 2.24 -1.36|2.76 -1.72 2.7 -.9 2.7 -.25 2.84 -.02 3.04 -.14|2.44 -1 2.76 -1.04 3.1 -1.08|3.42 -1.38 3.56 -1.72 3.9 -1.74 4.02 -1.4 3.82 -1.05 3.66 -.82 3.66 -.5|3.65 -.06 3.69 -.02'.split('|').map(s => {
@@ -1552,9 +1593,11 @@ const tool = (name, label, { act = '', kinds = '', more = '', tip = label, aria 
 `<button class="tool ${more}" ${act ? `data-do="${act}"` : `data-soon="${label}"`}${kinds && ` data-for="${kinds}"`} title="${tip}" aria-label="${label}"${aria && ' ' + aria}>${glyph(name)}</button>`;
 function windowBar({ name, about, past = false, split = false, live = false, still = false }) {
 const pages = 'pdf photo svg', act = key => live ? { act: key } : {};
+const file = `<b>${name}</b><small>${about}</small>`;
+const title = live ? `<button class="title" id="title" aria-haspopup="true" aria-expanded="false" aria-controls="folder-menu">${file}${glyph('down')}</button>` : `<p class="title">${file}</p>`;
 const bar = `<div class="side-a"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>${split ? tool('split', 'Split View Options', { act: 'split', more: 'lit halves', aria: 'aria-haspopup="true" aria-expanded="false" aria-controls="split-menu"' }) : ''}${tool('side', 'Folder Sidebar', { ...act('side'), more: 'plain' })}<span class="turns" data-for="pdf md">${tool('left', 'Back', { more: past ? '' : 'rest' })}${tool('right', 'Forward', { more: 'rest' })}</span></div>
 <div class="side-m"><span class="seg hands t-e" data-for="md" role="group" aria-label="Pointer"><button data-tool="cursor" title="Cursor (V)" aria-label="Cursor">${glyph('cursor')}</button><button data-tool="hand" title="Hand: drag to move the page" aria-label="Hand">${glyph('hand')}</button></span><span class="stepper t-e" data-for="md" role="group" aria-label="Text size"><button data-do="smaller" title="Smaller text" aria-label="Smaller text">−</button><output><b>16</b> pt</output><button data-do="larger" title="Larger text" aria-label="Larger text">+</button></span>${tool('out', 'Zoom Out', { ...act('out'), kinds: pages, more: 't-c' })}${tool('in', 'Zoom In', { ...act('in'), kinds: pages, more: 't-c' })}${tool('bookmark', 'Bookmark', { kinds: 'pdf', more: 't-c' })}${tool('noteadd', 'Add Note', { kinds: 'pdf', more: 't-b' })}${tool('undo', 'Undo', { ...act('undo'), kinds: 'pdf', more: live ? 't-a' : 't-a rest', tip: 'Undo (⌘Z)' })}${tool('redo', 'Redo', { ...act('redo'), kinds: 'pdf', more: live ? 't-a' : 't-a rest', tip: 'Redo (⇧⌘Z)' })}</div>
-<div class="mid"><p class="title"><b>${name}</b><small>${about}</small></p>${live
+<div class="mid">${title}${live
 ? `<div class="find" id="find-box" role="search">${glyph('find')}<input id="find" type="text" placeholder="Search" aria-label="Search this file" autocomplete="off" spellcheck="false" enterkeyhint="search"><span class="hint" aria-hidden="true">⌘F</span><output id="found" class="num" aria-live="polite"></output><button data-do="next" title="Next match (Return)" aria-label="Next match" hidden>${glyph('down')}</button><button data-do="clear" title="Clear" aria-label="Clear search" hidden>${glyph('close')}</button></div>`
 : `<button class="find" data-soon="Search" title="Search">${glyph('find')}<span>Search</span><span class="hint" aria-hidden="true">⌘F</span></button>`}</div>
 <div class="side-b">${tool('find', 'Search', { ...act('find'), more: 'n-only' })}${tool('ask', 'Assistant', { more: 't-d' })}${tool('edit', 'Markdown editing', { kinds: 'md', more: 't-d', tip: 'Edit' })}${tool('wide', 'Fit Width', { ...act('width'), kinds: pages, more: live ? 't-e' : 't-e lit' })}${tool('whole', 'Fit Page', { ...act('whole'), kinds: pages, more: 't-e' })}<span class="swatches" data-for="svg" role="group" aria-label="Backdrop">${[['warm', 'Warm'], ['white', 'White'], ['dark', 'Dark'], ['check', 'Checkerboard']].map(([id, label]) => `<button data-back="${id}" title="${label}" aria-label="${label} backdrop"><i class="dot ${id}"></i></button>`).join('')}</span>${split ? '' : tool('rleft', 'Rotate Left', { kinds: 'pdf svg', more: 't-a' })}${tool('rright', 'Rotate Right', { kinds: pages, more: 't-d' })}${tool('markup', 'Markup', { ...act('markup'), kinds: pages, more: 't-e' })}${tool('info', 'Inspector', { kinds: 'pdf', more: 't-d' })}${tool('share', 'Share', { more: 't-d' })}${tool('more', 'More', { act: 'more', aria: live ? 'aria-haspopup="true" aria-expanded="false" aria-controls="more-menu"' : '' })}</div>`;
@@ -1578,7 +1621,7 @@ const SOON = {
 Back: 'Page history navigation works in Cove for Mac.', Forward: 'Page history navigation works in Cove for Mac.',
 Bookmark: 'Bookmarks and page jump lists work in Cove for Mac.', 'Add Bookmark': 'Bookmarks and page jump lists work in Cove for Mac.',
 'Add Note': 'Sticky notes with sidebar folders work in Cove for Mac.', Note: 'Sticky notes with sidebar folders work in Cove for Mac.',
-Assistant: 'The optional document Assistant lives in Cove for Mac—off by default until you set it up.',
+Assistant: 'The optional document Assistant lives in Cove for Mac. It stays off until you set it up.',
 'Rotate Left': 'Page and photo rotation works in Cove for Mac.', 'Rotate Right': 'Page and photo rotation works in Cove for Mac.',
 Inspector: 'File Inspector (metadata, dimensions, and GPS location removal) works in Cove for Mac.',
 Share: 'Native macOS Share works in Cove for Mac.',
@@ -1590,50 +1633,52 @@ Top: 'Folder Bar placement (Bottom, Top, Left, or Right) works in Cove for Mac.'
 Left: 'Folder Bar placement (Bottom, Top, Left, or Right) works in Cove for Mac.',
 Right: 'Folder Bar placement (Bottom, Top, Left, or Right) works in Cove for Mac.',
 };
-const soon = (label, here) => ['Text', 'Shape', 'Sign', 'Redact'].includes(label) ? `${label} markup is included in Cove for Mac—try Pen, Highlight, or both Erasers right here.`
+const soon = (label, here) => ['Text', 'Shape', 'Sign', 'Redact'].includes(label) ? `${label} markup is included in Cove for Mac. Try Pen, Highlight, or Eraser right here.`
 : label in SOON ? SOON[label] + (here && (label === 'Back' || label === 'Forward') ? ' Step across this folder with the Folder Bar below.' : '')
 : `${label} ${/[^s]s$/.test(label) && label !== 'Always' ? 'are' : 'is'} ready in Cove for Mac.` + (here ? ' Try Pen, Highlight, Eraser, Search, or Folder stepping right here.' : '');
-const quietly = (win, box) => win.addEventListener('click', e => { const b = e.target.closest('[data-soon]'); if (b) say(box, soon(b.dataset.soon)); });
+const explainTool = (win, box) => win.addEventListener('click', e => { const b = e.target.closest('[data-soon]'); if (b) say(box, soon(b.dataset.soon)); });
 const FILES = [
 { name: '1 Survey.pdf', kind: 'PDF', about: 'Page 1 of 96', wide: 612, tall: 792, ink: 1.9, glow: 13, says: 'Circle a detail with Pen (P), swipe Highlight (H), trim an edge with Eraser (E), or step ahead to find the missing unit.', label: 'Page 1 of the survey: a tide chart. Its label, Water level, is circled in coral ink with the word unit and a question mark beside it.' },
-{ name: '2 Shore.HEIC', kind: 'HEIC', about: '1600 × 1200 · HEIC', wide: 1152, tall: 533, ink: 3.6, glow: 24, says: 'Same window, no trip back to Finder. No unit on this sunset photo—step forward once more.', label: 'A photo of a shore at sunset.' },
+{ name: '2 Shore.HEIC', kind: 'HEIC', about: '1600 × 1200 · HEIC', wide: 1152, tall: 533, ink: 3.6, glow: 24, says: 'Same window, no trip back to Finder. No unit on this sunset photo, so step forward once more.', label: 'A photo of a shore at sunset.' },
 { name: '3 Notes.md', kind: 'MD', about: '119 words', says: 'There it is: Level (m). Step back to 1 Survey.pdf to jot it in and check the file off.', label: 'Field notes with a tide table and a checklist.' },
 { name: '4 Mark.svg', kind: 'SVG', about: '1400 × 760 · SVG', wide: 1400, tall: 760, ink: 4.4, glow: 30, says: 'Test a white logo on four backdrops. Drawing here exports a marked-up PNG and leaves your SVG intact.', label: 'A white logo for Marram Bay.' },
 ];
 const KIND = ['pdf', 'photo', 'md', 'svg'];
 const plain = words => finger.matches ? words.replace(/ \((?:[A-Z]|[⇧⌘]+Z)\)/g, '') : words;
-const START = finger.matches ? 'Someone circled “Water level” and wrote “unit?” on this chart. The answer is in this folder—tap the arrows to find it, or tap Pen to draw.' : $('#reply').textContent;
+const START = finger.matches ? 'Someone circled “Water level” and wrote “unit?” on this chart. The answer is in this folder. Tap the arrows to find it, or tap Pen to draw.' : $('#reply').textContent;
 const TOLD = {
 pen: 'Drag across the page to draw. Switch to Circle Eraser (E) to trim one edge without losing the whole line.',
-hand: 'Drag the page to pan smoothly—handy when you’re zoomed into a dense chart.',
-highlight: 'Drag across text or a label to lay down a clean translucent highlight.',
-highlighted: 'Clean highlight laid down. Undo (⌘Z) lifts it right back off.',
-drawn: 'Nice mark. Try Circle Eraser (E) to shave off just one corner, or Stroke Eraser (X) to lift it whole.',
-answered: 'Mystery solved—nicely done. Tick 1 Survey.pdf off on the Folder Bar to finish this file.',
-back: 'You found it—metres. Write “m” beside Water level, then tick the file off on the Folder Bar.',
-ticked: 'Checked off. Turn on Skip Checked Files in the Folder menu to jump straight past finished work.',
-solvedAndTicked: 'Nicely done—you found the unit and checked off 1 Survey.pdf without leaving the window. Ready to try Cove on a folder of your own?',
-circle: 'Rub across any ink line to shave off just the part you touch. Click Eraser again to switch to whole-stroke erasing.',
-trimmed: 'Only the edge you rubbed is gone—the rest of your mark stayed right where you put it.',
-stroke: 'Touch any stroke once to lift it cleanly in one motion.',
-lifted: 'Whole stroke lifted cleanly. Undo (⌘Z) puts it right back.',
-laser: 'Drag anywhere on the page to point during a class or screen share. The trail fades and leaves your file untouched.',
-swept: 'Trail faded cleanly—nothing was added to the file.',
-cursor: 'Cursor selects text and keeps the page safe. Pick Pen (P) or Highlight (H) whenever you’re ready to mark up.',
+hand: 'Drag the page to pan around when zoomed in.',
+highlight: 'Drag across text or a label to highlight it.',
+highlighted: 'Highlight added. Eraser (E) trims it, or Undo (⌘Z) lifts it right back off.',
+drawn: 'Nice mark. Try Circle Eraser (E) to shave off one corner, or Stroke Eraser (X) to lift the whole line.',
+answered: 'Found it. Tick 1 Survey.pdf off on the Folder Bar to mark this file done.',
+back: 'You found it: metres. Write “m” beside Water level, then tick the file off on the Folder Bar.',
+ticked: 'Checked off. Turn on Skip Checked Files in the Folder menu to jump past finished work.',
+solvedAndTicked: 'Done. You found the unit and checked off 1 Survey.pdf without leaving the window. Ready to try Cove on a folder of your own?',
+circle: 'Drag across any pen mark or highlight to erase just the part you touch. Click Eraser again for Stroke Eraser.',
+trimmed: 'Only the part you rubbed is gone. The rest of your mark stayed put.',
+stroke: 'Touch any mark once to lift the whole stroke.',
+lifted: 'Whole stroke lifted. Undo (⌘Z) brings it right back.',
+laser: 'Drag on the page to point during a class or screen share. The trail fades and never edits your file.',
+swept: 'Trail faded. Nothing was added to the file.',
+cursor: 'Cursor selects text without marking the page. Pick Pen (P) or Highlight (H) when you want to draw.',
 tapPen: 'Tap Pen or Highlight first, then drag with your finger.',
-shut: 'Markup tucked away. Your marks stay right on the page.',
-hearth: 'Warm Hearth paper eases bright glare while maps and charts hold their true colors.',
-night: 'Deep blue Night paper for late study sessions—maps and photos keep their real colors.',
+shut: 'Markup closed. Your marks stay on the page.',
+hearth: 'Hearth paper softens bright white pages while maps and charts keep their real colors.',
+night: 'Night paper gives you deep blue pages for late reading while maps and photos keep their real colors.',
 original: 'Back to original white paper.',
-warm: 'Warm paper backdrop.', white: 'White backdrop.',
-dark: 'Dark backdrop—white vector marks stand right out.',
-check: 'Checkerboard backdrop—shows transparent areas clearly.',
-all: 'All 4 files checked off—nice work. Uncheck one or turn off Skip Checked Files to revisit them.',
+warm: 'Warm paper backdrop.',
+white: 'White backdrop.',
+dark: 'Dark backdrop. White vector logos stand right out.',
+check: 'Checkerboard backdrop shows transparent areas clearly.',
+all: 'All 4 files checked off. Uncheck one or turn off Skip Checked Files to revisit them.',
+protectedGlow: 'Highlights are protected. Click Eraser again to turn on erasing highlights.',
 };
 const win = $('#window'), doc = $('#doc'), scroll = $('#scroll'), rub = $('.rub', doc), beam = new Beam($('.beam', doc));
 const roomy = () => win.clientWidth >= 735;
 const fresh = () => ({ file: 0, checked: new Set(), ticks: true, skip: false, paper: { 0: 'original', 2: 'original' }, back: 'dark', size: 16, fit: { 0: 'width', 1: 'width', 3: 'page' }, zoom: { 0: 0, 1: 0, 3: 0 }, strokes: [seedInk(), [], [], []], past: [], future: [], touched: false, found: false, query: '' });
-const cove = { ...fresh(), tool: finger.matches ? 'cursor' : 'pen', was: 'cursor', eraser: 'circle', glows: false, boxes: false, strip: true, side: roomy(), look: 'previews' };
+const cove = { ...fresh(), tool: finger.matches ? 'cursor' : 'pen', was: 'cursor', eraser: 'circle', glows: true, boxes: false, strip: true, side: roomy(), look: 'previews' };
 // Fill the window: its bar, markup strip, menus and files.
 $('#bar').innerHTML = windowBar({ name: FILES[0].name, about: FILES[0].about, live: true });
 {
@@ -1661,7 +1706,7 @@ $('#logo-page').insertAdjacentHTML('beforeend', INK.replaceAll('612 792', '1400 
 $('#notes').innerHTML = `<div><p class="h">Field notes</p><table><tr><th>Tide</th><th>Time</th><th>Level (m)</th></tr>${[['High', '04:20', '3.3'], ['Low', '10:40', '0.8'], ['High', '16:50', '2.8'], ['Low', '22:40', '0.7']].map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table><p>Station 4, Marram Bay, on 14 June. Dry until noon, then a light wind from the south west.</p><p class="h2">Before we leave</p><ul>${[[1, 'Set the gauge to local time'], [1, 'Photograph the marker posts'], [0, 'Add the missing unit to the tide chart'], [0, 'Copy the wind readings']].map(([done, words]) => `<li${done ? ' class="done"' : ''}><i>${done ? icon('tick') : ''}</i>${words}</li>`).join('')}</ul><blockquote>The bar showed for less than an hour at low water. Bring the staff down early next time.</blockquote></div>`;
 for (const box of $$('.rows-here', win)) box.innerHTML = FILES.map((f, i) => `<div class="row"><button class="name" data-go="${i}"><span>${f.name}</span>${box.closest('.panel') ? `<em>${f.kind}</em>` : ''}</button><button class="check" data-tick="${i}"><i class="disc">${icon('tick')}</i></button></div>`).join('');
 const MARK = '<svg viewBox="330 60 740 660" aria-hidden="true"><use href="#logo"/></svg>';
-$('#tiles').innerHTML = [`<span class="mini" style="--k:.098"><span class="sheet">${PAGES[1]()}</span></span>`, '<span class="shore-tile"></span>', '<span class="note-tile"><b>Field notes</b><br>| Tide | Time | Level (m) |<br>| --- | --- | --- |<br>| High | 04:20 | 3.3 |<br>| Low | 10:40 | 0.8 |<br>| High | 16:50 | 2.8 |<br>| Low | 22:40 | 0.7 |<br>Station 4, Marram Bay…</span>', `<span class="mark-tile">${MARK}</span>`].map((face, i) => `<button class="tile" data-go="${i}"><span class="face" aria-hidden="true">${face}</span><b>${FILES[i].name.split('.')[0]}</b><small>${FILES[i].kind}</small></button>`).join('');
+$('#tiles').innerHTML = [`<span class="mini" style="--k:.098"><span class="sheet">${PAGES[1]()}</span></span>`, '<span class="shore-tile"></span>', '<span class="note-tile"><b>Field notes</b><br>| Tide | Time | Level (m) |<br>| --- | --- | --- |<br>| High | 04:20 | 3.3 |<br>| Low | 10:40 | 0.8 |<br>| High | 16:50 | 2.8 |<br>| Low | 22:40 | 0.7 |<br>Station 4, Marram Bay…</span>', `<span class="mark-tile">${MARK}</span>`].map((face, i) => `<div><button class="tile" data-go="${i}"><span class="face" aria-hidden="true">${face}</span><b>${FILES[i].name.split('.')[0]}</b><small>${FILES[i].kind}</small></button><button class="check" data-tick="${i}"><i class="disc">${icon('tick')}</i></button></div>`).join('');
 const photo = $('#photo');
 function loadPhoto(again) {
 if (photo.dataset.state && !again) return;
@@ -1673,7 +1718,7 @@ photo.dataset.state = 'lost'; photo.innerHTML = ink + '<div class="lost"><b>2 Sh
 }).then(paint);
 }
 photo.innerHTML = INK.replaceAll('612 792', '1152 533');
-for (const el of $$('.ahead,[data-go="1"],#place', win)) el.addEventListener('pointerenter', () => loadPhoto(), { once: true });
+for (const el of $$('.ahead,[data-go="1"],#title,#place', win)) el.addEventListener('pointerenter', () => loadPhoto(), { once: true });
 // Highlights are ordinary strokes that are also listed here, so both erasers and Undo treat every mark alike.
 const glows = new WeakSet(), drawn = new WeakMap();
 const pathOf = stroke => { let d = drawn.get(stroke); if (!d) drawn.set(stroke, d = curve(stroke)); return d; };
@@ -1733,7 +1778,7 @@ $('#tiles').hidden = cove.look !== 'previews'; $('#folder-menu .rows-here').hidd
 for (const el of $$('[data-step]', win)) off(el, neighbor(+el.dataset.step) < 0);
 for (const el of $$('[data-do="undo"]', win)) off(el, !cove.past.length);
 for (const el of $$('[data-do="redo"]', win)) off(el, !cove.future.length);
-press('[data-do="ticks"]', cove.ticks); press('[data-do="skip"]', cove.skip); off($('[data-do="skip"]', win), !cove.ticks);
+press('[data-do="ticks"]', cove.ticks); press('[data-do="skip"]', cove.skip); for (const b of $$('[data-do="skip"]', win)) off(b, !cove.ticks);
 $('#reset').hidden = !cove.touched;
 if (!rubbing) rub.style.opacity = 0;
 if (tool !== 'laser') beam.leave();
@@ -1818,7 +1863,7 @@ if (tool === 'circle' || tool === 'stroke') cove.eraser = tool;
 if (!inkable() && !['laser', 'cursor', 'hand'].includes(tool)) return;
 if (tool === 'laser' && cove.tool !== 'laser') cove.was = cove.tool;
 hover = null; cove.tool = tool; if (tool !== 'laser' && inkable()) cove.strip = true;
-reply(TOLD[tool]); render();
+reply(TOLD[tool]); render(); follow();
 }
 const pickOr = tool => pick(tool === 'laser' && cove.tool === 'laser' ? cove.was : tool);
 function setPaper(name) { cove.paper[cove.file] = name; touched(); reply(TOLD[name]); render(); }
@@ -1829,7 +1874,7 @@ undo: () => undo(true), redo: () => undo(false), width: () => setFit('width'), w
 markup: () => { lift(); cove.strip = !cove.strip; if (!cove.strip) { if (cove.tool !== 'laser') cove.tool = 'cursor'; reply(TOLD.shut); } render(); },
 side: () => { cove.side = !cove.side; render(); }, larger: () => resize(1), smaller: () => resize(-1),
 ticks: () => { cove.ticks = !cove.ticks; render(); }, skip: () => { cove.skip = !cove.skip; render(); },
-glows: () => { cove.glows = !cove.glows; render(); }, boxes: () => { cove.boxes = !cove.boxes; render(); },
+glows: () => { cove.glows = !cove.glows; reply(cove.glows ? TOLD[cove.eraser] : TOLD.protectedGlow); render(); }, boxes: () => { cove.boxes = !cove.boxes; render(); },
 next: () => mark(1), clear: () => { search(''); $('#find').focus({ preventScroll: true }); },
 find: () => { win.classList.add('finding'); $('#find').focus({ preventScroll: true }); },
 split: () => { location.hash === '#split-view' ? arrive('split-view') : location.hash = '#split-view'; },
@@ -1857,24 +1902,75 @@ if (x < 20 || x + b.width > w - 20) scroll.scrollLeft += x + b.width / 2 - w / 2
 new ResizeObserver(() => cove.file === 2 && mark()).observe($('#notes'));
 $('#find').addEventListener('input', e => search(e.target.value));
 $('#find').addEventListener('blur', () => { if (!cove.query) win.classList.remove('finding'); });
-// Menus. Each opens from one button, and only one is open at a time, apart from Paper beside More.
-const OPENER = { 'more-menu': '[data-do="more"]', 'paper-menu': '[data-do="paper"]', 'erasers-menu': '#eraser', 'strip-menu': '[data-do="strip"]', 'folder-menu': '#place', 'folder-options': '#place' };
-const opened = () => Object.keys(OPENER).filter(id => !$('#' + id).hidden), openerOf = id => $(OPENER[id], win);
-function moor(id) { // keep a menu by its button and inside the window
-const menu = $('#' + id), w = win.getBoundingClientRect(), b = openerOf(id).getBoundingClientRect(), more = $('#more-menu').getBoundingClientRect();
-if (id === 'folder-menu') return;
-menu.style.maxHeight = ''; const wide = menu.offsetWidth, tall = menu.offsetHeight;
-const [x, y] = { 'more-menu': [w.width - wide - 9, 60], 'strip-menu': [w.width - wide - 9, b.bottom - w.top + 2], 'erasers-menu': [b.left - w.left, b.bottom - w.top + 1], 'paper-menu': [more.left - w.left - wide - 4, b.top - w.top - 6], 'folder-options': [b.left - w.left + b.width / 2 - wide / 2, b.top - w.top - tall - 10] }[id];
-const top = Math.max(8, id === 'paper-menu' ? Math.min(y, w.height - tall - 8) : y);
+// Let the trigger's click handle toggling. A pointer press can blur a menu item
+// before that click, even without focusing the trigger (notably in Safari).
+function dismissOnExit(isOpen, inside, close, event = 'pointerdown') {
+const outside = target => { if (isOpen() && !inside(target)) close(); };
+document.addEventListener(event, e => outside(e.target));
+document.addEventListener('keydown', e => {
+if (e.key === 'Tab' && isOpen()) requestAnimationFrame(() => outside(document.activeElement));
+if (e.key !== 'Escape' || !isOpen()) return;
+e.preventDefault(); e.stopPropagation(); close()?.focus({ preventScroll: true });
+}, true);
+}
+// Paper is a submenu of More. The file picker remembers which button opened it.
+const OPENER = {
+'more-menu': $('[data-do="more"]', win), 'paper-menu': $('[data-do="paper"]', win),
+'erasers-menu': $('#eraser'), 'strip-menu': $('[data-do="strip"]', win),
+'folder-menu': $('#place'), 'folder-options': $('#place')
+};
+OPENER['paper-menu'].setAttribute('aria-haspopup', 'menu');
+OPENER['paper-menu'].setAttribute('aria-controls', 'paper-menu');
+OPENER['paper-menu'].setAttribute('aria-expanded', 'false');
+const opened = () => Object.keys(OPENER).filter(id => !$('#' + id).hidden);
+function moor(id) {
+const menu = $('#' + id), w = win.getBoundingClientRect(), b = OPENER[id].getBoundingClientRect();
+const center = b.left - w.left + (b.width - menu.offsetWidth) / 2;
+if (id === 'folder-menu') {
+const fromTitle = OPENER[id].id === 'title';
+menu.style.left = clamp(center, 8, w.width - menu.offsetWidth - 8) + 'px';
+menu.style.top = fromTitle ? b.bottom - w.top + 5 + 'px' : 'auto';
+menu.style.bottom = fromTitle ? 'auto' : w.bottom - b.top + 11 + 'px';
+return;
+}
+menu.style.maxHeight = '';
+const wide = menu.offsetWidth, tall = menu.offsetHeight, more = $('#more-menu').getBoundingClientRect();
+let [x, y] = { 'more-menu': [w.width - wide - 9, 60], 'strip-menu': [w.width - wide - 9, b.bottom - w.top + 2], 'erasers-menu': [b.left - w.left, b.bottom - w.top + 1], 'paper-menu': [more.left - w.left - wide - 4, b.top - w.top - 6], 'folder-options': [center, b.top - w.top - tall - 10] }[id];
+if (id === 'paper-menu') {
+if (x < 8) { // On phones keep the Paper row accessible for a second tap.
+x = b.right - w.left - wide;
+y = b.bottom + 4 + tall <= w.bottom - 8 ? b.bottom - w.top + 4 : b.top - w.top - tall - 4;
+} else y = Math.min(y, w.height - tall - 8);
+}
+const top = Math.max(8, y);
 menu.style.left = clamp(x, 8, Math.max(8, w.width - wide - 8)) + 'px'; menu.style.top = top + 'px';
 menu.style.maxHeight = (id === 'folder-options' ? b.top - w.top - 18 : w.height - top - 8) + 'px';
 }
-function open(id, on) { $('#' + id).hidden = !on; openerOf(id).setAttribute('aria-expanded', !!on && id !== 'folder-options'); if (on) moor(id); }
-function shut(but) { let by = null; for (const id of opened()) if (id !== but && !(but === 'paper-menu' && id === 'more-menu')) { open(id, false); by ||= openerOf(id); } return by; }
-const flip = (id, e) => { const on = $('#' + id).hidden; shut(id); open(id, on); if (on && e && !e.detail) choices(id)[0].focus({ preventScroll: true }); };
-const choices = id => $$('button', $('#' + id)).filter(b => b.offsetWidth);
-document.addEventListener('pointerdown', e => { if (!e.target.closest('#window :is(.menu,.panel,#place,#eraser,[data-do="more"],[data-do="strip"])')) shut(); });
-win.addEventListener('focusout', e => { if (e.relatedTarget && !e.relatedTarget.closest('#window :is(.menu,.panel,#place,#eraser,[data-do="more"],[data-do="strip"])')) shut(); });
+function open(id, on) {
+$('#' + id).hidden = !on;
+if (id === 'folder-options') $('#show-skip').setAttribute('aria-expanded', on);
+else OPENER[id].setAttribute('aria-expanded', on);
+if (on) moor(id);
+}
+function shut(but) {
+let by = null;
+for (const id of opened()) if (id !== but && !(but === 'paper-menu' && id === 'more-menu')) { open(id, false); by ||= OPENER[id]; }
+return by;
+}
+const choices = id => $$('button,summary', $('#' + id)).filter(b => b.offsetWidth);
+function flip(id, e) {
+const button = e.target.closest('button');
+if (button.id === 'place' && !$('#folder-options').hidden) return shut();
+if (id === 'folder-menu' && OPENER[id] !== button) { shut(); OPENER[id] = button; }
+const on = $('#' + id).hidden;
+shut(id); open(id, on);
+if (on && !e.detail) {
+const items = choices(id);
+(items.find(b => b.hasAttribute('aria-current')) || items[0]).focus({ preventScroll: true });
+}
+}
+new ResizeObserver(() => opened().forEach(moor)).observe(win);
+dismissOnExit(() => opened().length, target => target.closest('#show-skip,#window :is(.menu,.panel,#title,#place,#eraser,[data-do="more"],[data-do="strip"],[data-do="paper"])'), shut);
 win.addEventListener('click', e => {
 const b = e.target.closest('button'); if (!b) return;
 const d = b.dataset, menu = b.closest('.menu,.panel'), done = () => { if (menu) { const by = shut(); by?.focus({ preventScroll: true }); } };
@@ -1882,7 +1978,7 @@ if (b.getAttribute('aria-disabled') === 'true') return;
 if (d.do === 'more') flip('more-menu', e);
 else if (d.do === 'paper') flip('paper-menu', e);
 else if (d.do === 'strip') { if ($('#strip .x-hide').offsetWidth) reply(soon('More markup', true)); else flip('strip-menu', e); }
-else if (d.do) { DO[d.do](); if (menu && b.role !== 'switch' && !['skip', 'ticks'].includes(d.do)) done(); }
+else if (d.do) { DO[d.do](); if (menu && !['skip', 'ticks'].includes(d.do)) done(); }
 else if (d.soon) { done(); reply(soon(d.soon, true)); }
 else if (d.look) { cove.look = d.look; loadPhoto(); render(); }
 else if (d.go) { go(+d.go); done(); if (!roomy() && b.closest('.folder-side')) { cove.side = false; render(); } }
@@ -1891,18 +1987,18 @@ else if (b.id === 'check') tick(cove.file);
 else if (d.step) step(+d.step);
 else if (d.back) { setBack(d.back); done(); }
 else if (d.paperPick) { setPaper(d.paperPick); done(); }
-else if (b.id === 'place') { loadPhoto(); flip('folder-menu', e); if (!e.detail && !$('#folder-menu').hidden) choices('folder-menu').find(x => x.hasAttribute('aria-current')).focus({ preventScroll: true }); }
+else if (b.id === 'place' || b.id === 'title') { loadPhoto(); flip('folder-menu', e); }
 else if (b.id === 'eraser') { if (cove.tool === cove.eraser) flip('erasers-menu', e); else { shut(); pick(cove.eraser); } }
 else if (b.id === 'photo-again') loadPhoto(Date.now());
 else if (d.tool) { pickOr(d.tool); done(); }
 });
 const options = () => { shut(); open('folder-options', true); };
-$('#show-skip').onclick = () => { options(); $('[data-do="skip"]', win).focus({ preventScroll: true }); };
+$('#show-skip').onclick = () => { if (!$('#folder-options').hidden) return shut(); options(); $('#folder-options [data-do="skip"]').focus({ preventScroll: true }); };
 $('.folder-bar').addEventListener('contextmenu', e => { e.preventDefault(); options(); });
 $('#reset').onclick = () => { lift(); places.fill(-1); Object.assign(cove, fresh()); shown = -1; search(''); reply(START); render(); home(); doc.focus({ preventScroll: true }); };
-let awake = false, before = false, menuWasOpen = false, inside = false, lent = false, mouse = null;
+let awake = false, before = false, inside = false, lent = false, mouse = null;
 const wake = on => { awake = on; win.classList.toggle('awake', on); };
-document.addEventListener('pointerdown', e => { before = awake; menuWasOpen = !!opened().length; inside = win.contains(e.target); lent = false; win.classList.remove('lent'); wake(inside); }, true);
+document.addEventListener('pointerdown', e => { before = awake; inside = win.contains(e.target); lent = false; win.classList.remove('lent'); wake(inside); }, true);
 win.addEventListener('focusin', () => { if (!lent) wake(true); });
 win.addEventListener('focusout', e => { if (e.relatedTarget ? !win.contains(e.relatedTarget) : !inside && document.hasFocus()) wake(false); });
 const lend = link => { lent = link ? 'link' : true; win.classList.toggle('lent', !link); doc.focus({ preventScroll: true }); };
@@ -1928,31 +2024,54 @@ const later = () => { frame ||= requestAnimationFrame(() => { frame = 0; paint()
 const onPage = (e, r = room().firstElementChild.getBoundingClientRect()) => [(e.clientX - r.left) / k, (e.clientY - r.top) / k];
 const inPane = e => { const r = doc.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
 const opening = r => { const s = scroll.getBoundingClientRect(), f = FILES[cove.file]; return [Math.max(0, (s.left - r.left) / k), Math.max(0, (s.top - r.top) / k), Math.min(f.wide, (s.left + scroll.clientWidth - r.left) / k), Math.min(f.tall, (s.top + scroll.clientHeight - r.top) / k)]; };
-const onBar = e => { const [x, y] = inPane(e); return x >= scroll.clientWidth || y >= scroll.clientHeight; };
-function rubAt(e) { const [x, y] = inPane(e); rub.classList.toggle('small', doc.dataset.tool === 'stroke'); rub.style.transform = `translate(${x}px,${y}px)`; rub.style.opacity = onBar(e) ? 0 : 1; }
+const onBar = e => { const [x, y] = inPane(e); return x < 0 || y < 0 || x >= scroll.clientWidth || y >= scroll.clientHeight; };
+const protectedGlow = s => glows.has(s) && !cove.glows;
+const reach = s => {
+const f = FILES[cove.file];
+return (doc.dataset.tool === 'circle' ? 12 : 6) / k + (glows.has(s) ? f.glow : f.ink) / 2;
+};
+function rubAt(e) {
+if (onBar(e)) return gone();
+const [x, y] = inPane(e), stroke = doc.dataset.tool === 'stroke';
+rub.classList.toggle('small', stroke); rub.style.transform = `translate(${x}px,${y}px)`; rub.style.opacity = 1;
+if (hand || !stroke) return;
+const p = onPage(e);
+let best = null, least = Infinity;
+for (const s of cove.strokes[cove.file]) {
+if (protectedGlow(s)) continue;
+const d = away(s, p, p);
+if (d <= reach(s) && d <= least) { least = d; best = s; }
+}
+if (best !== hover) { hover = best; later(); }
+}
+function trim(s, a, b) {
+const left = cut(s, a, b, reach(s));
+if (glows.has(s)) for (const piece of left) glows.add(piece);
+return left;
+}
 function erase(a, b, box) {
 const part = within(a, b, box); if (!part) return; [a, b] = part;
-const f = FILES[cove.file], now = cove.strokes[cove.file], circle = doc.dataset.tool === 'circle', reach = s => (circle ? 12 : 4) / k + (glows.has(s) ? f.glow : f.ink) / 2;
+const now = cove.strokes[cove.file], circle = doc.dataset.tool === 'circle';
 const next = now.flatMap(s => {
-if (glows.has(s) && !cove.glows) { if (away(s, a, b) <= reach(s)) hand.kept = true; return [s]; }
-if (!circle) return away(s, a, b) > reach(s) ? [s] : [];
-const left = cut(s, a, b, reach(s)); if (glows.has(s)) for (const piece of left) glows.add(piece); return left;
+if (protectedGlow(s)) { if (away(s, a, b) <= reach(s)) hand.kept = true; return [s]; }
+if (circle) return trim(s, a, b);
+return away(s, a, b) > reach(s) ? [s] : [];
 });
 if (next.length !== now.length || next.some((s, i) => s !== now[i])) cove.strokes[cove.file] = next;
 }
-function lift(e) { // an eraser that only met protected highlights opens the menu holding their switch
+function lift(e) {
 if (!hand || e && e.pointerId !== hand.id) return;
 const { tool, file, before, trace, kept } = hand; hand = null; hover = null; delete doc.dataset.held;
 if (tool === 'hand') return follow();
 if (tool === 'pen' || tool === 'highlight') { const glowing = tool === 'highlight', lines = live ? glowing ? trace.runs.map(level) : trace.runs : []; live = null; if (lines.length) { if (glowing) for (const line of lines) glows.add(line); cove.strokes[file] = [...before, ...lines]; commit(before, file); reply(glowing ? TOLD.highlighted : cove.found && !file ? TOLD.answered : TOLD.drawn); } }
 else if (tool === 'laser') { clearTimeout(beam.told); beam.told = setTimeout(() => { if (cove.tool === 'laser') reply(TOLD.swept); }, 1500); if (e?.pointerType === 'touch') beam.leave(); }
-else { cove.strokes[file] = cove.strokes[file] === before ? before : cove.strokes[file].map(s => { if (before.includes(s)) return s; const slim = thin(s); if (glows.has(s)) glows.add(slim); return slim; }); if (commit(before, file)) reply(tool === 'circle' ? TOLD.trimmed : TOLD.lifted); else if (kept) { shut(); open('erasers-menu', true); } if (e?.pointerType === 'touch') rub.style.opacity = 0; }
+else { cove.strokes[file] = cove.strokes[file] === before ? before : cove.strokes[file].map(s => { if (before.includes(s)) return s; const slim = thin(s); if (glows.has(s)) glows.add(slim); return slim; }); if (commit(before, file)) reply(tool === 'circle' ? TOLD.trimmed : TOLD.lifted); else if (kept) reply(TOLD.protectedGlow); if (e?.pointerType === 'touch') rub.style.opacity = 0; }
 render(); if (e?.pointerType !== 'touch') follow();
 }
 doc.addEventListener('pointerdown', e => {
 const tool = doc.dataset.tool;
 if (tool === 'cursor' || e.button || e.target.closest('.lost') || onBar(e)) return;
-if (menuWasOpen) return; // this press only puts a menu away
+if (opened().length) return; // The outside press dismisses the menu as it bubbles to document.
 if (hand) return lift(); // a second finger ends the stroke
 if (!e.isPrimary || tool === 'hand' && e.pointerType === 'touch') return; // a finger already moves the page
 try { doc.setPointerCapture(e.pointerId); } catch {}
@@ -1977,10 +2096,10 @@ later(); return;
 }
 rubAt(e);
 if (hand) { for (const one of all) { const p = onPage(one, r); erase(hand.last, p, box); hand.last = p; } later(); }
-else if (tool === 'stroke') { const p = onPage(e, r); let best = null, least = 4 / k + FILES[cove.file].ink / 2; for (const s of cove.strokes[cove.file]) { if (glows.has(s) && !cove.glows) continue; const d = away(s, p, p); if (d <= least) { least = d; best = s; } } if (best !== hover) { hover = best; later(); } }
 });
 doc.addEventListener('pointerup', lift); doc.addEventListener('pointercancel', lift); doc.addEventListener('lostpointercapture', lift);
 const gone = () => { rub.style.opacity = 0; beam.leave(); if (hover) { hover = null; later(); } };
+doc.addEventListener('pointerenter', e => { if (e.pointerType !== 'touch' && ['circle', 'stroke'].includes(doc.dataset.tool)) rubAt(e); });
 doc.addEventListener('pointerleave', () => { if (!hand) gone(); });
 doc.addEventListener('click', () => { if (finger.matches && inkable() && cove.tool === 'cursor') reply(TOLD.tapPen); });
 const over = (e, box) => e && box.contains(document.elementFromPoint(e.clientX, e.clientY));
@@ -2005,19 +2124,26 @@ if (tool === 'pen') {
 const n = before.length % 4, x = f.wide * (cove.file ? .656 : [.236, .485, .673, .855][n]), y = cove.file === 1 ? 187 : cove.file ? 300 : [142, 224, 158, 226][n], r = f.wide * (cove.file === 3 ? .15 : .034);
 cove.strokes[cove.file] = [...before, Array.from({ length: 60 }, (_, i) => { const a = -2 + i / 56 * Math.PI * 2, g = 1 + .0012 * i; return [x + r * g * Math.cos(a), y + r * .8 * g * Math.sin(a)]; })];
 commit(before); reply(TOLD.drawn);
-} else if (before.length && tool === 'circle') {
-const s = before.at(-1).length > 40 || cove.file ? before.at(-1) : before.reduce((a, b) => b.length > a.length ? b : a), p = s[Math.floor(s.length * .55)];
-cove.strokes[cove.file] = before.flatMap(one => one === s ? cut(one, p, p, 12 / k + f.ink / 2).map(thin) : [one]); commit(before); reply(TOLD.trimmed);
-} else if (before.length && tool === 'stroke') { cove.strokes[cove.file] = before.slice(0, -1); commit(before); reply(TOLD.lifted); }
+} else if (before.length && (tool === 'circle' || tool === 'stroke')) {
+const last = before.at(-1);
+if (protectedGlow(last)) return reply(TOLD.protectedGlow);
+if (tool === 'circle') {
+const s = glows.has(last) || last.length > 40 || cove.file ? last : before.reduce((a, b) => b.length > a.length ? b : a);
+if (protectedGlow(s)) return reply(TOLD.protectedGlow);
+const p = s.length === 2 ? s[0].map((v, i) => (v + s[1][i]) / 2) : s[Math.floor(s.length * .55)];
+cove.strokes[cove.file] = before.flatMap(one => one === s ? trim(one, p, p) : [one]);
+} else cove.strokes[cove.file] = before.slice(0, -1);
+commit(before); reply(tool === 'circle' ? TOLD.trimmed : TOLD.lifted);
+}
 render();
 }
 win.addEventListener('keydown', e => {
 const key = e.key.toLowerCase(), command = e.metaKey || e.ctrlKey, menu = e.target.closest('.menu,.panel');
-if (key === 'tab') { lent = false; win.classList.remove('lent'); if (e.target.closest('.menu')) { e.preventDefault(); shut()?.focus({ preventScroll: true }); } return; }
+if (key === 'tab') { lent = false; win.classList.remove('lent'); return; }
 if (menu && (key === 'arrowdown' || key === 'arrowup')) { const all = choices(menu.id); e.preventDefault(); all.at((all.indexOf(e.target) + (key === 'arrowdown' ? 1 : -1)) % all.length).focus(); return; }
 if (e.target.id === 'find') { if (key === 'enter') { e.preventDefault(); mark(e.shiftKey ? -1 : 1); } else if (key === 'escape') { search(''); win.classList.remove('finding'); doc.focus({ preventScroll: true }); } return; }
 if (command && !e.altKey && key === 'z') { if (undo(!e.shiftKey)) e.preventDefault(); return; }
-if (key === 'escape') { const by = shut(); if (by) by.focus({ preventScroll: true }); else if (cove.tool !== 'cursor') pick('cursor'); return; }
+if (key === 'escape') { if (cove.tool !== 'cursor') pick('cursor'); return; }
 if (command) return;
 if (key === 'arrowleft' || key === 'arrowright') { if (!e.shiftKey && !menu) { e.preventDefault(); step(key === 'arrowleft' ? -1 : 1); } return; }
 if (e.altKey) return;
@@ -2086,7 +2212,7 @@ for (const b of $$('[data-split]', menu)) if (b.role === 'menuitemradio') b.setA
 const suit = () => { if (chosen) return; arrange(wideEnough.matches); share(50); };
 wideEnough.addEventListener('change', suit); suit(); zoom();
 let held = false, hold = 0;
-const dropped = () => { if (!held) return; held = false; grip.classList.remove('held'); say(told, 'Pane width adjusted—each page scales cleanly to fit its pane.'); };
+const dropped = () => { if (!held) return; held = false; grip.classList.remove('held'); say(told, 'Pane width adjusted. Each page scales to fit its pane.'); };
 grip.addEventListener('pointerdown', e => { if (e.button) return; const g = grip.getBoundingClientRect(); held = true; hold = across() ? e.clientX - g.left : e.clientY - g.top; grip.setPointerCapture(e.pointerId); grip.classList.add('held'); });
 grip.addEventListener('pointermove', e => { if (!held) return; const r = panes.getBoundingClientRect(); share(across() ? (e.clientX - hold - r.left) / (r.width - 13) * 100 : (e.clientY - hold - r.top) / (r.height - 13) * 100); });
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(type, dropped);
@@ -2096,12 +2222,12 @@ if (e.ctrlKey || !e.deltaY || (e.deltaY > 0 ? p.scrollTop >= max(i) - 1 : p.scro
 e.preventDefault(); leader = i; p.scrollTop += e.deltaY * (e.deltaMode ? 18 : 1);
 }, { passive: false });
 grip.addEventListener('keydown', e => { const by = { ArrowLeft: -2, ArrowUp: -2, ArrowRight: 2, ArrowDown: 2, Home: -99, End: 99 }[e.key]; if (by) { e.preventDefault(); share(at + by); } });
-const TELL = { 0: 'Independent panes—page 6 stays anchored while you scroll down page 84.', .5: 'Linked at 0.5×—scroll page 6 and page 84 glides at half speed.', 1: 'Linked at 1×—scroll either pane and both move together.', 2: 'Linked at 2×—scroll page 6 and page 84 covers twice the ground.' };
-const speed = (v, quietly) => {
+const TELL = { 0: 'Independent panes. Page 6 stays put while you read down page 84.', .5: 'Linked at 0.5×. Scroll page 6 and page 84 moves at half speed.', 1: 'Linked at 1×. Scroll either pane and both move together.', 2: 'Linked at 2×. Scroll page 6 and page 84 moves twice as far.' };
+const speed = (v, silent) => {
 linked = !!v; if (v) rate[1] = v; leader = null; settle(); $(`[name="speed"][value="${v || 0}"]`.replace('"0.', '".')).checked = true;
 $('[data-split="link"]', menu).setAttribute('aria-checked', linked); $('#rates').hidden = !linked;
 for (const b of $$('[data-rate]', menu)) b.setAttribute('aria-pressed', +b.dataset.rate === v);
-if (!quietly) say(told, TELL[v]);
+if (!silent) say(told, TELL[v]);
 };
 $('#speeds').addEventListener('change', e => speed(+e.target.value));
 const list = on => { menu.hidden = !on; button.setAttribute('aria-expanded', on); if (on) { const b = button.getBoundingClientRect(), w = split.getBoundingClientRect(); menu.style.left = clamp(b.left - w.left, 8, Math.max(8, w.width - menu.offsetWidth - 8)) + 'px'; } };
@@ -2111,12 +2237,11 @@ const b = e.target.closest('button'), d = b?.dataset; if (!d) return;
 if (d.rate) speed(+d.rate); else if (d.split === 'link') speed(linked ? 0 : rate[1]);
 else if (d.split === 'swap') {
 const [one, two] = [grip.previousElementSibling, grip.nextElementSibling]; panes.prepend(two); panes.append(one); field.classList.toggle('swapped'); share(100 - at);
-pane.forEach((p, i) => { p.scrollTop = line[i] * scale[i]; }); leader = null; settle(); say(told, 'Panes swapped, and both pages kept their exact place.');
-} else if (d.split) { const row = d.split === 'row'; chosen = true; if (row !== across()) { arrange(row); share(50); } say(told, row ? 'Side by side—great for comparing diagrams with commentary.' : 'Top and bottom—gives wide charts room to breathe.'); }
+pane.forEach((p, i) => { p.scrollTop = line[i] * scale[i]; }); leader = null; settle(); say(told, 'Panes swapped. Both pages kept their place.');
+} else if (d.split) { const row = d.split === 'row'; chosen = true; if (row !== across()) { arrange(row); share(50); } say(told, row ? 'Side by side. Great for reading notes beside a diagram.' : 'Top and bottom. Gives wide charts room across the window.'); }
 });
-document.addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target) && !button.contains(e.target)) list(false); });
-split.addEventListener('keydown', e => { if (e.key === 'Escape' && !menu.hidden) { list(false); button.focus({ preventScroll: true }); } });
-speed(0, true); quietly(split, told); rove($('.bar', split));
+dismissOnExit(() => !menu.hidden, target => menu.contains(target) || button.contains(target), () => { list(false); return button; });
+speed(0, true); explainTool(split, told); rove($('.bar', split));
 split.addEventListener('click', e => { if (e.target.closest('[data-do="more"]')) say(told, soon('The More menu')); });
 }
 {
@@ -2124,9 +2249,10 @@ const scan = $('#scan-window'), panel = $('#sharpen-panel'), page = $('#scan-doc
 const table = $('#table'), chart = $('#chart'), plane = $('#plane'), menu = $('#scan-menu'), wipe = $('#wipe'), hit = $('#hit'), glass = $('#glass'), loupe = $('#loupe'), told = $('#scan-says'), grab = $('#grab'), edge = $('.edge', chart);
 const pictures = [$('#before'), $('#after')], halves = $$('div', glass), here = [false, false];
 let at = 100, state = 'blurry', pinned = false, spot = [.59, .62], moving = 0, kept = 50, eager = false;
-const FIRST = told.textContent, CLEAR = 'Much clearer. Drag the divider to compare, or switch to Loupe for a closer look.', more = $('[data-do="more"]', scan);
+const CLEAR = 'Sharpened. Drag the divider to compare, or turn on Loupe to inspect the details.', more = $('[data-do="more"]', scan);
 new ResizeObserver(() => { const w = page.clientWidth; page.style.setProperty('--k', w < 600 ? 1.5 : (w - 48) / 612); }).observe(page);
-const unroll = on => { panel.hidden = !on; more.classList.toggle('lit', on); };
+more.setAttribute('aria-controls', panel.id);
+const unroll = on => { panel.hidden = !on; more.setAttribute('aria-expanded', on); };
 const show = value => {
 at = clamp(value, 0, 100); table.style.setProperty('--at', at); wipe.value = at;
 wipe.setAttribute('aria-valuetext', `${Math.round(at)}% original, ${Math.round(100 - at)}% sharpened`);
@@ -2136,15 +2262,23 @@ for (const b of $$('[data-side]', panel)) b.setAttribute('aria-pressed', (b.data
 const row = (name, on) => { $(`[data-scan="${name}"]`, menu).hidden = !on; };
 function become(next) {
 state = next; const blurry = next === 'blurry';
-table.classList.toggle('blurry', blurry); $('.sharp', chart).hidden = wipe.hidden = edge.hidden = grab.hidden = blurry; hit.hidden = !blurry;
+table.classList.toggle('blurry', blurry); $('.sharp', chart).hidden = wipe.hidden = edge.hidden = grab.hidden = blurry; hit.hidden = $('#sharpen-now').hidden = !blurry;
 row('sharpen', blurry); row('restore', !blurry); row('save', !blurry); unroll(!blurry);
 if (blurry) { pin(false); show(100); }
 }
 const openMenu = (on, x, y) => {
-menu.hidden = !on; if (!on) return;
-if (x === undefined) { menu.style.cssText = ''; return; }
-const r = menu.offsetParent.getBoundingClientRect(), w = menu.offsetWidth, h = menu.offsetHeight;
-menu.style.cssText = `right:auto;bottom:auto;left:${clamp(x, 8, document.documentElement.clientWidth - 8 - w) - r.left}px;top:${Math.min(y - r.top, r.height - h - 8)}px`;
+menu.hidden = !on; hit.setAttribute('aria-expanded', on);
+if (!on) return;
+unroll(false);
+const r = menu.offsetParent.getBoundingClientRect(), w = menu.offsetWidth;
+const left = x + w + 12 <= r.right ? x + 4 : x - w - 12 >= r.left ? x - w - 4 : null;
+const bottom = Math.min(table.getBoundingClientRect().bottom, innerHeight) - 8;
+const above = left === null && bottom - y < 175 && y - r.top > 175;
+const top = above ? Math.max(r.top + 8, y - menu.scrollHeight - 4) : left === null ? y + 4 : clamp(y, r.top + 8, Math.max(r.top + 8, bottom - menu.scrollHeight));
+menu.style.left = (left ?? clamp(x, r.left + 8, r.right - w - 8)) - r.left + 'px';
+menu.style.top = top - r.top + 'px';
+menu.style.maxHeight = Math.max(160, (above ? y - 4 : bottom) - top) + 'px';
+menu.scrollTop = 0;
 };
 let asked = false;
 function load(again) {
@@ -2153,11 +2287,11 @@ $('#failed').hidden = true;
 pictures.forEach((img, i) => { if (here[i]) return; if (i || again) img.src = ['screenshots/sharpen-before-light.webp', 'screenshots/sharpen-after-light.webp'][i] + (again ? '?again=' + again : ''); img.decode().then(() => { here[i] = true; img.hidden = false; halves[i].style.backgroundImage = 'url("' + img.src + '")'; }, () => { img.hidden = true; }).then(check); });
 }
 let seen = 0;
-const check = () => { if (++seen % 2 && !here.every(Boolean)) return; if (here.every(Boolean)) { $('#failed').hidden = true; if (eager) sharpen(); return; } if (!here[0]) $('#failed').hidden = false; else say(told, 'The sharpened picture didn’t load. This is the original.'); if (!here[1]) { menu.hidden = true; $('#failed').hidden = false; } };
+const check = () => { if (++seen % 2 && !here.every(Boolean)) return; if (here.every(Boolean)) { $('#failed').hidden = true; if (eager) sharpen(); return; } if (!here[0]) $('#failed').hidden = false; else say(told, 'The sharpened picture didn’t load. This is the original.'); if (!here[1]) { openMenu(false); $('#failed').hidden = false; } };
 $('#failed button').onclick = () => { seen = here.filter(Boolean).length; load(Date.now()); };
 function sharpen() {
 openMenu(false); eager = !here.every(Boolean); if (eager) return load(); // pressed before the second picture arrived
- become('compare'); wipe.focus({ preventScroll: true });
+become('compare'); wipe.focus({ preventScroll: true });
 say(told, CLEAR);
 const done = () => show(50);
 if (still.matches) return done();
@@ -2173,7 +2307,7 @@ await navigator.clipboard.write([new ClipboardItem({ 'image/png': new Promise((o
 say(told, 'Chart copied.');
 } catch { say(told, 'Your browser didn’t allow the copy.'); }
 }
-const restore = () => { openMenu(false); become('blurry'); hit.focus({ preventScroll: true }); say(told, 'Back to the original scan. Right-click anytime to sharpen it again.'); };
+const restore = () => { cancelAnimationFrame(moving); openMenu(false); become('blurry'); hit.focus({ preventScroll: true }); say(told, 'Back to the original scan. Click or right-click anytime to sharpen it again.'); };
 menu.addEventListener('click', e => {
 const b = e.target.closest('button'), what = b?.dataset.scan; if (b?.dataset.say) { openMenu(false); say(told, soon(b.dataset.say)); }
 if (what === 'sharpen') sharpen(); if (what === 'copy') copy();
@@ -2181,10 +2315,27 @@ if (what === 'restore') restore();
 if (what === 'save') { openMenu(false); say(told, 'In Cove, Save Enhanced Copy writes a verified new PDF so your original stays untouched.'); wipe.focus({ preventScroll: true }); }
 });
 menu.addEventListener('keydown', e => { const all = $$('button:not([hidden])', menu), i = all.indexOf(document.activeElement), by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); all.at((i + by) % all.length).focus(); } });
-chart.addEventListener('contextmenu', e => { e.preventDefault(); const r = chart.getBoundingClientRect(), keyed = e.button !== 2 && !e.clientX; look(null); openMenu(true, keyed ? r.left + r.width * .6 : e.clientX, keyed ? r.top + r.height * .6 : e.clientY); $('button:not([hidden])', menu).focus({ preventScroll: true }); });
-hit.onclick = e => { const r = chart.getBoundingClientRect(); openMenu(true, e.clientX || r.left + r.width * .6, e.clientY || r.top + r.height * .6); $('[data-scan="sharpen"]', menu).focus({ preventScroll: true }); };
-document.addEventListener('pointerdown', e => { if (!menu.hidden && !menu.contains(e.target) && (state !== 'blurry' || e.target.closest('#sharpen') && !e.target.closest('#chart'))) openMenu(false); });
-table.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && !e.shiftKey && state !== 'blurry') { e.preventDefault(); return restore(); } if (e.key !== 'Escape') return; if (!menu.hidden) { openMenu(false); (state === 'blurry' ? hit : wipe).focus({ preventScroll: true }); } else if (pinned) { pin(false); loupe.focus({ preventScroll: true }); } });
+function chartMenu(e) {
+e.preventDefault();
+if (!menu.hidden) { openMenu(false); return; }
+const r = chart.getBoundingClientRect(), keyed = !e.clientX && !e.clientY;
+look(null);
+openMenu(true, keyed ? r.left + r.width / 2 : e.clientX, keyed ? r.top + r.height / 2 : e.clientY);
+const first = state === 'blurry' ? $('[data-scan="sharpen"]', menu) : $('button:not([hidden])', menu);
+first.focus({ preventScroll: true });
+}
+chart.addEventListener('contextmenu', chartMenu);
+hit.onclick = chartMenu;
+$('#sharpen-now').onclick = sharpen;
+dismissOnExit(() => !menu.hidden, target => menu.contains(target) || hit.contains(target), () => { openMenu(false); return state === 'blurry' ? hit : wipe; });
+// On phones the panel takes up space. Closing it on pointerdown moves the
+// controls below it out from under a tap before their click can fire.
+dismissOnExit(() => !panel.hidden, target => panel.contains(target) || more.contains(target) || target.closest('#sharpen-now,#scan-menu'), () => { unroll(false); return more; }, 'click');
+chart.addEventListener('pointerdown', () => { if (!panel.hidden) unroll(false); });
+table.addEventListener('keydown', e => {
+if (e.key.toLowerCase() === 'z' && (e.metaKey || e.ctrlKey) && !e.shiftKey && state !== 'blurry') { e.preventDefault(); return restore(); }
+if (e.key === 'Escape' && pinned) { pin(false); loupe.focus({ preventScroll: true }); }
+});
 wipe.oninput = () => { cancelAnimationFrame(moving); show(+wipe.value); };
 wipe.addEventListener('keydown', e => { const by = { ArrowLeft: -2, ArrowDown: -2, ArrowRight: 2, ArrowUp: 2 }[e.key]; if (!by) return; e.preventDefault(); cancelAnimationFrame(moving); show(at + by); });
 for (const b of $$('[data-end]', table)) b.onclick = () => { cancelAnimationFrame(moving); if (pinned) pin(false); show(+b.dataset.end); };
@@ -2207,7 +2358,7 @@ glass.classList.add('on');
 }
 function pin(on) {
 if (on && !pinned) kept = at; const was = pinned; pinned = on; loupe.setAttribute('aria-pressed', on); glass.tabIndex = on ? 0 : -1; table.classList.toggle('looking', on); if (on) unroll(false);
-if (on) { spot = [.59, .62]; cancelAnimationFrame(moving); show(0); say(told, finger.matches ? 'Drag the loupe—original on the left, sharpened on the right.' : 'Move across the chart—original on the left, sharpened on the right.'); }
+if (on) { chart.scrollIntoView({ block: 'nearest' }); spot = [.59, .62]; cancelAnimationFrame(moving); show(0); say(told, finger.matches ? 'Drag the loupe. Original on the left, sharpened on the right.' : 'Move across the chart. Original on the left, sharpened on the right.'); }
 else if (was) { show(kept); if (state !== 'blurry') say(told, CLEAR); }
 look(on ? spot : null);
 }
@@ -2225,8 +2376,13 @@ chart.addEventListener('pointerleave', () => { if (!carry) look(spot); });
 followers.push(() => { if (pinned && mouse) over(mouse, chart) ? hover(mouse) : look(spot); });
 new ResizeObserver(() => look(spot)).observe(chart);
 new IntersectionObserver((all, watch) => { if (all[0].isIntersecting) { watch.disconnect(); load(); } }, { rootMargin: '100% 0px' }).observe(table);
-become('blurry'); quietly(scan, told); rove($('.bar', scan)); openMenu(!phone.matches); say(told, FIRST);
-more.onclick = () => { if (state === 'blurry') say(told, soon('The More menu')); else { if (pinned) pin(false); unroll(panel.hidden); } };
+become('blurry'); explainTool(scan, told); rove($('.bar', scan));
+more.onclick = e => {
+if (state === 'blurry') return say(told, soon('The More menu'));
+if (pinned) pin(false);
+unroll(panel.hidden);
+if (!e.detail && !panel.hidden) $('button', panel).focus({ preventScroll: true });
+};
 panel.addEventListener('click', e => {
 const b = e.target.closest('button'), d = b?.dataset; if (!d) return;
 if (d.side) { cancelAnimationFrame(moving); show(d.side === 'After' ? 0 : 100); }
@@ -2238,10 +2394,10 @@ function setNight(name) {
 if (!papers.includes(name)) return;
 night.dataset.paper = name; $(`[name="paper"][value="${name}"]`).checked = true;
 $('#night .real').setAttribute('href', (root.dataset.theme === 'dark' ? { original: 'screenshots/paper-original-narrow-dark.webp', hearth: 'screenshots/paper-hearth-narrow-dark.webp', night: 'screenshots/paper-night-narrow-dark.webp' } : { original: 'screenshots/paper-original-narrow-light.webp', hearth: 'screenshots/paper-hearth-narrow-light.webp', night: 'screenshots/paper-night-narrow-light.webp' })[name]);
-say($('#night-says'), { hearth: 'Warm Hearth paper—soft contrast for text, true greens and blues for the map.', night: 'Deep Night paper for late reading—easy on your eyes without inverting your figures.', original: 'Original white paper. Pick Hearth or Night to soften the glare.' }[name]);
+say($('#night-says'), { hearth: 'Hearth paper uses warm dark pages for text while keeping maps and charts in true color.', night: 'Night paper uses deep blue pages for late reading without inverting your figures.', original: 'Original white paper. Pick Hearth or Night to cut the glare.' }[name]);
 }
 {
-const home = $('#night-window'); $('.bar', home).innerHTML = windowBar({ name: '1 Survey.pdf', about: 'Page 4 of 96', past: true }); rove($('.bar', home)); quietly(home, $('#night-says'));
+const home = $('#night-window'); $('.bar', home).innerHTML = windowBar({ name: '1 Survey.pdf', about: 'Page 4 of 96', past: true }); rove($('.bar', home)); explainTool(home, $('#night-says'));
 home.addEventListener('click', e => { if (e.target.closest('[data-do="more"]')) say($('#night-says'), soon('The More menu')); });
 const room = $('#room'), page = $('.sheet', room), ray = new Beam($('.beam', room)); let on = false, down = false;
 page.innerHTML = PAGES[4]();
@@ -2314,13 +2470,13 @@ $('#save').onclick = () => save(false); $('#save-bad').onclick = () => save(true
 }
 const SCENES = {
 folder: { file: 0 }, 'folder-photo': { file: 1 }, photos: { file: 1 }, 'folder-notes': { file: 2 }, markdown: { file: 2 }, diagram: { file: 2 }, 'folder-svg': { file: 3 }, svg: { file: 3 },
-pen: { file: 0, tool: 'pen' }, erasers: { file: 0, tool: 'circle' }, 'laser-pointer': { file: 0, tool: 'laser' }, checkmarks: { file: 0, menu: true },
+pen: { file: 0, tool: 'pen' }, erasers: { file: 0, tool: 'circle' }, 'laser-pointer': { file: 0, tool: 'laser' }, checkmarks: { file: 0 },
 };
 function arrive(id) {
 const scene = Object.hasOwn(SCENES, id) && SCENES[id], target = id && document.getElementById(id);
 if (scene) {
 shut(); go(scene.file); home(); if (scene.tool) pick(scene.tool); else if (!scene.file && !cove.found) reply(FILES[0].says);
-lend(true); if (scene.menu) options();
+lend(true);
 } else if (id.startsWith('paper-') && papers.includes(id.slice(6))) setNight(id.slice(6));
 else if (target?.tagName === 'DETAILS') target.open = true;
 if (target) target.scrollIntoView();
