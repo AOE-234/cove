@@ -1,10 +1,13 @@
 WEBVTT
 
-00:00:00.000 --> 00:00:02.420
-Split View shows page 6 in both panes.
+00:00:00.000 --> 00:00:02.000
+Page 6 shows the shoreline diagram referenced on page 84.
 
-00:00:02.420 --> 00:00:05.040
-The page number jumps the right pane to 84.
+00:00:02.000 --> 00:00:05.400
+Split View opens a second pane of the same PDF right beside it.
 
-00:00:05.040 --> 00:00:09.733
-Page 6 stays fixed. Scrolling reveals a matching profile.
+00:00:05.400 --> 00:00:06.767
+The right pane jumps to page 84 while page 6 stays anchored on the left.
+
+00:00:06.767 --> 00:00:11.000
+Scrolling the right pane lines up the explanation with the matching diagram.
