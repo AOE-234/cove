@@ -17,7 +17,7 @@ function visit(url, { frame, prerender, skip, blocked, webdriver } = {}) {
   };
   const link = href => ({ href, addEventListener(name, fn) { this[name] = fn } });
   const get = link(html.match(/<a\b[^>]*\bid="get"[^>]*\bhref="([^"]+)"/)[1]);
-  const quick = link('#download');
+  const quick = link(html.match(/<a\b[^>]*\bid="quick"[^>]*\bhref="([^"]+)"/)[1]);
   const document = {
     visibilityState: 'visible', prerendering: prerender, referrer: 'https://example.org/private?secret',
     addEventListener() {}, removeEventListener() {}, createElement: () => ({}),
@@ -46,6 +46,9 @@ assert.equal(visit(toggle).skip, 't');
 assert.equal(visit(toggle).window.goatcounter, undefined);
 assert.equal(visit(toggle, { skip: 't' }).skip, null);
 const { hits, get, quick } = visit(site + '?secret');
+assert.equal(quick.href, get.href);
+// A non-DMG href must not count as a download event.
+quick.href = '#download';
 quick.click();
 assert.equal(hits.length, 1);
 assert.equal(hits[0].p, '/cove/');

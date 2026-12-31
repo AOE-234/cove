@@ -1,0 +1,39 @@
+name: Website check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'tools/website.test.mjs'
+      - 'tools/website-props.test.mjs'
+      - 'tools/qa-website.mjs'
+      - '.github/workflows/website-check.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'tools/website.test.mjs'
+      - 'tools/website-props.test.mjs'
+      - 'tools/qa-website.mjs'
+      - '.github/workflows/website-check.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cove-website-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  website-tests:
+    name: Website analytics & property checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Run website tests
+        run: |
+          node --version
+          node tools/website.test.mjs
+          node tools/website-props.test.mjs
