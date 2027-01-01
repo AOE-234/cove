@@ -19,6 +19,7 @@ const MIME = {
   '.webp': 'image/webp',
   '.mp4': 'video/mp4',
   '.vtt': 'text/vtt; charset=utf-8',
+  '.woff': 'font/woff',
   '.woff2': 'font/woff2',
   '.json': 'application/json; charset=utf-8',
   '.txt': 'text/plain; charset=utf-8',
@@ -29,7 +30,13 @@ function startServer() {
   return new Promise((resolveServer, rejectServer) => {
     const server = http.createServer((req, res) => {
       const reqPath = (req.url || '/').split(/[?#]/)[0];
-      const rel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
+      // Mirror GitHub Pages project prefix (/cove/) and directory trailing-slash redirects.
+      if (reqPath === '/cove' || reqPath === '/cove/ipad') {
+        res.writeHead(301, { Location: reqPath + '/' }).end();
+        return;
+      }
+      const stripped = reqPath.startsWith('/cove/') ? reqPath.slice('/cove/'.length) : reqPath.replace(/^\/+/, '');
+      const rel = stripped === '' ? 'index.html' : stripped;
       const full = resolve(docsDir, rel);
       if (!full.startsWith(docsDir)) {
         res.writeHead(403).end('forbidden');
@@ -37,6 +44,10 @@ function startServer() {
       }
       try {
         const st = statSync(full);
+        if (st.isDirectory() && !reqPath.endsWith('/')) {
+          res.writeHead(301, { Location: reqPath + '/' }).end();
+          return;
+        }
         const target = st.isDirectory() ? join(full, 'index.html') : full;
         const data = readFileSync(target);
         const type = MIME[extname(target).toLowerCase()] || 'application/octet-stream';
@@ -49,7 +60,7 @@ function startServer() {
     server.once('error', rejectServer);
     server.listen(0, '127.0.0.1', () => {
       const addr = server.address();
-      resolveServer({ server, url: `http://127.0.0.1:${addr.port}/` });
+      resolveServer({ server, url: `http://127.0.0.1:${addr.port}/cove/` });
     });
   });
 }
@@ -147,6 +158,19 @@ class CDP {
   on(method, fn) {
     if (!this.listeners.has(method)) this.listeners.set(method, []);
     this.listeners.get(method).push(fn);
+    return () => {
+      const list = this.listeners.get(method);
+      if (!list) return;
+      const idx = list.indexOf(fn);
+      if (idx !== -1) list.splice(idx, 1);
+    };
+  }
+  once(method, fn) {
+    const off = this.on(method, params => {
+      off();
+      fn(params);
+    });
+    return off;
   }
 }
 
@@ -157,18 +181,20 @@ async function openTarget(cdp, url, width, height) {
   const errors = [];
   const failedUrls = [];
 
-  cdp.on('Runtime.exceptionThrown', p => {
-    if (p.sessionId && p.sessionId !== sessionId) return;
-    errors.push(`exception: ${p.exceptionDetails?.text || 'unknown'}`);
-  });
-  cdp.on('Runtime.consoleAPICalled', p => {
-    if (p.type === 'error') errors.push(`console.error: ${p.args?.map(a => a.value || a.description).join(' ')}`);
-  });
-  cdp.on('Network.responseReceived', p => {
-    if (p.response?.url?.startsWith('http://127.0.0.1') && p.response.status >= 400) {
-      failedUrls.push(`${p.response.status} ${p.response.url}`);
-    }
-  });
+  const offs = [
+    cdp.on('Runtime.exceptionThrown', p => {
+      if (p.sessionId && p.sessionId !== sessionId) return;
+      errors.push(`exception: ${p.exceptionDetails?.text || 'unknown'}`);
+    }),
+    cdp.on('Runtime.consoleAPICalled', p => {
+      if (p.type === 'error') errors.push(`console.error: ${p.args?.map(a => a.value || a.description).join(' ')}`);
+    }),
+    cdp.on('Network.responseReceived', p => {
+      if (p.response?.url?.startsWith('http://127.0.0.1') && p.response.status >= 400) {
+        failedUrls.push(`${p.response.status} ${p.response.url}`);
+      }
+    }),
+  ];
 
   await send('Page.enable');
   await send('Runtime.enable');
@@ -177,10 +203,7 @@ async function openTarget(cdp, url, width, height) {
     width, height, deviceScaleFactor: 2, mobile: width < 500,
   });
 
-  const loaded = new Promise(res => {
-    const handler = () => res();
-    cdp.on('Page.loadEventFired', handler);
-  });
+  const loaded = new Promise(res => cdp.once('Page.loadEventFired', res));
   await send('Page.navigate', { url });
   await Promise.race([loaded, new Promise((_, rej) => setTimeout(() => rej(new Error('page load timeout')), 15000))]);
 
@@ -189,7 +212,10 @@ async function openTarget(cdp, url, width, height) {
     if (r.exceptionDetails) throw new Error(`JS error: ${r.exceptionDetails.text}`);
     return r.result?.value;
   };
-  const close = () => cdp.send('Target.closeTarget', { targetId });
+  const close = () => {
+    for (const off of offs) off();
+    return cdp.send('Target.closeTarget', { targetId });
+  };
   return { evalJs, send, errors, failedUrls, close };
 }
 
@@ -205,8 +231,27 @@ async function main() {
     });
     const cdp = new CDP(ws);
 
-    // 1. Check layout, zero errors, and zero overflow across desktop & mobile viewports.
-    for (const [w, h] of [[1440, 900], [1280, 717], [390, 844], [320, 568]]) {
+    const ipadUrl = new URL('ipad/', url).href;
+    const navOverlapExpr = `(sel) => {
+      const els = [...document.querySelectorAll(sel)].filter(el => {
+        const s = getComputedStyle(el);
+        return !el.hidden && s.display !== 'none' && el.getBoundingClientRect().width > 0;
+      });
+      const rects = els.map(el => ({ text: el.textContent.trim() || el.getAttribute('aria-label') || el.tagName, r: el.getBoundingClientRect() }));
+      const overlaps = [];
+      for (let i = 0; i < rects.length; i++) {
+        for (let j = i + 1; j < rects.length; j++) {
+          const a = rects[i].r, b = rects[j].r;
+          if (a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1) {
+            overlaps.push(rects[i].text + ' <-> ' + rects[j].text);
+          }
+        }
+      }
+      return overlaps;
+    }`;
+
+    // 1. Check Mac homepage (/cove/) across desktop, tablet & mobile viewports.
+    for (const [w, h] of [[1440, 900], [1280, 717], [1024, 768], [768, 1024], [390, 844], [320, 568]]) {
       const page = await openTarget(cdp, url, w, h);
       try {
         const res = await page.evalJs(`(() => {
@@ -218,12 +263,21 @@ async function main() {
           }));
           const strip = document.querySelector('#strip');
           const markupHidden = !strip || strip.hidden || strip.classList.contains('away') || getComputedStyle(strip).display === 'none' || strip.getBoundingClientRect().height === 0;
-          return { overflow, videos, markupHidden };
+          const ipadLink = document.querySelector('.masthead a[href="ipad/"]');
+          const ipadRect = ipadLink ? ipadLink.getBoundingClientRect() : null;
+          const navOverlaps = (${navOverlapExpr})('.masthead nav > a, .masthead nav > button');
+          const getHref = document.querySelector('#get')?.getAttribute('href');
+          const quickHref = document.querySelector('#quick')?.getAttribute('href');
+          return { overflow, videos, markupHidden, ipadOk: !!ipadRect && ipadRect.width > 0 && ipadRect.height >= 44, navOverlaps, getHref, quickHref };
         })()`);
-        assert.ok(res.overflow <= 1, `horizontal overflow ${res.overflow}px at ${w}x${h}`);
+        assert.ok(res.overflow <= 1, `Mac horizontal overflow ${res.overflow}px at ${w}x${h}`);
         assert.equal(res.videos.length, 3, `expected 3 showcase videos at ${w}x${h}`);
         for (const v of res.videos) assert.ok(v.src && v.poster && v.tracks >= 1, `incomplete video card: ${JSON.stringify(v)}`);
         if (w >= 1280) assert.equal(res.markupHidden, true, `Markup strip should start closed on desktop (${w}px)`);
+        assert.equal(res.ipadOk, true, `header iPad link missing or undersized at ${w}x${h}`);
+        assert.deepEqual(res.navOverlaps, [], `Mac header nav overlap at ${w}x${h}: ${res.navOverlaps.join(', ')}`);
+        assert.equal(res.getHref, res.quickHref, `Mac #get/#quick mismatch at ${w}x${h}`);
+        assert.match(res.getHref || '', /\/Cove-[\d.]+-arm64\.dmg$/, `unexpected Mac download href: ${res.getHref}`);
         assert.deepEqual(page.errors, [], `JS errors at ${w}x${h}: ${page.errors.join('; ')}`);
         assert.deepEqual(page.failedUrls, [], `failed local requests at ${w}x${h}: ${page.failedUrls.join('; ')}`);
       } finally {
@@ -231,7 +285,37 @@ async function main() {
       }
     }
 
-    // 2. Interactive checks on 1440x900: menus open & close on 2nd click, dark mode, H opens Markup, download card reveals.
+    // 2. Check iPad teaser page (/cove/ipad/) across desktop, tablet & mobile viewports, both themes, and Reduce Motion.
+    for (const [w, h] of [[1440, 900], [1024, 768], [768, 1024], [390, 844], [320, 568]]) {
+      const page = await openTarget(cdp, ipadUrl, w, h);
+      try {
+        const res = await page.evalJs(`(() => {
+          const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+          const nb = document.querySelector('#notebook');
+          const tb = document.querySelector('#toolbar');
+          const navOverlaps = (${navOverlapExpr})('header nav > a, header nav > button');
+          const macLinks = [...document.querySelectorAll('a[href="../"]')].length;
+          return {
+            overflow,
+            notebookLoaded: !!nb && nb.complete && nb.naturalWidth > 0,
+            toolbarLoaded: !!tb && tb.complete && tb.naturalWidth > 0,
+            navOverlaps,
+            macLinks,
+          };
+        })()`);
+        assert.ok(res.overflow <= 1, `iPad horizontal overflow ${res.overflow}px at ${w}x${h}`);
+        assert.equal(res.notebookLoaded, true, `iPad notebook.png failed to load at ${w}x${h}`);
+        assert.equal(res.toolbarLoaded, true, `iPad toolbar.png failed to load at ${w}x${h}`);
+        assert.deepEqual(res.navOverlaps, [], `iPad header nav overlap at ${w}x${h}: ${res.navOverlaps.join(', ')}`);
+        assert.ok(res.macLinks >= 3, `expected >= 3 links back to Mac homepage, got ${res.macLinks}`);
+        assert.deepEqual(page.errors, [], `iPad JS errors at ${w}x${h}: ${page.errors.join('; ')}`);
+        assert.deepEqual(page.failedUrls, [], `iPad failed local requests at ${w}x${h}: ${page.failedUrls.join('; ')}`);
+      } finally {
+        await page.close();
+      }
+    }
+
+    // 3. Interactive checks on Mac (/cove/): menus, H shortcut, dark mode, download card, and navigation to /cove/ipad/ preserving theme.
     const page = await openTarget(cdp, url, 1440, 900);
     try {
       const check = await page.evalJs(`(async () => {
@@ -274,7 +358,7 @@ async function main() {
         getBtn.click(); await wait(30);
         const whileShown = whileCard ? !whileCard.hidden : false;
 
-        return { titleToggle, moreToggle, closedBeforeH, openAfterH, themeChanged: themeBefore !== themeAfter, darkOverflow, whileShown };
+        return { titleToggle, moreToggle, closedBeforeH, openAfterH, themeBefore, themeAfter, themeChanged: themeBefore !== themeAfter, darkOverflow, whileShown };
       })()`);
 
       assert.equal(check.titleToggle.ok, true, `#title menu toggle failed: ${JSON.stringify(check.titleToggle)}`);
@@ -284,13 +368,124 @@ async function main() {
       assert.equal(check.themeChanged, true, '#look button did not toggle theme');
       assert.ok(check.darkOverflow <= 1, `dark mode horizontal overflow: ${check.darkOverflow}px`);
       assert.equal(check.whileShown, true, '#while download card did not appear on #get click');
+
+      // Follow header "iPad" link -> verify /cove/ipad/ loads with exact same theme!
+      const navToIpad = new Promise(res => cdp.once('Page.loadEventFired', res));
+      await page.evalJs(`document.querySelector('.masthead a[href="ipad/"]').click()`);
+      await Promise.race([navToIpad, new Promise((_, rej) => setTimeout(() => rej(new Error('iPad nav timeout')), 10000))]);
+
+      const onIpad = await page.evalJs(`(() => ({
+        pathname: location.pathname,
+        theme: document.documentElement.dataset.theme,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      }))()`);
+      assert.equal(onIpad.pathname, '/cove/ipad/', `expected /cove/ipad/, got ${onIpad.pathname}`);
+      assert.equal(onIpad.theme, check.themeAfter, `theme did not persist Mac -> iPad (${check.themeAfter} vs ${onIpad.theme})`);
+      assert.ok(onIpad.overflow <= 1, `iPad dark overflow: ${onIpad.overflow}px`);
+
+      // Test iPad controls: Illustrative notes toggle, gallery modal, ArrowRight/ArrowLeft, #next/#prev, Escape, Reduce Motion.
+      const ipadControls = await page.evalJs(`(async () => {
+        const wait = ms => new Promise(r => setTimeout(r, ms));
+        const ink = document.querySelector('#ink');
+        const notes = document.querySelector('.notes');
+        const initialChecked = ink.checked;
+        ink.click(); await wait(30);
+        const hiddenAfterOff = notes.classList.contains('off') && !ink.checked;
+        ink.click(); await wait(30);
+        const shownAfterOn = !notes.classList.contains('off') && ink.checked;
+
+        // Open screenshot gallery from hero button
+        const gallery = document.querySelector('#gallery');
+        document.querySelector('.actions [data-shot="0"]').click(); await wait(30);
+        const open0 = gallery.open;
+        const shot0Title = document.querySelector('#shot-title').textContent;
+        const shot0Full = document.querySelector('#full').getAttribute('href');
+        const shot0Src = gallery.querySelector('.original').getAttribute('src');
+
+        // ArrowRight -> toolbar screenshot
+        gallery.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); await wait(30);
+        const shot1Title = document.querySelector('#shot-title').textContent;
+        const shot1Full = document.querySelector('#full').getAttribute('href');
+
+        // ArrowLeft -> back to notebook screenshot
+        gallery.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })); await wait(30);
+        const backTitle = document.querySelector('#shot-title').textContent;
+
+        // #next and #prev buttons
+        document.querySelector('#next').click(); await wait(30);
+        const nextBtnTitle = document.querySelector('#shot-title').textContent;
+        document.querySelector('#prev').click(); await wait(30);
+        const prevBtnTitle = document.querySelector('#shot-title').textContent;
+
+        const focusables = [...gallery.querySelectorAll('button, a[href]')].every(el => el.getBoundingClientRect().width > 0);
+        return { initialChecked, hiddenAfterOff, shownAfterOn, open0, shot0Title, shot0Full, shot0Src, shot1Title, shot1Full, backTitle, nextBtnTitle, prevBtnTitle, focusables };
+      })()`);
+      assert.equal(ipadControls.initialChecked, true);
+      assert.equal(ipadControls.hiddenAfterOff, true, 'Illustrative notes toggle did not hide notes');
+      assert.equal(ipadControls.shownAfterOn, true, 'Illustrative notes toggle did not restore notes');
+      assert.equal(ipadControls.open0, true, 'Gallery dialog did not open');
+      assert.match(ipadControls.shot0Title, /Notebook/i);
+      assert.match(ipadControls.shot0Full, /assets\/notebook\.png$/);
+      assert.match(ipadControls.shot1Title, /Customize toolbar/i);
+      assert.match(ipadControls.shot1Full, /assets\/toolbar\.png$/);
+      assert.match(ipadControls.backTitle, /Notebook/i);
+      assert.match(ipadControls.nextBtnTitle, /Customize toolbar/i);
+      assert.match(ipadControls.prevBtnTitle, /Notebook/i);
+      assert.equal(ipadControls.focusables, true, 'Gallery controls must be visible and focusable');
+
+      // Real Tab key moves focus inside gallery controls, and Escape closes native <dialog>
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+      await new Promise(r => setTimeout(r, 40));
+      assert.equal(await page.evalJs(`document.querySelector('#gallery').contains(document.activeElement)`), true, 'Tab focus escaped gallery dialog');
+
+      await page.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+      await new Promise(r => setTimeout(r, 60));
+      assert.equal(await page.evalJs(`document.querySelector('#gallery').open`), false, 'Escape did not close gallery dialog');
+
+      // Toolbar preview trigger opens directly on shot 1 and Close button closes dialog
+      const toolbarShotOk = await page.evalJs(`(async () => {
+        document.querySelector('.detail [data-shot="1"]').click();
+        await new Promise(r => setTimeout(r, 30));
+        const g = document.querySelector('#gallery');
+        const ok = g.open && /Customize toolbar/i.test(document.querySelector('#shot-title').textContent);
+        g.querySelector('form button').click();
+        await new Promise(r => setTimeout(r, 30));
+        return ok && !g.open;
+      })()`);
+      assert.equal(toolbarShotOk, true, 'Toolbar screenshot modal open/close failed');
+
+      // Test Reduce Motion media feature on iPad page
+      await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+      const reducedDur = await page.evalJs(`getComputedStyle(document.querySelector('.notes')).transitionDuration`);
+      assert.equal(reducedDur, '0s', `Reduce Motion did not zero transitions: ${reducedDur}`);
+      await page.send('Emulation.setEmulatedMedia', { features: [] });
+
+      // Flip theme on iPad page, then click "Cove for Mac" (../) and verify theme persists back on /cove/!
+      const themeFlipped = await page.evalJs(`(() => { document.querySelector('#theme').click(); return document.documentElement.dataset.theme; })()`);
+      assert.notEqual(themeFlipped, onIpad.theme, 'iPad theme button did not toggle theme');
+
+      const navBackMac = new Promise(res => cdp.once('Page.loadEventFired', res));
+      await page.evalJs(`document.querySelector('a.mac-link').click()`);
+      await Promise.race([navBackMac, new Promise((_, rej) => setTimeout(() => rej(new Error('Mac return nav timeout')), 10000))]);
+
+      const backOnMac = await page.evalJs(`(() => ({
+        pathname: location.pathname,
+        theme: document.documentElement.dataset.theme,
+        getHref: document.querySelector('#get')?.getAttribute('href'),
+      }))()`);
+      assert.equal(backOnMac.pathname, '/cove/', `expected return to /cove/, got ${backOnMac.pathname}`);
+      assert.equal(backOnMac.theme, themeFlipped, `theme did not persist iPad -> Mac (${themeFlipped} vs ${backOnMac.theme})`);
+      assert.match(backOnMac.getHref || '', /\/Cove-[\d.]+-arm64\.dmg$/);
+
       assert.deepEqual(page.errors, [], `interactive JS errors: ${page.errors.join('; ')}`);
       assert.deepEqual(page.failedUrls, [], `interactive failed requests: ${page.failedUrls.join('; ')}`);
     } finally {
       await page.close();
     }
 
-    console.log('qa-website: ok (4 viewports, light/dark, 0 errors, 0 overflow, menus/H-shortcut/download-card verified)');
+    console.log('qa-website: ok (/cove/ + /cove/ipad/, 6 Mac + 5 iPad viewports, light/dark sync both ways, Reduce Motion, gallery/keyboard, 0 errors, 0 overflow)');
   } finally {
     try { ws?.close(); } catch {}
     await chrome.cleanup();

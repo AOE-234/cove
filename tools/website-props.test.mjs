@@ -211,4 +211,72 @@ for (let run = 0; run < 500; run++) {
   }
 }
 
-console.log(`website-props: ok (${scripts.length} scripts parsed, ${ids.size} unique IDs, version ${version}, 2,500 property runs passed)`);
+// 6. Cove for iPad page, cross-links, license files, and visible-copy hygiene.
+const ipadDir = resolve(docsDir, 'ipad');
+const ipadHtml = readFileSync(resolve(ipadDir, 'index.html'), 'utf8');
+const ipadCss = readFileSync(resolve(ipadDir, 'ipad.css'), 'utf8');
+const ipadJs = readFileSync(resolve(ipadDir, 'ipad.js'), 'utf8');
+
+assert.doesNotThrow(() => new vm.Script(ipadJs, { filename: 'docs/ipad/ipad.js' }), 'docs/ipad/ipad.js failed to parse');
+
+// Unique IDs and valid internal references in docs/ipad/index.html.
+const ipadIds = new Set();
+const ipadDupIds = [];
+for (const m of ipadHtml.matchAll(/\bid="([^"]+)"/g)) {
+  if (ipadIds.has(m[1])) ipadDupIds.push(m[1]);
+  ipadIds.add(m[1]);
+}
+assert.deepEqual(ipadDupIds, [], `duplicate IDs in docs/ipad/index.html: ${ipadDupIds.join(', ')}`);
+
+const ipadNoScripts = ipadHtml.replace(/<script[\s\S]*?<\/script>/g, '');
+const ipadMissingRefs = [];
+for (const m of ipadNoScripts.matchAll(/\bhref="#([^"]+)"/g)) {
+  if (!ipadIds.has(m[1])) ipadMissingRefs.push(`#${m[1]}`);
+}
+for (const m of ipadNoScripts.matchAll(/\baria-(?:controls|labelledby)="([^"]+)"/g)) {
+  for (const id of m[1].trim().split(/\s+/)) {
+    if (id && !ipadIds.has(id)) ipadMissingRefs.push(`aria:${id}`);
+  }
+}
+assert.deepEqual(ipadMissingRefs, [], `dangling refs in docs/ipad/index.html: ${ipadMissingRefs.join(', ')}`);
+
+// Every local asset and relative link in docs/ipad/ resolves on disk, and required license files stay bundled.
+const ipadMissingAssets = [];
+const checkIpadAsset = raw => {
+  if (!raw || /^(?:https?:|mailto:|data:|#|javascript:)/i.test(raw)) return;
+  const clean = raw.split(/[?#]/)[0];
+  if (!clean) return;
+  const target = resolve(ipadDir, clean);
+  if (!existsSync(target) && !existsSync(resolve(target, 'index.html'))) ipadMissingAssets.push(clean);
+};
+for (const m of ipadNoScripts.matchAll(/\b(?:src|href)="([^"]+)"/g)) checkIpadAsset(m[1]);
+for (const m of ipadCss.matchAll(/url\(['"]?([^'")]+)['"]?\)/g)) checkIpadAsset(m[1]);
+for (const lic of ['OFL-Source-Serif.txt', 'OFL-Caveat.txt', 'Cove-LICENSE.txt']) {
+  if (!existsSync(resolve(ipadDir, 'assets', lic))) ipadMissingAssets.push(`assets/${lic}`);
+}
+assert.deepEqual(ipadMissingAssets, [], `missing docs/ipad assets or licenses: ${ipadMissingAssets.join(', ')}`);
+
+// Bidirectional relative links between /cove/ and /cove/ipad/ (must not use root-relative / links).
+assert.match(htmlNoScripts, /<header\b[^>]*masthead[\s\S]*?<a\b[^>]*href="ipad\/"[^>]*>iPad<\/a>/, 'Mac header must link to ipad/');
+assert.ok(ipadNoScripts.includes('href="../"'), 'iPad page must link back to ../');
+assert.equal([...ipadNoScripts.matchAll(/\bhref="\/(?!\/)/g)].length, 0, 'iPad page must not use root-relative / hrefs');
+
+// Visible copy checks across both pages: zero em dashes, zero "calm", and no Mac page-84/page-6 claim on iPad.
+const visibleText = doc => doc
+  .replace(/<!--[\s\S]*?-->/g, ' ')
+  .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+  .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+  .replace(/<[^>]+>/g, ' ');
+for (const [name, doc] of [['docs/index.html', html], ['docs/ipad/index.html', ipadHtml]]) {
+  const txt = visibleText(doc);
+  assert.ok(!/—|&mdash;|&#8212;|&#x2014;/i.test(txt), `${name} contains an em dash in visible copy`);
+  assert.ok(!/\bcalm\b/i.test(txt), `${name} contains banned word "calm" in visible copy`);
+}
+assert.ok(!/\bpage\s*(?:84|6)\b/i.test(visibleText(ipadHtml)), 'docs/ipad/index.html must not carry the Mac page-84/page-6 example');
+assert.match(visibleText(ipadHtml), /beta coming soon/i, 'docs/ipad/index.html must state iPad beta coming soon');
+assert.ok(!/<input\b[^>]*type="email"/i.test(ipadHtml), 'docs/ipad/index.html must not invent an email signup form');
+
+const sitemap = readFileSync(resolve(docsDir, 'sitemap.xml'), 'utf8');
+assert.ok(sitemap.includes('https://aoe-234.github.io/cove/ipad/'), 'docs/sitemap.xml must include /cove/ipad/');
+
+console.log(`website-props: ok (${scripts.length} Mac scripts + ipad.js parsed, ${ids.size}+${ipadIds.size} unique IDs, version ${version}, 2,500 property runs passed)`);

@@ -1,0 +1,261 @@
+@font-face {
+  font-family: "Cove Serif";
+  src: url("assets/source-serif-4-560.woff2") format("woff2");
+  font-weight: 560;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Caveat";
+  src: url("assets/caveat.woff") format("woff");
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --page: #f8f4ee;
+  --sand: #efe7dc;
+  --raised: #fffdfa;
+  --ink: #251d18;
+  --body: #4d4038;
+  --soft: #69584d;
+  --accent: #a03e25;
+  --button: #a13d24;
+  --on-button: #fffaf5;
+  --line: rgb(37 29 24 / 14%);
+  --sky: #f8f4ee;
+  --tint: #fae6d6;
+  --brush: #e77250;
+  --serif: "Cove Serif", Georgia, serif;
+  --mac: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
+  --side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px), clamp(20px, 5vw, 72px));
+  --shadow: 0 3px 10px -6px rgb(55 33 16 / 25%), 0 35px 66px -32px rgb(55 33 16 / 40%);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #1f1b18;
+  --sand: #2a2420;
+  --raised: #332c26;
+  --ink: #fff6ea;
+  --body: #e3d6cb;
+  --soft: #c5b4a6;
+  --accent: #ff9b7d;
+  --button: #ff9b7d;
+  --on-button: #28160f;
+  --line: rgb(255 246 234 / 16%);
+  --sky: #1f1b18;
+  --tint: #493935;
+  --brush: #ff9b7d;
+  --shadow: 0 3px 10px -6px #0008, 0 35px 66px -32px #000a;
+}
+* {box-sizing: border-box}
+body {margin: 0; background: var(--page); color: var(--body); font: 1.125rem/1.55 var(--mac); -webkit-font-smoothing: antialiased}
+h1,h2,h3,p,ul,figure {margin: 0}
+h1,h2 {color: var(--ink); font: 560 clamp(2.25rem, 3.55vw, 3.35rem)/1.07 var(--serif); letter-spacing: -.032em; text-wrap: balance}
+h3 {color: var(--ink); font-size: 1.125rem; font-weight: 620; line-height: 1.35}
+p {text-wrap: pretty}
+img {display: block; max-width: 100%; height: auto}
+a,button {color: inherit; -webkit-tap-highlight-color: transparent; touch-action: manipulation}
+a {text-decoration: none}
+a:not(.screen),button {display: inline-flex; align-items: center; gap: 7px; min-height: 44px}
+button {background: transparent; padding: 0; border: 0; font: inherit; cursor: pointer; justify-content: center; min-width: 44px}
+[hidden] {display: none !important}
+:focus-visible {outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 5px}
+.icon,.sketch {display: block; flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linejoin: round; stroke-linecap: round}
+.symbols {position: absolute}
+.diagonal {transform: rotate(-45deg); width: 17px; height: 17px}
+.down {transform: rotate(90deg)}
+.up {transform: rotate(-90deg)}
+.back {transform: rotate(180deg)}
+.wrap {width: min(calc(100% - 2 * var(--side)),1440px); margin-inline: auto}
+.skip {position: absolute; z-index: 2; top: 10px; left: var(--side); transform: translateY(-160%); padding: 10px 18px; background: var(--raised)}
+.skip:focus {transform: none}
+nav,footer {display: flex; align-items: center; gap: 4px 24px; min-height: 64px; font-size: .9375rem; color: var(--soft)}
+nav .brand {gap: 9px; margin: 0 auto 0 -3px; padding-right: 5px; color: var(--ink); font-size: 1.125rem; font-weight: 600}
+.brand img {width: 28px; height: 28px}
+#theme {margin-right: -12px}
+.night,[data-theme="dark"] .day {display: none}
+[data-theme="dark"] .night {display: block}
+nav .mac-link {gap: 3px}
+footer {justify-content: space-between; min-height: 88px; padding-bottom: env(safe-area-inset-bottom)}
+/* The landscape is decorative. No text is baked into an image. */
+.hero {
+  position: relative;
+  isolation: isolate;
+  background: linear-gradient(var(--sky) 42%, var(--tint) 97%);
+  overflow: hidden;
+}
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  z-index: -1;
+  height: clamp(244px,23vw,420px);
+  background: url("assets/bay.svg") center bottom / 100% 100% no-repeat;
+}
+[data-theme="dark"] .hero::before {filter: brightness(.57) saturate(.86)}
+.opening {
+  display: grid;
+  grid-template-columns: minmax(0,42fr) minmax(0,54fr);
+  gap: 4%;
+  align-items: center;
+  padding-block: clamp(4rem, 5.6vw, 6.5rem) clamp(7.5rem, 10.75vw, 11.5rem);
+}
+.intro {position: relative; z-index: 1; padding-bottom: 4.4rem}
+.status,.kicker {color: var(--accent); font-size: .96rem; font-weight: 620}
+.status {display: inline-flex; align-items: center; gap: 11px}
+.status::before {content: ""; width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--brush); box-shadow: 0 0 0 4px color-mix(in srgb,var(--brush) 19%,transparent)}
+h1 {font-size: clamp(3.2rem,6.35vw,6.35rem); letter-spacing: -.036em; word-spacing: .012em; line-height: 1.08; margin: .19em 0 .4em -.04em}
+h1 span {position: relative; display: inline-block}
+h1 svg {position: absolute; bottom: -.09em; left: 0; width: 104%; height: .18em; fill: var(--brush); overflow: visible}
+.lead {font-size: clamp(1.12rem,1.55vw,1.4rem); line-height: 1.48; max-width: 32rem; letter-spacing: -.012em}
+.actions {display: flex; align-items: center; flex-wrap: wrap; gap: 8px clamp(18px,2vw,32px); margin-top: clamp(24px,2.4vw,38px)}
+a.button {min-height: 52px; padding: 12px 21px; gap: 12px; color: var(--on-button); background: var(--button); font-size: 1.0625rem; font-weight: 610; line-height: 1.33; border-radius: 12px; justify-content: center; transition: filter .16s ease}
+.button .icon {width: 19px; height: 19px; stroke-width: 2}
+.more {color: var(--ink); font-size: .97rem; font-weight: 600}
+.more .icon {stroke: var(--accent); width: 18px; height: 18px}
+/* The frame and Pencil are presentation only. */
+.product {position: relative; width: 97%; justify-self: center; margin-bottom: 3.4rem; container-type: inline-size}
+.device {
+  position: relative;
+  transform: rotate(-4deg);
+  padding: 3.22%;
+  border-radius: 5.8% / 8.8%;
+  background: linear-gradient(120deg,#252627 0%,#111214 55%,#191919);
+  box-shadow: inset 0 0 0 1px #626464, inset 0 0 0 2px #090909,
+    0 0 0 1.5px #bab9b7, 0 0 0 2.4px #777571, 0 3px 0 2px #635e58, 0 5px 1px 1px #302e2b,
+    0 11px 14px -4px #241c1540, 0 26px 38px -12px #35271854, 0 45px 78px -17px #54362940;
+}
+.device::before {
+  content: ""; position: absolute; top: 2%; left: 49.45%; width: 1%; aspect-ratio: 1;
+  border-radius: 50%; background: radial-gradient(circle at 63% 44%,#47546f 0%,#111825 26%,#060606 65%); box-shadow: 0 0 0 1px #38373a;
+}
+.device::after {content: ""; position: absolute; left: 36%; width: 28%; height: 3px; top: -.55%; background: #817e7a; border-radius: 2px}
+.screen {display: block; position: relative; overflow: hidden; border-radius: 3% / 4.8%; background: #f1ede5; cursor: zoom-in}
+.screen:focus-visible {outline-color: #ff9b7d}
+.screen img {width: 100%}
+.notes {position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; font-family: Caveat,cursive; opacity: 1; transition: opacity .28s}
+.product:has(#ink:not(:checked)) .notes, .notes.off {opacity: 0}
+.pencil {
+  display: block; position: absolute; width: 67%; height: 3.7%; right: -5%; bottom: 6%;
+  transform: rotate(-12deg); pointer-events: none;
+  filter: drop-shadow(1px 2px 1px #1f180f40) drop-shadow(0 7px 5px #372a2475);
+}
+.pencil::before {
+  content: ""; position: absolute; inset: 0 0 0 7%; border-radius: 1px 100px 100px 1px;
+  background: linear-gradient(0deg,#a9a6a0 0%,#d9d6d0 16%,#f8f6f5 44%,#fff 73%,#f1efec 93%,#dedbd7);
+  box-shadow: inset -2px 0 3px #c6c2bc;
+}
+.pencil::after {
+  content: ""; position: absolute; inset: 0 92.8% 0 0;
+  clip-path: polygon(0 44%,4% 38%,29% 31%,32% 26%,94% 0,100% 0,100% 100%,94% 100%,32% 74%,29% 69%,4% 62%,0 56%);
+  background: linear-gradient(90deg,transparent 29%,#a09c93 31%,transparent 33%,transparent 95%,#b0ada9 97%,transparent),
+    linear-gradient(0deg,#a9a6a0 0%,#e0ddd8 26%,#fff 63%,#d4d3cb 96%);
+}
+.sample {position: absolute; left: 8%; top: calc(100% + 2.2rem)}
+.sample label {position: relative; display: inline-flex; gap: 9px; align-items: center; min-height: 44px; padding: 4px 13px; background: var(--raised); border-radius: 24px; color: var(--body); cursor: pointer; font-size: .875rem; font-weight: 540; box-shadow: 0 0 0 1px var(--line), 0 5px 16px #2d23161a}
+#ink {position: absolute; inset: 0; display: block; margin: 0; width: 100%; height: 100%; cursor: pointer; opacity: 0}
+.switch {width: 30px; height: 18px; background: var(--soft); border-radius: 9px; padding: 3px; display: block}
+.switch::before {content: ""; display: block; width: 12px; height: 12px; background: var(--page); border-radius: 50%; transition: transform .2s}
+#ink:focus-visible + .switch {outline: 3px solid var(--accent); outline-offset: 3px}
+#ink:checked + .switch {background: var(--accent)}
+#ink:checked + .switch::before {transform: translateX(12px)}
+/* Study goals and the unmodified toolbar screenshot */
+.study {display: grid; grid-template-columns: 1.05fr .95fr; gap: 9%; width: min(calc(100% - 2 * var(--side)),1176px); align-items: center; padding-block: clamp(72px,8.5vw,144px)}
+.goals h2 {margin-block: 14px 20px}
+.overview {max-width: 31rem; font-size: 1.2rem}
+.goals ul {padding: 0; list-style: none; margin-top: 32px}
+.goals li {display: flex; gap: 20px; border-top: 1px solid var(--line); padding-block: 22px}
+.goals li:last-child {padding-bottom: 0}
+.goals li p {font-size: 1.04rem; margin-top: 6px; line-height: 1.55}
+.sketch {color: var(--accent); width: 31px; height: 31px}
+.detail {max-width: 460px; width: 100%; justify-self: center}
+.detail > a {display: block; border-radius: 22px; box-shadow: var(--shadow); cursor: zoom-in}
+.detail img {border-radius: inherit}
+.detail figcaption {display: flex; align-items: center; justify-content: center; gap: 4px; color: var(--soft); font-size: .9375rem; margin-top: 14px; line-height: 1.4}
+.detail figcaption a {min-width: 44px; justify-content: center}
+.mac {background: var(--sand)}
+.mac .wrap {display: flex; justify-content: space-between; align-items: center; gap: 36px; max-width: 1176px; padding-block: clamp(60px,6vw,100px)}
+.mac p {max-width: 37rem; margin-top: 18px}
+.mac .button {flex: none}
+/* Original screenshots */
+dialog {border: 0; border-radius: 20px; padding: 0 16px; margin: auto; background: var(--raised); color: var(--body); box-shadow: var(--shadow); max-width: calc(100% - 24px); max-height: calc(100% - 24px)}
+dialog::backdrop {background: rgb(15 14 13 / 72%)}
+html:has(dialog[open]) {overflow: hidden}
+.gallery-head,.gallery-foot {display: flex; align-items: center; justify-content: space-between; min-height: 62px; gap: 8px; font-size: .93rem}
+.gallery-head h2 {font: 600 1rem/1.32 var(--mac); letter-spacing: 0}
+.gallery-head button,.gallery-foot #next {margin-right: -6px}
+.gallery-foot #prev {margin-left: -6px}
+dialog .original {margin-inline: auto; max-height: calc(100vh - 180px); max-height: calc(100dvh - 180px); border-radius: 9px; object-fit: contain}
+#full {text-decoration: underline; text-underline-offset: 3px}
+@media (hover:hover) {
+  nav a:hover,button:hover,.detail a:hover,footer a:hover,#full:hover,.more:hover {color: var(--accent)}
+  a.button:hover {filter: brightness(1.09)}
+}
+@media (max-width: 72em) {
+  a.button {font-size: 1rem; min-height: 48px; gap: 8px; padding: 12px 16px}
+  .more {font-size: .92rem}
+  .opening {padding-block: 4.25rem 9rem}
+  .sample {top: calc(100% + 1.7rem)}
+  .study {gap: 6%}
+}
+@media (max-width: 61.99em) {
+  .opening {grid-template-columns: 1fr; gap: 60px; padding-block: 2.5rem 11.25rem; justify-items: center}
+  .intro {text-align: center; padding: 0}
+  h1 {font-size: clamp(3.2rem,9.5vw,5rem); margin-block: .18em .34em}
+  .lead {margin-inline: auto; max-width: 33rem; font-size: 1.25rem}
+  .actions {justify-content: center}
+  .product {width: min(88%,620px); margin: 0}
+  .sample {left: auto; right: 6%; white-space: nowrap}
+  .hero::before {height: clamp(230px,29vw,290px)}
+  .study {grid-template-columns: 1fr 44%; gap: 4.5%}
+  .goals li {gap: 14px}
+  .goals li p {font-size: 1rem}
+  .mac .wrap {align-items: start; flex-direction: column; gap: 24px}
+}
+@media (max-width: 47.99em) {
+  nav .wide {display: none}
+  nav {gap: 4px 20px}
+  .opening {padding-block: 2rem 10.25rem; gap: 48px}
+  .intro {text-align: left; justify-self: start}
+  h1 {font-size: clamp(2.8rem,14.4vw,4.6rem)}
+  .lead {max-width: 30rem; font-size: 1.125rem; margin: 0}
+  .actions {justify-content: start; gap: 16px}
+  .product {width: 93%}
+  .hero::before {height: 200px; background-position: 47% bottom; background-size: 165% 100%}
+  .study {grid-template-columns: minmax(0,1fr); gap: 48px; max-width: 32rem; padding-block: 64px}
+  .overview {font-size: 1.125rem}
+  .goals ul {margin-top: 24px}
+  .mac p {font-size: 1.0625rem}
+  .sample {top: calc(100% + 1.6rem); right: 3%}
+  .detail figcaption {margin-top: 10px; font-size: .875rem}
+  footer {min-height: 72px}
+}
+@media (max-width: 26em) {
+  .actions {gap: 8px 16px}
+  .actions .button {font-size: .9375rem; padding: 12px 13px}
+  .more {font-size: .875rem}
+  .actions .icon {width: 16px; height: 16px}
+  .intro .lead {font-size: 1.1rem}
+  .opening {gap: 40px; padding-block: 1.25rem 9.25rem}
+  .hero::before {height: 165px; background-size: 185% 100%; background-position: 47% bottom}
+  .gallery-head,.gallery-foot {font-size: .85rem}
+}
+@media (max-width: 23em) {
+  nav {gap: 4px 10px; flex-wrap: wrap}
+  .more .icon,.actions .button .icon {display: none}
+  .actions {column-gap: 12px}
+  .sample {top: calc(100% + 1.4rem); right: 0}
+  .sketch {width: 25px; height: 25px}
+  h3 {font-size: 1.05rem}
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {scroll-behavior: smooth}
+}
+@media (prefers-reduced-motion: reduce) {
+  *,*::before,*::after {transition: none !important; animation: none !important}
+}
+@media (forced-colors: active) {
+  .switch {display: none}
+  #ink {position: static; opacity: 1; width: 20px; height: 20px}
+  .button,dialog,.sample label {border: 1px solid}
+  .hero::before {display: none}
+}

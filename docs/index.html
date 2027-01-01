@@ -902,6 +902,9 @@ li+li>.finding{min-height:2.84em}
 .seg button,.rates button{min-height:34px}.swatches button,.stepper button{width:36px}
 }
 @media (prefers-reduced-motion:reduce){#recording-platform .live{display:none}*,*::before,*::after{transition:none!important;animation:none!important}}
+.masthead nav{flex-wrap:wrap}
+@media (max-width:25em),(min-width:48em) and (max-width:54em){.masthead nav{column-gap:10px}}
+@media (max-width:22em){.masthead nav{column-gap:6px;font-size:.875rem}.masthead .brand{gap:4px;padding-right:0}}
 </style>
 </head>
 <body>
@@ -992,6 +995,7 @@ li+li>.finding{min-height:2.84em}
 <a class="more-links" href="#split-view">Split View</a>
 <a class="more-links" href="#sharpen">Sharpen</a>
 <a class="more-links" href="#compare">Preview &amp; Cove</a>
+<a href="ipad/">iPad</a>
 <a href="#download">Download</a>
 <button class="look" id="look" aria-label="Switch to dark mode"><svg class="i"><use href="#i-moon"/></svg></button>
 </nav>
@@ -1420,6 +1424,7 @@ draw();
 <div class="page"><footer>
 <p class="help">Still rough around the edges in places. Run into a messy folder or tricky PDF Cove could handle better? <a href="mailto:coveapp.support@gmail.com">Email Cove Support</a> or <a href="https://github.com/AOE-234/cove/issues">open an issue on GitHub</a>.</p>
 <ul>
+<li><a href="ipad/">Cove for iPad</a></li>
 <li><a href="https://github.com/AOE-234/cove">GitHub</a></li>
 <li><a href="https://github.com/AOE-234/cove/issues">Report an issue</a></li>
 <li><a href="https://github.com/AOE-234/cove/releases">All releases</a></li>
@@ -2503,6 +2508,7 @@ const look = $('#look');
 const dress = () => { const dark = root.dataset.theme === 'dark'; look.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'); $('use', look).setAttribute('href', dark ? '#i-sun' : '#i-moon'); $('meta[name="theme-color"]').content = dark ? '#1f1b18' : '#f8f4ee'; };
 look.onclick = () => { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('cove-site-theme', root.dataset.theme); } catch {} dress(); };
 system.addEventListener('change', () => { let kept; try { kept = localStorage.getItem('cove-site-theme'); } catch {} if (!kept) { root.dataset.theme = system.matches ? 'dark' : 'light'; dress(); } });
+addEventListener('pageshow', () => { let kept; try { kept = localStorage.getItem('cove-site-theme'); } catch {} root.dataset.theme = ['dark', 'light'].includes(kept) ? kept : system.matches ? 'dark' : 'light'; dress(); });
 dress();
 for (const b of $$('.copy')) b.onclick = async () => {
 const code = b.previousElementSibling;
