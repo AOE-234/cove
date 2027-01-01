@@ -75,7 +75,7 @@
       photo.src = image.src;
       photo.alt = image.alt;
       gallery.querySelector('#full').href = image.src;
-      gallery.querySelector('#shot-title').textContent = label + ' · iPad prototype';
+      gallery.querySelector('#shot-title').textContent = label + ' · iPad beta';
     }
     for (const link of document.querySelectorAll('[data-shot]')) {
       link.setAttribute('aria-haspopup', 'dialog');

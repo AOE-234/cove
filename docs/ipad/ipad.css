@@ -114,12 +114,12 @@ a.button {min-height: 52px; padding: 12px 21px; gap: 12px; color: var(--on-butto
 .more {color: var(--ink); font-size: .97rem; font-weight: 600}
 .more .icon {stroke: var(--accent); width: 18px; height: 18px}
 /* The frame and Pencil are presentation only. */
-.product {position: relative; width: 97%; justify-self: center; margin-bottom: 3.4rem; container-type: inline-size}
+.product {position: relative; width: 88%; justify-self: center; margin-bottom: 3.4rem; container-type: inline-size}
 .device {
   position: relative;
   transform: rotate(-4deg);
   padding: 3.22%;
-  border-radius: 5.8% / 8.8%;
+  border-radius: 5.8% / 7.7%;
   background: linear-gradient(120deg,#252627 0%,#111214 55%,#191919);
   box-shadow: inset 0 0 0 1px #626464, inset 0 0 0 2px #090909,
     0 0 0 1.5px #bab9b7, 0 0 0 2.4px #777571, 0 3px 0 2px #635e58, 0 5px 1px 1px #302e2b,
