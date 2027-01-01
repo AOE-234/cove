@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="theme-color" content="#f8f4ee">
+  <title>Support | Cove</title>
+  <meta name="description" content="Help and support for Cove for Mac and the Cove for iPad beta: backups, restores, PDF export, note recovery, and reporting bugs.">
+  <link rel="canonical" href="https://aoe-234.github.io/cove/support/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Cove">
+  <meta property="og:url" content="https://aoe-234.github.io/cove/support/">
+  <meta property="og:title" content="Support | Cove">
+  <meta property="og:description" content="Help and support for Cove for Mac and the Cove for iPad beta: backups, restores, PDF export, note recovery, and reporting bugs.">
+  <meta property="og:image" content="https://aoe-234.github.io/cove/screenshots/social.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Cove document reader preview.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" href="../screenshots/cove-icon.png">
+  <link rel="stylesheet" href="../info.css">
+  <script src="../info.js"></script>
+</head>
+<body id="top">
+  <a class="skip" href="#main">Skip to content</a>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="0" height="0">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.8 15.2A9.4 9.4 0 0 1 8.8 3.1a9.4 9.4 0 1 0 12 12.1Z"/></symbol>
+  </svg>
+
+  <header class="wrap">
+    <nav aria-label="Main">
+      <a class="brand" href="../" aria-label="Cove home">
+        <img class="day" src="../screenshots/cove-icon.png" width="28" height="28" alt="">
+        <img class="night" src="../screenshots/cove-icon-dark.png" width="28" height="28" alt="">
+        Cove
+      </a>
+      <a href="../">Mac</a>
+      <a href="../ipad/">iPad</a>
+      <a href="./" aria-current="page">Support</a>
+      <a href="../privacy/">Privacy</a>
+      <button id="theme" hidden aria-label="Switch to dark mode">
+        <svg class="icon day" aria-hidden="true"><use href="#moon"/></svg>
+        <svg class="icon night" aria-hidden="true"><use href="#sun"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="hero" aria-labelledby="support-title">
+      <div class="wrap">
+        <p class="kicker">Support</p>
+        <h1 id="support-title">Help with Cove.</h1>
+        <p class="lead">Straightforward answers for backing up your notes, exporting clean PDFs, recovering deleted work, and reporting bugs on Mac or the iPad beta.</p>
+        <nav class="jump" aria-label="Sections">
+          <a href="#ipad">Cove for iPad (beta)</a>
+          <a href="#mac">Cove for Mac</a>
+          <a href="#bugs">Reporting a bug</a>
+        </nav>
+        <div class="callout">
+          <h2>Get in touch</h2>
+          <p>Run into a stubborn PDF, a broken export, or something that felt off? Send a quick note with what happened and which app version you are using.</p>
+          <div class="actions">
+            <a class="button" href="mailto:coveapp.support@gmail.com">Email Cove Support</a>
+            <a class="quiet" href="https://github.com/AOE-234/cove/issues">Report a Mac issue on GitHub</a>
+            <a class="quiet" href="../privacy/">Privacy Policy</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="wrap content">
+      <section class="section" id="ipad" aria-labelledby="ipad-support">
+        <h2 id="ipad-support">Cove for iPad (beta)</h2>
+        <ul class="facts">
+          <li>
+            <h3>Back up your library (<code>.covelibrary</code>)</h3>
+            <p>In your library, open <strong>More → Backup → Back up library</strong> and pick a destination in Files (such as On My iPad, iCloud Drive, or Google Drive). Cove does not keep the backup file itself, and if you choose an online folder, uploading finishes outside Cove so Cove cannot verify when the upload completes. Library backups save your notes, folders, and saved folder icons. Pens, app settings, unfinished drafts, and interrupted recordings are not stored inside backups. You can also export your folders as PDFs via <strong>More → Backup → Export PDF folders</strong>.</p>
+          </li>
+          <li>
+            <h3>Restore from a backup</h3>
+            <p>Open <strong>More → Backup → Restore from a backup</strong> and select a <code>.covelibrary</code> file, or open a backup file sent to Cove (choose <strong>Save to Files</strong> if you want to keep a copy). Restoring is additive: it brings in missing notes, folders, and folder icons, and adds copies of notes that differ or need repair, without replacing or deleting existing notes, folders, or icons in your library.</p>
+          </li>
+          <li>
+            <h3>Export clean PDFs</h3>
+            <p>PDF exports include only visible layers, leave out answers hidden under study tape, strip embedded metadata (such as location info) from supported embedded JPEG photos, and keep your own links (with an option to include slide webpage links). Keep in mind that underlying text covered by other items on an imported PDF may still be searchable in the exported file.</p>
+          </li>
+          <li>
+            <h3>Share editable copies (<code>.covenote</code>)</h3>
+            <p>Choose an editable Cove copy when you want to keep layers, links, audio recordings, and original PDFs intact. Before sending a <code>.covenote</code> file to someone else, remember that it also keeps hidden layers, answers under study tape, and original PDF pages you removed.</p>
+          </li>
+          <li>
+            <h3>Recover deleted or unreadable notes</h3>
+            <p>Deleted notes and cleared Scratchpad sheets move to <strong>Deleted</strong>. Open <strong>Deleted</strong> from the sidebar or Home menu and choose <strong>Restore</strong> to bring them back. If Cove flags a note that could not be opened, open the Home menu and choose <strong>Recover a note</strong> to inspect it.</p>
+          </li>
+          <li>
+            <h3>In-app help guide</h3>
+            <p>Open <strong>Using Cove</strong> inside the app for step-by-step help with Apple Pencil tools, Lasso, Boards, Study tape, Flashcards, and Audio recording.</p>
+          </li>
+        </ul>
+      </section>
+
+      <section class="section" id="mac" aria-labelledby="mac-support">
+        <h2 id="mac-support">Cove for Mac</h2>
+        <ul class="facts">
+          <li>
+            <h3>First-time macOS approval</h3>
+            <p>Cove for Mac is an independent open-source app without a paid Apple Developer ID yet, so macOS asks for a one-time approval in System Settings. Follow the <a href="../#install">3 first-launch steps</a>, or check the installer’s SHA-256 hash and GitHub build record under <a href="../#check-download">Verify the download</a>.</p>
+          </li>
+          <li>
+            <h3>System requirements</h3>
+            <p>Requires an Apple Silicon Mac (M1 or newer) running macOS 26 or later. Intel Macs and macOS 15 or older aren’t supported. VoiceOver support isn’t ready yet.</p>
+          </li>
+          <li>
+            <h3>Local files and version recovery</h3>
+            <p>Cove opens and saves files directly in your own folders and verifies every saved PDF before replacing the original. To go back to an earlier saved state, choose <strong>File → Revert To</strong>. Deleting PDF pages requires <kbd>⌘⌫</kbd> so stray keys do not remove pages.</p>
+          </li>
+        </ul>
+      </section>
+
+      <section class="section" id="bugs" aria-labelledby="bugs-title">
+        <h2 id="bugs-title">Reporting a bug</h2>
+        <p>Helpful details to include when reaching out: whether you are on Mac or the iPad beta, your macOS or iPadOS version, the steps that triggered the problem, and whether it happens on one specific file or across every file.</p>
+        <p class="note"><strong>Where to report:</strong> Email <a href="mailto:coveapp.support@gmail.com">coveapp.support@gmail.com</a> for Mac or iPad beta support, open a Mac issue at <a href="https://github.com/AOE-234/cove/issues">GitHub Issues</a>, browse <a href="https://github.com/AOE-234/cove/releases">all Mac releases</a>, or read the <a href="https://github.com/AOE-234/cove/blob/main/SECURITY.md">Security Policy</a> for private vulnerability reports.</p>
+      </section>
+    </div>
+  </main>
+
+  <footer class="wrap">
+    <span>Cove</span>
+    <ul class="foot-links">
+      <li><a href="../">Cove for Mac</a></li>
+      <li><a href="../ipad/">Cove for iPad</a></li>
+      <li><a href="../privacy/">Privacy</a></li>
+      <li><a href="#top">Back to top <svg class="icon up" aria-hidden="true"><use href="#arrow"/></svg></a></li>
+    </ul>
+  </footer>
+</body>
+</html>

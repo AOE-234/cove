@@ -7,7 +7,9 @@ The Mac download requires macOS 26 or later and an Apple Silicon Mac (M1 or newe
 ## Getting Cove
 
 - [Cove for Mac](https://aoe-234.github.io/cove/): Overview, interactive demos, and the Mac download.
-- [Cove for iPad (beta coming soon)](https://aoe-234.github.io/cove/ipad/): Native PDF reader and notebook in development for responsive Apple Pencil writing, navigating large PDFs, and customizable tools.
+- [Cove for iPad (beta coming soon)](https://aoe-234.github.io/cove/ipad/): Native PDF reader and notebook in development for responsive Apple Pencil writing, quick navigation through large PDFs, and customizable tools.
+- [Support](https://aoe-234.github.io/cove/support/): Backups, restores, PDF export, note recovery, and bug reporting for Mac and the iPad beta.
+- [Privacy Policy](https://aoe-234.github.io/cove/privacy/): Local-first privacy details for Cove for iPad, Cove for Mac, and the website.
 - [Mac releases](https://github.com/AOE-234/cove/releases): Release notes, disk images, and verification files.
 - [Cove for Windows beta](https://github.com/AOE-234/cove-windows): Separate project for Windows 10 and 11.
 - [Opening Cove the first time](https://github.com/AOE-234/cove#opening-cove-the-first-time): macOS setup instructions.

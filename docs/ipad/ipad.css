@@ -75,7 +75,8 @@ nav .brand {gap: 9px; margin: 0 auto 0 -3px; padding-right: 5px; color: var(--in
 .night,[data-theme="dark"] .day {display: none}
 [data-theme="dark"] .night {display: block}
 nav .mac-link {gap: 3px}
-footer {justify-content: space-between; min-height: 88px; padding-bottom: env(safe-area-inset-bottom)}
+footer {justify-content: space-between; flex-wrap: wrap; min-height: 88px; padding-bottom: env(safe-area-inset-bottom)}
+.foot-links {display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px}
 /* The landscape is decorative. No text is baked into an image. */
 .hero {
   position: relative;

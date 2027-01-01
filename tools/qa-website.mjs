@@ -31,7 +31,7 @@ function startServer() {
     const server = http.createServer((req, res) => {
       const reqPath = (req.url || '/').split(/[?#]/)[0];
       // Mirror GitHub Pages project prefix (/cove/) and directory trailing-slash redirects.
-      if (reqPath === '/cove' || reqPath === '/cove/ipad') {
+      if (['/cove', '/cove/ipad', '/cove/privacy', '/cove/support'].includes(reqPath)) {
         res.writeHead(301, { Location: reqPath + '/' }).end();
         return;
       }
@@ -232,7 +232,9 @@ async function main() {
     const cdp = new CDP(ws);
 
     const ipadUrl = new URL('ipad/', url).href;
-    const navOverlapExpr = `(sel) => {
+    const privacyUrl = new URL('privacy/', url).href;
+    const supportUrl = new URL('support/', url).href;
+    const navCheckExpr = `(sel) => {
       const els = [...document.querySelectorAll(sel)].filter(el => {
         const s = getComputedStyle(el);
         return !el.hidden && s.display !== 'none' && el.getBoundingClientRect().width > 0;
@@ -247,7 +249,10 @@ async function main() {
           }
         }
       }
-      return overlaps;
+      const ys = rects.map(x => x.r.top + x.r.height / 2);
+      const rowSpread = ys.length ? Math.max(...ys) - Math.min(...ys) : 0;
+      const brandIcons = [...document.querySelectorAll('header .brand img')].filter(img => getComputedStyle(img).display !== 'none' && img.getBoundingClientRect().width > 0).length;
+      return { overlaps, rowSpread, brandIcons };
     }`;
 
     // 1. Check Mac homepage (/cove/) across desktop, tablet & mobile viewports.
@@ -265,17 +270,19 @@ async function main() {
           const markupHidden = !strip || strip.hidden || strip.classList.contains('away') || getComputedStyle(strip).display === 'none' || strip.getBoundingClientRect().height === 0;
           const ipadLink = document.querySelector('.masthead a[href="ipad/"]');
           const ipadRect = ipadLink ? ipadLink.getBoundingClientRect() : null;
-          const navOverlaps = (${navOverlapExpr})('.masthead nav > a, .masthead nav > button');
+          const nav = (${navCheckExpr})('.masthead nav > a, .masthead nav > button');
           const getHref = document.querySelector('#get')?.getAttribute('href');
           const quickHref = document.querySelector('#quick')?.getAttribute('href');
-          return { overflow, videos, markupHidden, ipadOk: !!ipadRect && ipadRect.width > 0 && ipadRect.height >= 44, navOverlaps, getHref, quickHref };
+          return { overflow, videos, markupHidden, ipadOk: !!ipadRect && ipadRect.width > 0 && ipadRect.height >= 44, nav, getHref, quickHref };
         })()`);
         assert.ok(res.overflow <= 1, `Mac horizontal overflow ${res.overflow}px at ${w}x${h}`);
         assert.equal(res.videos.length, 3, `expected 3 showcase videos at ${w}x${h}`);
         for (const v of res.videos) assert.ok(v.src && v.poster && v.tracks >= 1, `incomplete video card: ${JSON.stringify(v)}`);
         if (w >= 1280) assert.equal(res.markupHidden, true, `Markup strip should start closed on desktop (${w}px)`);
         assert.equal(res.ipadOk, true, `header iPad link missing or undersized at ${w}x${h}`);
-        assert.deepEqual(res.navOverlaps, [], `Mac header nav overlap at ${w}x${h}: ${res.navOverlaps.join(', ')}`);
+        assert.deepEqual(res.nav.overlaps, [], `Mac header nav overlap at ${w}x${h}: ${res.nav.overlaps.join(', ')}`);
+        assert.ok(res.nav.rowSpread <= 8, `Mac header nav wrapped at ${w}x${h} (spread ${res.nav.rowSpread}px)`);
+        assert.equal(res.nav.brandIcons, 1, `Mac header should show 1 brand icon at ${w}x${h}, saw ${res.nav.brandIcons}`);
         assert.equal(res.getHref, res.quickHref, `Mac #get/#quick mismatch at ${w}x${h}`);
         assert.match(res.getHref || '', /\/Cove-[\d.]+-arm64\.dmg$/, `unexpected Mac download href: ${res.getHref}`);
         assert.deepEqual(page.errors, [], `JS errors at ${w}x${h}: ${page.errors.join('; ')}`);
@@ -293,20 +300,22 @@ async function main() {
           const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
           const nb = document.querySelector('#notebook');
           const tb = document.querySelector('#toolbar');
-          const navOverlaps = (${navOverlapExpr})('header nav > a, header nav > button');
+          const nav = (${navCheckExpr})('header nav > a, header nav > button');
           const macLinks = [...document.querySelectorAll('a[href="../"]')].length;
           return {
             overflow,
             notebookLoaded: !!nb && nb.complete && nb.naturalWidth > 0,
             toolbarLoaded: !!tb && tb.complete && tb.naturalWidth > 0,
-            navOverlaps,
+            nav,
             macLinks,
           };
         })()`);
         assert.ok(res.overflow <= 1, `iPad horizontal overflow ${res.overflow}px at ${w}x${h}`);
         assert.equal(res.notebookLoaded, true, `iPad notebook.png failed to load at ${w}x${h}`);
         assert.equal(res.toolbarLoaded, true, `iPad toolbar.png failed to load at ${w}x${h}`);
-        assert.deepEqual(res.navOverlaps, [], `iPad header nav overlap at ${w}x${h}: ${res.navOverlaps.join(', ')}`);
+        assert.deepEqual(res.nav.overlaps, [], `iPad header nav overlap at ${w}x${h}: ${res.nav.overlaps.join(', ')}`);
+        assert.ok(res.nav.rowSpread <= 8, `iPad header nav wrapped at ${w}x${h} (spread ${res.nav.rowSpread}px)`);
+        assert.equal(res.nav.brandIcons, 1, `iPad header should show 1 brand icon at ${w}x${h}, saw ${res.nav.brandIcons}`);
         assert.ok(res.macLinks >= 3, `expected >= 3 links back to Mac homepage, got ${res.macLinks}`);
         assert.deepEqual(page.errors, [], `iPad JS errors at ${w}x${h}: ${page.errors.join('; ')}`);
         assert.deepEqual(page.failedUrls, [], `iPad failed local requests at ${w}x${h}: ${page.failedUrls.join('; ')}`);
@@ -466,8 +475,41 @@ async function main() {
       const themeFlipped = await page.evalJs(`(() => { document.querySelector('#theme').click(); return document.documentElement.dataset.theme; })()`);
       assert.notEqual(themeFlipped, onIpad.theme, 'iPad theme button did not toggle theme');
 
+      // Follow footer Privacy -> Support -> Mac and verify theme stays synced across all 4 routes!
+      const navToPrivacy = new Promise(res => cdp.once('Page.loadEventFired', res));
+      await page.evalJs(`document.querySelector('footer a[href="../privacy/"]').click()`);
+      await Promise.race([navToPrivacy, new Promise((_, rej) => setTimeout(() => rej(new Error('Privacy nav timeout')), 10000))]);
+      const onPrivacy = await page.evalJs(`(() => ({
+        pathname: location.pathname,
+        theme: document.documentElement.dataset.theme,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        nav: (${navCheckExpr})('header nav > a, header nav > button'),
+      }))()`);
+      assert.equal(onPrivacy.pathname, '/cove/privacy/', `expected /cove/privacy/, got ${onPrivacy.pathname}`);
+      assert.equal(onPrivacy.theme, themeFlipped, `theme did not persist iPad -> Privacy (${themeFlipped} vs ${onPrivacy.theme})`);
+      assert.ok(onPrivacy.overflow <= 1, `Privacy overflow: ${onPrivacy.overflow}px`);
+      assert.deepEqual(onPrivacy.nav.overlaps, [], `Privacy nav overlap: ${onPrivacy.nav.overlaps.join(', ')}`);
+      assert.ok(onPrivacy.nav.rowSpread <= 8, `Privacy nav wrapped (spread ${onPrivacy.nav.rowSpread}px)`);
+      assert.equal(onPrivacy.nav.brandIcons, 1, `Privacy header should show 1 brand icon, saw ${onPrivacy.nav.brandIcons}`);
+
+      const navToSupport = new Promise(res => cdp.once('Page.loadEventFired', res));
+      await page.evalJs(`document.querySelector('header a[href="../support/"]').click()`);
+      await Promise.race([navToSupport, new Promise((_, rej) => setTimeout(() => rej(new Error('Support nav timeout')), 10000))]);
+      const onSupport = await page.evalJs(`(() => ({
+        pathname: location.pathname,
+        theme: document.documentElement.dataset.theme,
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        nav: (${navCheckExpr})('header nav > a, header nav > button'),
+      }))()`);
+      assert.equal(onSupport.pathname, '/cove/support/', `expected /cove/support/, got ${onSupport.pathname}`);
+      assert.equal(onSupport.theme, themeFlipped, `theme did not persist Privacy -> Support (${themeFlipped} vs ${onSupport.theme})`);
+      assert.ok(onSupport.overflow <= 1, `Support overflow: ${onSupport.overflow}px`);
+      assert.deepEqual(onSupport.nav.overlaps, [], `Support nav overlap: ${onSupport.nav.overlaps.join(', ')}`);
+      assert.ok(onSupport.nav.rowSpread <= 8, `Support nav wrapped (spread ${onSupport.nav.rowSpread}px)`);
+      assert.equal(onSupport.nav.brandIcons, 1, `Support header should show 1 brand icon, saw ${onSupport.nav.brandIcons}`);
+
       const navBackMac = new Promise(res => cdp.once('Page.loadEventFired', res));
-      await page.evalJs(`document.querySelector('a.mac-link').click()`);
+      await page.evalJs(`document.querySelector('header a.brand[href="../"]').click()`);
       await Promise.race([navBackMac, new Promise((_, rej) => setTimeout(() => rej(new Error('Mac return nav timeout')), 10000))]);
 
       const backOnMac = await page.evalJs(`(() => ({
@@ -476,8 +518,16 @@ async function main() {
         getHref: document.querySelector('#get')?.getAttribute('href'),
       }))()`);
       assert.equal(backOnMac.pathname, '/cove/', `expected return to /cove/, got ${backOnMac.pathname}`);
-      assert.equal(backOnMac.theme, themeFlipped, `theme did not persist iPad -> Mac (${themeFlipped} vs ${backOnMac.theme})`);
+      assert.equal(backOnMac.theme, themeFlipped, `theme did not persist Support -> Mac (${themeFlipped} vs ${backOnMac.theme})`);
       assert.match(backOnMac.getHref || '', /\/Cove-[\d.]+-arm64\.dmg$/);
+
+      // Cross-tab storage event updates Mac homepage theme immediately.
+      const flippedViaStorage = themeFlipped === 'dark' ? 'light' : 'dark';
+      const afterStorage = await page.evalJs(`(() => {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'cove-site-theme', newValue: ${JSON.stringify(flippedViaStorage)} }));
+        return document.documentElement.dataset.theme;
+      })()`);
+      assert.equal(afterStorage, flippedViaStorage, `Mac storage listener did not sync theme to ${flippedViaStorage}`);
 
       assert.deepEqual(page.errors, [], `interactive JS errors: ${page.errors.join('; ')}`);
       assert.deepEqual(page.failedUrls, [], `interactive failed requests: ${page.failedUrls.join('; ')}`);
@@ -485,7 +535,28 @@ async function main() {
       await page.close();
     }
 
-    console.log('qa-website: ok (/cove/ + /cove/ipad/, 6 Mac + 5 iPad viewports, light/dark sync both ways, Reduce Motion, gallery/keyboard, 0 errors, 0 overflow)');
+    // 4. Desktop, mobile & narrow checks on /cove/privacy/ and /cove/support/ (1280px, 390px, 320px).
+    for (const targetUrl of [privacyUrl, supportUrl]) {
+      for (const [w, h] of [[1280, 900], [390, 844], [320, 568]]) {
+        const page = await openTarget(cdp, targetUrl, w, h);
+        try {
+          const res = await page.evalJs(`(() => ({
+            overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            nav: (${navCheckExpr})('header nav > a, header nav > button'),
+          }))()`);
+          assert.ok(res.overflow <= 1, `${targetUrl} overflow ${res.overflow}px at ${w}x${h}`);
+          assert.deepEqual(res.nav.overlaps, [], `${targetUrl} nav overlap at ${w}x${h}: ${res.nav.overlaps.join(', ')}`);
+          assert.ok(res.nav.rowSpread <= 8, `${targetUrl} nav wrapped at ${w}x${h} (spread ${res.nav.rowSpread}px)`);
+          assert.equal(res.nav.brandIcons, 1, `${targetUrl} header should show 1 brand icon at ${w}x${h}, saw ${res.nav.brandIcons}`);
+          assert.deepEqual(page.errors, [], `${targetUrl} JS errors at ${w}x${h}: ${page.errors.join('; ')}`);
+          assert.deepEqual(page.failedUrls, [], `${targetUrl} failed requests at ${w}x${h}: ${page.failedUrls.join('; ')}`);
+        } finally {
+          await page.close();
+        }
+      }
+    }
+
+    console.log('qa-website: ok (/cove/ + /ipad/ + /privacy/ + /support/, responsive nav, light/dark sync across all 4 routes, Reduce Motion, gallery/keyboard, 0 errors, 0 overflow)');
   } finally {
     try { ws?.close(); } catch {}
     await chrome.cleanup();

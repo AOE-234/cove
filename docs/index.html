@@ -1425,6 +1425,8 @@ draw();
 <p class="help">Still rough around the edges in places. Run into a messy folder or tricky PDF Cove could handle better? <a href="mailto:coveapp.support@gmail.com">Email Cove Support</a> or <a href="https://github.com/AOE-234/cove/issues">open an issue on GitHub</a>.</p>
 <ul>
 <li><a href="ipad/">Cove for iPad</a></li>
+<li><a href="support/">Support</a></li>
+<li><a href="privacy/">Privacy</a></li>
 <li><a href="https://github.com/AOE-234/cove">GitHub</a></li>
 <li><a href="https://github.com/AOE-234/cove/issues">Report an issue</a></li>
 <li><a href="https://github.com/AOE-234/cove/releases">All releases</a></li>
@@ -2504,11 +2506,12 @@ if (location.hash) arrive(location.hash.slice(1));
 const guide = $('#while');
 for (const link of [$('#get'), $('#quick')]) link.addEventListener('click', () => { link.after(guide); guide.hidden = false; say($('#while-says'), $('#while-title').textContent); });
 $('#while-hide').onclick = () => { const link = guide.previousElementSibling; guide.hidden = true; say($('#while-says'), ''); link.focus({ preventScroll: true }); };
-const look = $('#look');
+const look = $('#look'); let manualTheme = false;
 const dress = () => { const dark = root.dataset.theme === 'dark'; look.setAttribute('aria-label', dark ? 'Switch to light mode' : 'Switch to dark mode'); $('use', look).setAttribute('href', dark ? '#i-sun' : '#i-moon'); $('meta[name="theme-color"]').content = dark ? '#1f1b18' : '#f8f4ee'; };
-look.onclick = () => { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('cove-site-theme', root.dataset.theme); } catch {} dress(); };
-system.addEventListener('change', () => { let kept; try { kept = localStorage.getItem('cove-site-theme'); } catch {} if (!kept) { root.dataset.theme = system.matches ? 'dark' : 'light'; dress(); } });
-addEventListener('pageshow', () => { let kept; try { kept = localStorage.getItem('cove-site-theme'); } catch {} root.dataset.theme = ['dark', 'light'].includes(kept) ? kept : system.matches ? 'dark' : 'light'; dress(); });
+look.onclick = () => { manualTheme = true; root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('cove-site-theme', root.dataset.theme); } catch {} dress(); };
+system.addEventListener('change', () => { let kept; try { kept = localStorage.getItem('cove-site-theme'); } catch {} if (!manualTheme && !kept) { root.dataset.theme = system.matches ? 'dark' : 'light'; dress(); } });
+addEventListener('storage', e => { if (e.key === 'cove-site-theme') { root.dataset.theme = ['dark', 'light'].includes(e.newValue) ? e.newValue : system.matches ? 'dark' : 'light'; dress(); } });
+addEventListener('pageshow', () => { let kept; try { kept = localStorage.getItem('cove-site-theme'); } catch {} if (['dark', 'light'].includes(kept)) { root.dataset.theme = kept; dress(); } else if (!manualTheme) { root.dataset.theme = system.matches ? 'dark' : 'light'; dress(); } });
 dress();
 for (const b of $$('.copy')) b.onclick = async () => {
 const code = b.previousElementSibling;

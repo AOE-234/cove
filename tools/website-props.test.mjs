@@ -211,72 +211,116 @@ for (let run = 0; run < 500; run++) {
   }
 }
 
-// 6. Cove for iPad page, cross-links, license files, and visible-copy hygiene.
+// 6. Subpages (iPad, Privacy, Support), cross-links, license files, and visible-copy hygiene.
 const ipadDir = resolve(docsDir, 'ipad');
+const privacyDir = resolve(docsDir, 'privacy');
+const supportDir = resolve(docsDir, 'support');
 const ipadHtml = readFileSync(resolve(ipadDir, 'index.html'), 'utf8');
 const ipadCss = readFileSync(resolve(ipadDir, 'ipad.css'), 'utf8');
 const ipadJs = readFileSync(resolve(ipadDir, 'ipad.js'), 'utf8');
+const infoCss = readFileSync(resolve(docsDir, 'info.css'), 'utf8');
+const infoJs = readFileSync(resolve(docsDir, 'info.js'), 'utf8');
+const privacyHtml = readFileSync(resolve(privacyDir, 'index.html'), 'utf8');
+const supportHtml = readFileSync(resolve(supportDir, 'index.html'), 'utf8');
 
 assert.doesNotThrow(() => new vm.Script(ipadJs, { filename: 'docs/ipad/ipad.js' }), 'docs/ipad/ipad.js failed to parse');
+assert.doesNotThrow(() => new vm.Script(infoJs, { filename: 'docs/info.js' }), 'docs/info.js failed to parse');
 
-// Unique IDs and valid internal references in docs/ipad/index.html.
-const ipadIds = new Set();
-const ipadDupIds = [];
-for (const m of ipadHtml.matchAll(/\bid="([^"]+)"/g)) {
-  if (ipadIds.has(m[1])) ipadDupIds.push(m[1]);
-  ipadIds.add(m[1]);
-}
-assert.deepEqual(ipadDupIds, [], `duplicate IDs in docs/ipad/index.html: ${ipadDupIds.join(', ')}`);
-
-const ipadNoScripts = ipadHtml.replace(/<script[\s\S]*?<\/script>/g, '');
-const ipadMissingRefs = [];
-for (const m of ipadNoScripts.matchAll(/\bhref="#([^"]+)"/g)) {
-  if (!ipadIds.has(m[1])) ipadMissingRefs.push(`#${m[1]}`);
-}
-for (const m of ipadNoScripts.matchAll(/\baria-(?:controls|labelledby)="([^"]+)"/g)) {
-  for (const id of m[1].trim().split(/\s+/)) {
-    if (id && !ipadIds.has(id)) ipadMissingRefs.push(`aria:${id}`);
-  }
-}
-assert.deepEqual(ipadMissingRefs, [], `dangling refs in docs/ipad/index.html: ${ipadMissingRefs.join(', ')}`);
-
-// Every local asset and relative link in docs/ipad/ resolves on disk, and required license files stay bundled.
-const ipadMissingAssets = [];
-const checkIpadAsset = raw => {
-  if (!raw || /^(?:https?:|mailto:|data:|#|javascript:)/i.test(raw)) return;
-  const clean = raw.split(/[?#]/)[0];
-  if (!clean) return;
-  const target = resolve(ipadDir, clean);
-  if (!existsSync(target) && !existsSync(resolve(target, 'index.html'))) ipadMissingAssets.push(clean);
-};
-for (const m of ipadNoScripts.matchAll(/\b(?:src|href)="([^"]+)"/g)) checkIpadAsset(m[1]);
-for (const m of ipadCss.matchAll(/url\(['"]?([^'")]+)['"]?\)/g)) checkIpadAsset(m[1]);
-for (const lic of ['OFL-Source-Serif.txt', 'OFL-Caveat.txt', 'Cove-LICENSE.txt']) {
-  if (!existsSync(resolve(ipadDir, 'assets', lic))) ipadMissingAssets.push(`assets/${lic}`);
-}
-assert.deepEqual(ipadMissingAssets, [], `missing docs/ipad assets or licenses: ${ipadMissingAssets.join(', ')}`);
-
-// Bidirectional relative links between /cove/ and /cove/ipad/ (must not use root-relative / links).
-assert.match(htmlNoScripts, /<header\b[^>]*masthead[\s\S]*?<a\b[^>]*href="ipad\/"[^>]*>iPad<\/a>/, 'Mac header must link to ipad/');
-assert.ok(ipadNoScripts.includes('href="../"'), 'iPad page must link back to ../');
-assert.equal([...ipadNoScripts.matchAll(/\bhref="\/(?!\/)/g)].length, 0, 'iPad page must not use root-relative / hrefs');
-
-// Visible copy checks across both pages: zero em dashes, zero "calm", and no Mac page-84/page-6 claim on iPad.
 const visibleText = doc => doc
   .replace(/<!--[\s\S]*?-->/g, ' ')
   .replace(/<style[\s\S]*?<\/style>/gi, ' ')
   .replace(/<script[\s\S]*?<\/script>/gi, ' ')
   .replace(/<[^>]+>/g, ' ');
-for (const [name, doc] of [['docs/index.html', html], ['docs/ipad/index.html', ipadHtml]]) {
-  const txt = visibleText(doc);
+
+let subpageIdTotal = 0;
+function checkSubpage(name, baseDir, docHtml, cssPairs = []) {
+  const pageIds = new Set();
+  const dups = [];
+  for (const m of docHtml.matchAll(/\bid="([^"]+)"/g)) {
+    if (pageIds.has(m[1])) dups.push(m[1]);
+    pageIds.add(m[1]);
+  }
+  assert.deepEqual(dups, [], `duplicate IDs in ${name}: ${dups.join(', ')}`);
+  subpageIdTotal += pageIds.size;
+
+  const stripped = docHtml.replace(/<script[\s\S]*?<\/script>/g, '');
+  const missingRefs = [];
+  for (const m of stripped.matchAll(/\bhref="#([^"]+)"/g)) {
+    if (!pageIds.has(m[1])) missingRefs.push(`#${m[1]}`);
+  }
+  for (const m of stripped.matchAll(/\baria-(?:controls|labelledby)="([^"]+)"/g)) {
+    for (const id of m[1].trim().split(/\s+/)) {
+      if (id && !pageIds.has(id)) missingRefs.push(`aria:${id}`);
+    }
+  }
+  assert.deepEqual(missingRefs, [], `dangling refs in ${name}: ${missingRefs.join(', ')}`);
+
+  const missingAssets = [];
+  const checkAssetIn = (dir, raw) => {
+    if (!raw || /^(?:https?:|mailto:|data:|#|javascript:)/i.test(raw)) return;
+    const clean = raw.split(/[?#]/)[0];
+    if (!clean) return;
+    const target = resolve(dir, clean);
+    if (!existsSync(target) && !existsSync(resolve(target, 'index.html'))) missingAssets.push(clean);
+  };
+  for (const m of stripped.matchAll(/\b(?:src|href)="([^"]+)"/g)) checkAssetIn(baseDir, m[1]);
+  for (const [cssDir, cssText] of cssPairs) {
+    for (const m of cssText.matchAll(/url\(['"]?([^'")]+)['"]?\)/g)) checkAssetIn(cssDir, m[1]);
+  }
+  assert.deepEqual(missingAssets, [], `missing local assets in ${name}: ${missingAssets.join(', ')}`);
+  assert.equal([...stripped.matchAll(/\bhref="\/(?!\/)/g)].length, 0, `${name} must not use root-relative / hrefs`);
+  assert.ok(stripped.includes('href="../"'), `${name} must link back to ../`);
+
+  const txt = visibleText(docHtml);
   assert.ok(!/—|&mdash;|&#8212;|&#x2014;/i.test(txt), `${name} contains an em dash in visible copy`);
   assert.ok(!/\bcalm\b/i.test(txt), `${name} contains banned word "calm" in visible copy`);
 }
+
+checkSubpage('docs/ipad/index.html', ipadDir, ipadHtml, [[ipadDir, ipadCss]]);
+checkSubpage('docs/privacy/index.html', privacyDir, privacyHtml, [[docsDir, infoCss]]);
+checkSubpage('docs/support/index.html', supportDir, supportHtml, [[docsDir, infoCss]]);
+
+for (const lic of ['OFL-Source-Serif.txt', 'OFL-Caveat.txt', 'Cove-LICENSE.txt']) {
+  assert.ok(existsSync(resolve(ipadDir, 'assets', lic)), `missing license file docs/ipad/assets/${lic}`);
+}
+
+// Bidirectional relative links across Mac, iPad, Privacy, and Support.
+assert.match(htmlNoScripts, /<header\b[^>]*masthead[\s\S]*?<a\b[^>]*href="ipad\/"[^>]*>iPad<\/a>/, 'Mac header must link to ipad/');
+assert.match(htmlNoScripts, /<footer[\s\S]*?href="support\/"[\s\S]*?href="privacy\/"/, 'Mac footer must link to support/ and privacy/');
+assert.match(ipadHtml, /<footer[\s\S]*?href="\.\.\/support\/"[\s\S]*?href="\.\.\/privacy\/"/, 'iPad footer must link to ../support/ and ../privacy/');
+
+// Visible copy hygiene on Mac homepage too + iPad, Privacy, and Support invariants.
+const macTxt = visibleText(html);
+assert.ok(!/—|&mdash;|&#8212;|&#x2014;/i.test(macTxt), 'docs/index.html contains an em dash in visible copy');
+assert.ok(!/\bcalm\b/i.test(macTxt), 'docs/index.html contains banned word "calm" in visible copy');
 assert.ok(!/\bpage\s*(?:84|6)\b/i.test(visibleText(ipadHtml)), 'docs/ipad/index.html must not carry the Mac page-84/page-6 example');
 assert.match(visibleText(ipadHtml), /beta coming soon/i, 'docs/ipad/index.html must state iPad beta coming soon');
 assert.ok(!/<input\b[^>]*type="email"/i.test(ipadHtml), 'docs/ipad/index.html must not invent an email signup form');
+assert.ok(existsSync(resolve(ipadDir, 'assets', 'social.jpg')), 'missing docs/ipad/assets/social.jpg');
+
+const privacyTxt = visibleText(privacyHtml);
+assert.match(privacyTxt, /Data Not Collected/i, 'Privacy policy must declare Data Not Collected');
+assert.match(privacyTxt, /download updates in the background/i, 'Privacy policy must disclose Mac background update downloads');
+assert.match(privacyTxt, /Assistant’s settings can contact/i, 'Privacy policy must disclose Mac Assistant settings network contact');
+assert.match(privacyTxt, /in-app Safari/i, 'Privacy policy must describe in-app Safari link opening');
+assert.match(privacyTxt, /aoe234\.goatcounter\.com/i, 'Privacy policy must name GoatCounter.com recipient');
+assert.match(privacyTxt, /Keeping and deleting data/i, 'Privacy policy must include retention and deletion section');
+assert.match(privacyTxt, /TestFlight/i, 'Privacy policy must disclose TestFlight beta diagnostics');
+assert.match(privacyTxt, /iCloud Backup/i, 'Privacy policy must qualify iPadOS device backups');
+
+const supportTxt = visibleText(supportHtml);
+assert.match(supportTxt, /Back up library/i, 'Support page must name Back up library');
+assert.match(supportTxt, /Restore from a backup/i, 'Support page must name Restore from a backup');
+assert.match(supportTxt, /Save to Files/i, 'Support page must mention Save to Files');
+assert.match(supportTxt, /Export PDF folders/i, 'Support page must mention Export PDF folders');
+assert.match(supportTxt, /Recover a note/i, 'Support page must mention Recover a note');
+assert.match(supportTxt, /\.covelibrary/i, 'Support page must cover .covelibrary backup/restore');
+
+assert.ok(html.includes("addEventListener('storage'"), 'Mac homepage must listen to cross-tab storage theme updates');
 
 const sitemap = readFileSync(resolve(docsDir, 'sitemap.xml'), 'utf8');
-assert.ok(sitemap.includes('https://aoe-234.github.io/cove/ipad/'), 'docs/sitemap.xml must include /cove/ipad/');
+for (const loc of ['/cove/', '/cove/ipad/', '/cove/support/', '/cove/privacy/']) {
+  assert.ok(sitemap.includes(`https://aoe-234.github.io${loc}`), `docs/sitemap.xml must include ${loc}`);
+}
 
-console.log(`website-props: ok (${scripts.length} Mac scripts + ipad.js parsed, ${ids.size}+${ipadIds.size} unique IDs, version ${version}, 2,500 property runs passed)`);
+console.log(`website-props: ok (${scripts.length} Mac scripts + ipad.js + info.js parsed, ${ids.size}+${subpageIdTotal} unique IDs, version ${version}, 2,500 property runs passed)`);

@@ -3,7 +3,7 @@
   const root = document.documentElement;
   const scheme = matchMedia('(prefers-color-scheme: dark)');
   const key = 'cove-site-theme';
-  let saved;
+  let saved, manual = false;
   try { saved = localStorage.getItem(key); } catch {}
   function applyTheme() {
     const dark = ['light', 'dark'].includes(saved) ? saved === 'dark' : scheme.matches;
@@ -18,16 +18,22 @@
       document.querySelectorAll('a[href="../"]').forEach(link => {
         link.href = 'https://aoe-234.github.io/cove/';
       });
+      document.querySelectorAll('a[href="../support/"],a[href="../privacy/"]').forEach(link => {
+        link.href = 'https://aoe-234.github.io/cove/' + link.getAttribute('href').slice(3);
+      });
     }
     const theme = document.getElementById('theme');
     applyTheme();
     theme.hidden = false;
     theme.addEventListener('click', () => {
       saved = root.dataset.theme === 'dark' ? 'light' : 'dark';
+      manual = true;
       try { localStorage.setItem(key, saved); } catch {}
       applyTheme();
     });
-    scheme.addEventListener('change', applyTheme);
+    scheme.addEventListener('change', () => {
+      if (!manual && !['light', 'dark'].includes(saved)) applyTheme();
+    });
     window.addEventListener('storage', event => {
       if (event.key === key) {
         saved = event.newValue;
@@ -35,8 +41,15 @@
       }
     });
     window.addEventListener('pageshow', () => {
-      try { saved = localStorage.getItem(key); } catch {}
-      applyTheme();
+      let latest;
+      try { latest = localStorage.getItem(key); } catch {}
+      if (['light', 'dark'].includes(latest)) {
+        saved = latest;
+        applyTheme();
+      } else if (!manual) {
+        saved = null;
+        applyTheme();
+      }
     });
     const ink = document.getElementById('ink');
     const notes = document.querySelector('.notes');
